@@ -1,6 +1,6 @@
 {
-  "extName": { "message": "XGuru - X Creator Earnings & Top Posts" },
-  "extShortName": { "message": "XGuru" },
-  "extDescription": { "message": "Track X Creator Rewards progress, estimated payouts from your history, and top posts in the x.com sidebar. Local only." },
-  "actionTitle": { "message": "XGuru" }
+  "extName": { "message": "X Creator OS (personal fork)" },
+  "extShortName": { "message": "X Creator OS" },
+  "extDescription": { "message": "Personal decision-support for X creators: what is worth doing and what is not. An unofficial fork of the open-source XGuru (AGPL-3.0). Local only." },
+  "actionTitle": { "message": "X Creator OS" }
 }

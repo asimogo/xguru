@@ -9,7 +9,22 @@
   if (window.__xguruMain) return;
   window.__xguruMain = true;
 
-  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ } = window.XP;
+  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE } = window.XP;
+
+  /* X Creator OS：插件不通过内部接口代发任何内容（与 net-tap.js 的 ALLOW_API_POSTING 一致） */
+  const API_POSTING_ENABLED = false;
+
+  /** X Creator OS 安全策略：上游高风险功能默认关闭，配置加载完成前同样按关闭处理 */
+  function safetyAllows(feature) {
+    return !!(SAFE && typeof SAFE.allows === 'function' && SAFE.allows(feature));
+  }
+
+  function safetyBlockedNote(zhName, enName) {
+    return V.L(
+      `「${zhName}」已按 X Creator OS 安全策略关闭，可在扩展设置页「数据与隐私」中开启`,
+      `${enName} is disabled by the X Creator OS safety policy (Settings → Data & Privacy)`
+    );
+  }
 
   function currentTz() {
     const lang = V && typeof V.resolveLang === 'function' ? V.resolveLang(settings && settings.lang) : 'zh';
@@ -675,6 +690,7 @@
   function checkAutoSync() {
     if (!handle || !acct || !settings || ui.syncing || ui.showSettings) return;
     if (settings.autoSync === false) return;
+    if (!safetyAllows('autoAnalyticsSync')) return;
     if (document.visibilityState !== 'visible') return;
     const now = Date.now();
     const templates = acct.syncTemplates || {};
@@ -709,8 +725,9 @@
 
   function refreshGrokQuota(force) {
     if (!handle || !acct || ui.grokQuotaBusy) return Promise.resolve(null);
-    const now = Date.now();
     const cur = acct.grokQuota && typeof acct.grokQuota === 'object' ? acct.grokQuota : null;
+    if (!safetyAllows('xGrok')) return Promise.resolve(cur);
+    const now = Date.now();
     const resetValid = !cur || !cur.resetAtMs || cur.resetAtMs > now;
     if (!force && cur && cur.updatedAt && (now - cur.updatedAt) < 5 * 60000 && resetValid) {
       return Promise.resolve(cur);
@@ -806,6 +823,7 @@
 
   function checkRadarAutoSync() {
     if (!handle || !acct || !settings || ui.radarSyncing || ui.showSettings) return;
+    if (!safetyAllows('autoRadarSync')) return;
     if (document.visibilityState !== 'visible' || isRateLimited()) return;
     const rTpl = acct.radarTemplates || {};
     if (!rTpl.HomeTimeline && !rTpl.HomeLatestTimeline) return;
@@ -909,6 +927,7 @@
 
   function checkBenchmarkAutoSync() {
     if (!handle || !acct || !settings || !B || ui.bmSyncing || ui.showSettings) return;
+    if (!safetyAllows('autoBenchmarkSync')) return;
     if (document.visibilityState !== 'visible' || isRateLimited()) return;
     const bms = acct.benchmarks && Array.isArray(acct.benchmarks.list) ? acct.benchmarks.list : [];
     if (!bms.length) return;
@@ -921,6 +940,7 @@
 
   async function maybeTriggerAutoPeek() {
     if (!handle || !acct || !settings || !C) return;
+    if (!safetyAllows('copilotAutoPeek')) return;
     if (!HOME_PATH.test(location.pathname)) return;
     if (ui.collapsed || ui.showSettings || ui.onboardModal || ui.celebrateModal || ui.exposureModal) return;
     if (ui.copilot && ui.copilot.open) return;
@@ -1420,6 +1440,10 @@
         chrome.runtime.sendMessage(msg, resolve);
       }),
       callGrok: (prompt, o) => new Promise((resolve) => {
+        if (!safetyAllows('xGrok')) {
+          resolve({ ok: false, code: 'blocked_by_policy', error: safetyBlockedNote('使用 X Grok 引擎', 'X Grok engine') });
+          return;
+        }
         const id = ++grokSeq;
         const timeoutMs = Number(o && o.timeoutMs) || 45000;
         const timeout = setTimeout(() => {
@@ -1706,6 +1730,7 @@
 
   function scheduleAutoCloudSync(delayMs = 15000) {
     if (!settings || !settings.proActive || !S.loadProToken || !acct) return;
+    if (!safetyAllows('proCloud')) return;
     clearTimeout(proAutoSyncTimer);
     const wait = Math.max(delayMs, lastAutoCloudPushAt ? Math.max(0, 90000 - (Date.now() - lastAutoCloudPushAt)) : 0);
     proAutoSyncTimer = setTimeout(() => {
@@ -1716,6 +1741,7 @@
 
   function maybeBootCloudSync() {
     if (proBootSyncDone || !settings || !settings.proActive || !acct || !handle) return;
+    if (!safetyAllows('proCloud')) return;
     proBootSyncDone = true;
     const localCount = (acct.benchmarks && Array.isArray(acct.benchmarks.list)) ? acct.benchmarks.list.length : 0;
     if (localCount === 0) {
@@ -1729,6 +1755,12 @@
   }
 
   async function loadOfficialPacksCatalog({ force = false } = {}) {
+    if (!safetyAllows('proCloud')) {
+      ui.officialPacksLoading = false;
+      ui.officialPacksError = safetyBlockedNote('连接 XGuru Pro 云服务', 'XGuru Pro cloud');
+      renderSoon();
+      return [];
+    }
     const isPro = Boolean(settings && settings.proActive);
     const wantMode = isPro ? 'pro' : 'preview';
     if (!force && Array.isArray(ui.officialPacks) && ui.officialPacks.length && ui.officialPacksMode === wantMode) {
@@ -1810,6 +1842,7 @@
     if (!handle || !acct || !settings || !C || !S || !isPanelAllowed()) return;
     if (ui.formulaBusyKey) return;
     if (!force) {
+      if (!safetyAllows('autoTopFormula')) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (ui.collapsed || ui.showSettings || ui.showPro || ui.onboardModal || ui.celebrateModal || ui.exposureModal) return;
       if ((settings.panelTab || 'me') !== 'me' || acct.analyticsLocked) return;
@@ -3923,6 +3956,7 @@
 
   function checkReplyGuardAutoScan() {
     if (!handle || !acct || !settings || !RG) return;
+    if (!safetyAllows('autoReplyGuardScan')) return;
     if (!HOME_PATH.test(location.pathname) && !NOTIFICATIONS_PATH.test(location.pathname)) return;
     if (document.visibilityState !== 'visible' || isRateLimited()) return;
     if (settings.replyGuardAutoPeek === false) return;
@@ -3993,6 +4027,19 @@
       ui.replyGuard.notice = V.L(
         `已保存筛选（跳过 ${toSkip.length} · 拉黑 ${toBlock.length}）`,
         `Saved decisions (${toSkip.length} skipped · ${toBlock.length} blocked)`
+      );
+      renderRgModalPortal();
+      renderSoon();
+      return;
+    }
+
+    if (!API_POSTING_ENABLED) {
+      ui.replyGuard.finished = false;
+      ui.replyGuard.pendingCount = queue.length;
+      ui.replyGuard.noticeKind = 'err';
+      ui.replyGuard.notice = V.L(
+        `已保存筛选（跳过 ${toSkip.length} · 拉黑 ${toBlock.length}）。X Creator OS 不代发回复：请打开原帖亲自回复，待回复 ${queue.length} 条`,
+        `Decisions saved (${toSkip.length} skipped · ${toBlock.length} blocked). X Creator OS never posts for you — reply manually on each post (${queue.length} pending)`
       );
       renderRgModalPortal();
       renderSoon();
@@ -5356,7 +5403,8 @@
         : V.L('已保存为默认写法', 'Saved default spirit style');
     } else if (act === 'copilot-fill' || act === 'copilot-publish') {
       if (!ui.copilot || ui.copilot.publishing || ui.copilot.loading) return;
-      const autoPublish = act === 'copilot-publish';
+      // 安全策略关闭「一键发布」时，发布按钮退化为只填入，由用户本人检查并点击 X 的发布按钮
+      const autoPublish = act === 'copilot-publish' && safetyAllows('autoPublishClick');
       const list = Array.isArray(ui.copilot.drafts) ? ui.copilot.drafts : [];
       const textToFill = String(list[ui.copilot.draftIdx] || ui.copilot.text || '').trim();
       if (!textToFill) return;

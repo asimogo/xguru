@@ -2920,6 +2920,10 @@ button.b.loading { opacity: .88; cursor: progress; }
     const saveBtn = sh.querySelector('[data-act="save"]');
     const fillBtn = sh.querySelector('[data-act="fill"]');
     const postBtn = sh.querySelector('[data-act="post"]');
+    // X Creator OS 安全策略：默认不由插件点击 X 的发布按钮，只保留「填入到 X」
+    const safetyApi = root.XP && root.XP.safety;
+    const autoPublishAllowed = !!(safetyApi && typeof safetyApi.allows === 'function' && safetyApi.allows('autoPublishClick'));
+    if (!autoPublishAllowed) postBtn.hidden = true;
     let busy = null; // null | 'fill' | 'post' | 'published'
     let postLockedAfterNeedsCheck = false;
     const setBusy = (mode) => {
@@ -2947,7 +2951,7 @@ button.b.loading { opacity: .88; cursor: progress; }
 
       saveBtn.hidden = isBusy;
       fillBtn.hidden = mode === 'post' || mode === 'published';
-      postBtn.hidden = mode === 'fill';
+      postBtn.hidden = mode === 'fill' || !autoPublishAllowed;
     };
 
     saveBtn.addEventListener('click', () => {
@@ -3005,7 +3009,7 @@ button.b.loading { opacity: .88; cursor: progress; }
     });
 
     postBtn.addEventListener('click', async () => {
-      if (busy || postLockedAfterNeedsCheck) return;
+      if (busy || postLockedAfterNeedsCheck || !autoPublishAllowed) return;
       setBusy('post');
       saveLastTemplateId(activeId);
       say(L('正在打开发帖框并填入图文…', 'Opening composer and attaching card…'));

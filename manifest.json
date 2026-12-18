@@ -3,22 +3,27 @@
   "name": "__MSG_extName__",
   "short_name": "__MSG_extShortName__",
   "version": "0.1.12",
+  "version_name": "0.1.12-xcos.0",
   "description": "__MSG_extDescription__",
   "icons": {
-    "16": "icons/icon16.png",
-    "32": "icons/icon32.png",
-    "48": "icons/icon48.png",
-    "128": "icons/icon128.png"
+    "16": "icons/xcos/icon16.png",
+    "32": "icons/xcos/icon32.png",
+    "48": "icons/xcos/icon48.png",
+    "128": "icons/xcos/icon128.png"
   },
   "action": {
     "default_title": "__MSG_actionTitle__",
     "default_icon": {
-      "16": "icons/icon16.png",
-      "32": "icons/icon32.png"
+      "16": "icons/xcos/icon16.png",
+      "32": "icons/xcos/icon32.png"
     }
   },
   "background": {
     "service_worker": "src/background.js"
+  },
+  "options_ui": {
+    "page": "src/options/options.html",
+    "open_in_tab": true
   },
   "permissions": [
     "storage"
@@ -84,6 +89,7 @@
         "https://twitter.com/*"
       ],
       "js": [
+        "src/core/safety.js",
         "src/core/tz.js",
         "src/core/parse.js",
         "src/core/estimate.js",

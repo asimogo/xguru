@@ -117,6 +117,127 @@
     }
   }
 
+  /* ---------- X Creator OS 安全策略（后台独立从存储读取，不信任内容脚本传来的开关） ---------- */
+
+  function loadSafetyModule() {
+    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try { return require('./core/safety.js'); } catch (e) { return null; }
+    }
+    if (typeof importScripts === 'function' && !(root.XP && root.XP.safety)) {
+      try { importScripts('core/safety.js'); } catch (e) { /* 缺失时按全部关闭处理 */ }
+    }
+    return (root.XP && root.XP.safety) || null;
+  }
+
+  const Safety = loadSafetyModule();
+
+  const PRO_MESSAGE_TYPES = new Set([
+    'xguru:pro-status',
+    'xguru:pro-sync-push',
+    'xguru:pro-sync-pull',
+    'xguru:pro-generate',
+    'xguru:pro-packs-list',
+    'xguru:packs-preview',
+  ]);
+
+  const PRO_BLOCKED_ERROR = '已按 X Creator OS 安全策略关闭 XGuru Pro 云服务（可在扩展设置页「数据与隐私」中开启）';
+
+  async function readSafetyConfig(storageArea) {
+    const area = storageArea || (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local);
+    if (!Safety || !area) return null;
+    try {
+      const r = await area.get(Safety.CONFIG_KEY);
+      return Safety.normalizeConfig(r && r[Safety.CONFIG_KEY]);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** Pro 云服务是否允许：配置缺失或读取失败时一律视为不允许 */
+  async function isProCloudAllowed(storageArea) {
+    const cfg = await readSafetyConfig(storageArea);
+    return !!(cfg && cfg.safety && cfg.safety.proCloud === true);
+  }
+
+  function handleProMessage(msg, sendResponse) {
+    const fail = (fallback) => (err) => sendResponse({ ok: false, status: (err && err.status) || 0, error: (err && err.message) || fallback });
+    if (msg.type === 'xguru:pro-status') {
+      callXguruProApi('/api/pro/status', { token: msg.token })
+        .then((data) => sendResponse({ ok: true, data }))
+        .catch(fail('Pro status check failed'));
+      return;
+    }
+    if (msg.type === 'xguru:pro-sync-push') {
+      callXguruProApi('/api/pro/sync', { method: 'PUT', token: msg.token, body: msg.payload })
+        .then((data) => sendResponse({ ok: true, data }))
+        .catch(fail('Pro cloud backup failed'));
+      return;
+    }
+    if (msg.type === 'xguru:pro-sync-pull') {
+      callXguruProApi('/api/pro/sync', { method: 'GET', token: msg.token })
+        .then((data) => sendResponse({ ok: true, data }))
+        .catch(fail('Pro cloud restore failed'));
+      return;
+    }
+    if (msg.type === 'xguru:pro-generate') {
+      callXguruProApi('/api/pro/ai/draft', {
+        method: 'POST',
+        token: msg.token,
+        timeoutMs: 45000,
+        body: { prompt: msg.payload && msg.payload.prompt },
+      })
+        .then((data) => sendResponse({ ok: true, text: data.text, dailyQuota: data.dailyQuota }))
+        .catch(fail('Pro AI draft failed'));
+      return;
+    }
+    if (msg.type === 'xguru:pro-packs-list') {
+      callXguruProApi('/api/pro/packs', { method: 'GET', token: msg.token })
+        .then((data) => sendResponse({ ok: true, data }))
+        .catch(fail('Pro official packs failed'));
+      return;
+    }
+    if (msg.type === 'xguru:packs-preview') {
+      fetchPublicPacksPreview()
+        .then((data) => sendResponse({ ok: true, data }))
+        .catch(fail('Official packs preview failed'));
+    }
+  }
+
+  /** 统一处理运行时消息；返回 true 表示异步回复 */
+  function handleRuntimeMessage(msg, sender, sendResponse, deps) {
+    const d = deps || {};
+    if (!msg || !msg.type) return false;
+    if (msg.type === 'xguru:byok-generate') {
+      callOpenAiCompat(msg.payload)
+        .then((text) => sendResponse({ ok: true, text }))
+        .catch((err) => sendResponse({ ok: false, error: (err && err.message) || 'API 调用失败' }));
+      return true;
+    }
+    if (PRO_MESSAGE_TYPES.has(msg.type)) {
+      isProCloudAllowed(d.storageArea).then((allowed) => {
+        if (!allowed) {
+          sendResponse({ ok: false, status: 0, code: 'blocked_by_policy', error: PRO_BLOCKED_ERROR });
+          return;
+        }
+        (d.handlePro || handleProMessage)(msg, sendResponse);
+      });
+      return true;
+    }
+    if (msg.type === 'xcos:open-options') {
+      const rt = d.runtime || (typeof chrome !== 'undefined' && chrome.runtime);
+      if (rt && typeof rt.openOptionsPage === 'function') {
+        Promise.resolve(rt.openOptionsPage()).then(
+          () => sendResponse({ ok: true }),
+          (err) => sendResponse({ ok: false, error: (err && err.message) || 'open_options_failed' })
+        );
+        return true;
+      }
+      sendResponse({ ok: false, error: 'open_options_unavailable' });
+      return false;
+    }
+    return false;
+  }
+
   if (typeof chrome !== 'undefined' && chrome.action && chrome.action.onClicked) {
     chrome.action.onClicked.addListener((tab) => {
       handleActionClick(tab, chrome.tabs);
@@ -124,60 +245,22 @@
   }
 
   if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
-    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-      if (!msg || !msg.type) return false;
-      if (msg.type === 'xguru:byok-generate') {
-        callOpenAiCompat(msg.payload)
-          .then((text) => sendResponse({ ok: true, text }))
-          .catch((err) => sendResponse({ ok: false, error: (err && err.message) || 'API 调用失败' }));
-        return true;
-      }
-      if (msg.type === 'xguru:pro-status') {
-        callXguruProApi('/api/pro/status', { token: msg.token })
-          .then((data) => sendResponse({ ok: true, data }))
-          .catch((err) => sendResponse({ ok: false, status: err.status || 0, error: (err && err.message) || 'Pro status check failed' }));
-        return true;
-      }
-      if (msg.type === 'xguru:pro-sync-push') {
-        callXguruProApi('/api/pro/sync', { method: 'PUT', token: msg.token, body: msg.payload })
-          .then((data) => sendResponse({ ok: true, data }))
-          .catch((err) => sendResponse({ ok: false, status: err.status || 0, error: (err && err.message) || 'Pro cloud backup failed' }));
-        return true;
-      }
-      if (msg.type === 'xguru:pro-sync-pull') {
-        callXguruProApi('/api/pro/sync', { method: 'GET', token: msg.token })
-          .then((data) => sendResponse({ ok: true, data }))
-          .catch((err) => sendResponse({ ok: false, status: err.status || 0, error: (err && err.message) || 'Pro cloud restore failed' }));
-        return true;
-      }
-      if (msg.type === 'xguru:pro-generate') {
-        callXguruProApi('/api/pro/ai/draft', {
-          method: 'POST',
-          token: msg.token,
-          timeoutMs: 45000,
-          body: { prompt: msg.payload && msg.payload.prompt },
-        })
-          .then((data) => sendResponse({ ok: true, text: data.text, dailyQuota: data.dailyQuota }))
-          .catch((err) => sendResponse({ ok: false, status: err.status || 0, error: (err && err.message) || 'Pro AI draft failed' }));
-        return true;
-      }
-      if (msg.type === 'xguru:pro-packs-list') {
-        callXguruProApi('/api/pro/packs', { method: 'GET', token: msg.token })
-          .then((data) => sendResponse({ ok: true, data }))
-          .catch((err) => sendResponse({ ok: false, status: err.status || 0, error: (err && err.message) || 'Pro official packs failed' }));
-        return true;
-      }
-      if (msg.type === 'xguru:packs-preview') {
-        fetchPublicPacksPreview()
-          .then((data) => sendResponse({ ok: true, data }))
-          .catch((err) => sendResponse({ ok: false, status: err.status || 0, error: (err && err.message) || 'Official packs preview failed' }));
-        return true;
-      }
-      return false;
-    });
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => handleRuntimeMessage(msg, sender, sendResponse));
   }
 
-  const api = { X_HOME_URL, isXDomainUrl, handleActionClick, callOpenAiCompat, callXguruProApi, fetchPublicPacksPreview };
+  const api = {
+    X_HOME_URL,
+    isXDomainUrl,
+    handleActionClick,
+    callOpenAiCompat,
+    callXguruProApi,
+    fetchPublicPacksPreview,
+    PRO_MESSAGE_TYPES,
+    PRO_BLOCKED_ERROR,
+    readSafetyConfig,
+    isProCloudAllowed,
+    handleRuntimeMessage,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { background: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

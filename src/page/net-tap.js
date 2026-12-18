@@ -55,6 +55,11 @@
   const RG_FETCH_DONE = 'xguru:reply-guard-fetch-done';
   const RG_SEND_REQ = 'xguru:reply-guard-send-req';
   const RG_SEND_DONE = 'xguru:reply-guard-send-done';
+  /*
+   * X Creator OS：禁止通过内部接口 CreateTweet 代发任何内容。
+   * 本文件运行在页面主环境，消息通道无法鉴权，因此用构建常量关闭，页面脚本与设置均无法开启。
+   */
+  const ALLOW_API_POSTING = false;
   const GROK_ADD_RE = /\/2\/grok\/add_response\.json(?:\?|$)/;
   const NOTIFICATIONS_REST_RE = /\/(?:i\/api\/)?2\/notifications\/[^?]+\.json(?:\?|$)/i;
   const DEFAULT_BEARER = 'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
@@ -955,6 +960,10 @@
     if (ev.data.source === RG_SEND_REQ) {
       const { id, replyToId, text, targetLang } = ev.data;
       const reply = (payload) => window.postMessage(Object.assign({ source: RG_SEND_DONE, id, replyToId }, payload), location.origin);
+      if (!ALLOW_API_POSTING) {
+        reply({ ok: false, status: 0, error: 'api_posting_disabled' });
+        return;
+      }
       try {
         const cleanText = String(text || '').trim();
         const inReplyTo = String(replyToId || '').trim();

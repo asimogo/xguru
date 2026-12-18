@@ -1,0 +1,163 @@
+# X Creator OS · 安全与隐私审计
+
+> 适用范围：基于 XGuru v0.1.12（上游 `mileson/xguru`，基准 Commit `500d1f69a46047c90e918ec7aabb0cb0f954c774`）的个人二开分支 `creator-os`。
+> 审计方式：逐文件阅读源码（manifest、background、三个 MAIN world 脚本、全部 core 模块、main.js 中所有网络触发点与定时器），未做动态抓包。
+> 结论按「上游现状 → 风险 → X Creator OS 的处理」组织。处理状态以本文件最新版本为准。
+
+## 1. 威胁模型
+
+本工具运行在用户的 **个人主账号** 上，最重要的资产是账号本身（不被限流、不被判定为自动化、不被冒名发帖），其次是本地运营数据与 AI API Key。
+
+需要防范的情况：
+
+1. 插件替用户发帖、回复或点击 X 原生按钮，导致非本人意愿的公开行为。
+2. 插件在用户不知情时，以用户登录态高频调用 X 内部接口，触发风控或限流。
+3. 运营数据、推文内容或 API Key 被发送到用户未明确授权的第三方。
+4. 推文正文中的恶意文本（提示词注入）操纵 AI 评估结果。
+5. 本地数据不可导出、不可清除，或导出文件意外包含凭证。
+
+不在本工具防护范围内的情况：x.com 页面自身被攻破（XSS）、恶意浏览器扩展、本机被入侵。
+
+## 2. Manifest 权限审计
+
+| 项 | 上游 v0.1.12 | 评估 | X Creator OS |
+|---|---|---|---|
+| `permissions: storage` | 有 | 必需 | 保留 |
+| `host_permissions: x.com / twitter.com` | 有 | 必需（内容脚本 + 同源请求） | 保留 |
+| `host_permissions: xguru.org` | 有 | 仅 Pro 商业服务使用 | 保留权限，但由安全策略默认阻断所有 xguru.org 请求（见 §5）。后续可移入 optional |
+| `optional_host_permissions`：7 个 AI 服务商域名 + localhost | 有 | 仅用户自定义 API 时按需申请 | 保留。（Phase 1 计划：新增 `https://*/*` 作为 **可选** 模式，仅在用户于设置页保存自定义 Base URL 时，按该 origin 单独申请） |
+| `content_scripts` MAIN world：`xct-signer.js`、`net-tap.js`、`grok-client.js` | 有 | 见 §4 高风险项 | 保留被动采集；主动能力受策略约束 |
+| `web_accessible_resources` | 图标与分享卡素材 | 低风险 | 保留 |
+| `options_ui` | 无 | — | 新增扩展设置页（运行在扩展自身源，不在 x.com 页面内） |
+
+没有 `cookies`、`tabs`、`scripting`、`webRequest`、`<all_urls>` 等权限。
+
+## 3. 网络请求清单（上游行为）
+
+| # | 请求 | 代码位置 | 触发方式 | 上游默认 |
+|---|---|---|---|---|
+| N1 | 被动读取 X 页面自身请求的响应（数据分析、时间线、推文详情、通知） | `net-tap.js` 包装 `fetch`/`XMLHttpRequest` | 用户正常浏览 | 开启 |
+| N2 | 重放数据分析只读查询（`accountOverviewDailyQuery`、`contentPageQuery`、OCR 收益接口） | `main.js` `checkAutoSync`/`triggerSync`，`net-tap.js` SYNC_REQ | 每 30 秒检查，页面可见时每 3 分钟一次 | **强制开启**（`store.js` `loadSettings` 把 `autoSync` 写死为 `true`） |
+| N3 | 拉取本人文章标题（`UserArticlesTweets`） | `maybeFetchArticleTitles` | 识别账号后 / 手动同步后，有缺失标题时 | 开启 |
+| N4 | 重放首页时间线（`HomeTimeline`） | `checkRadarAutoSync` | 页面可见时每 15 分钟 | 开启（已捕获模板后） |
+| N5 | 拉取标杆账号资料与推文（`UserByScreenName` + `UserTweets`） | `checkBenchmarkAutoSync` | 每 10 分钟挑最多 2 个超过 1 小时未更新的账号 | 开启（有标杆账号时） |
+| N6 | 评论区巡检：`/i/api/2/notifications/mentions.json`、`NotificationsTimeline`，并对每个候选再请求 `TweetDetail`，随后 **自动调用 AI 批量起草回复** | `checkReplyGuardAutoScan` → `runReplyGuardScan` | 在首页 / 通知页每 15 分钟 | 开启（`replyGuardAutoPeek: true`） |
+| N7 | **通过内部接口 `CreateTweet` 发送回复** | `net-tap.js` RG_SEND_REQ，`main.js` `executeBatchReplySend` | 用户在巡检弹窗点击批量发送，逐条间隔 2.5–4.5 秒 | 功能可用 |
+| N8 | **自动点击 X 原生「发布 / 回复」按钮** | `share.js` `fillComposerText` / `postToX`（`autoPublish: true`） | 用户点击「一键 X 发布」「一键回复」 | 功能可用 |
+| N9 | Grok 对话（`grok.x.com/2/grok/add_response.json`） | `grok-client.js` | 默认 AI 引擎为 X Grok；写稿、拆解、公式解读、巡检起草均会调用 | 默认引擎 |
+| N10 | Grok 额度（GraphQL `grokAccountJwtQuery` + `grok.com` gRPC） | `grok-client.js` `fetchGrokQuota` | 打开小精灵、设置页、生成成功后 | 开启 |
+| N11 | 拉取 `https://x.com/` 首页 HTML，借用 X 自身 webpack 运行时生成 `x-client-transaction-id` | `xct-signer.js` | 首次需要签名时（Grok、重放请求） | 开启 |
+| N12 | 爆款公式 AI 自动解读 | `maybeRefreshTopFormula` | 识别账号、数据更新、切换面板等时机自动触发 | 开启 |
+| N13 | xguru.org：Pro 状态、云端备份上传/拉取、托管 AI、官方包列表、公开包预览 | `background.js` | 配置 Pro Token 后自动备份；打开官方包时预览 | Pro 用户自动 |
+| N14 | 用户自定义 OpenAI 兼容 API `${baseUrl}/chat/completions` | `background.js` `callOpenAiCompat` | 选择自定义 API 后的各类 AI 调用 | 用户配置后 |
+
+被动采集（N1）不会产生额外请求。N2–N6 会以用户登录态额外请求 X 内部接口；N7、N8 会产生公开行为。
+
+## 4. 风险发现
+
+严重度按「对个人主账号的影响 × 发生条件」评估。
+
+### H1 · 插件内置 API 代发回复（N7）——高
+
+- `net-tap.js` 在 MAIN world 监听 `xguru:reply-guard-send-req`，收到后用当前登录态调用 GraphQL `CreateTweet` 发布回复，绕过 X 原生编辑器与发布按钮。
+- 消息通道没有鉴权：任何能在 x.com 页面执行脚本的代码都能投递该消息。（实事求是地说，能在页面执行脚本的代码本来就能直接调用该接口，所以它不是额外的权限提升；主要问题是 **插件本身提供了批量程序化发帖能力**。）
+- 违反任务书 §2.8–2.10「所有真实发布及互动行为由用户本人完成」「不以批量互动为目标」。
+
+**处理**：在 `net-tap.js` 以构建常量 `ALLOW_API_POSTING = false` 关闭该分支，页面脚本和设置都无法打开；巡检弹窗的批量发送只保存跳过/拉黑决定，并提示用户到原帖手动回复。
+
+### H2 · 自动点击原生发布按钮（N8）——高
+
+- 「一键 X 发布」「一键回复」会把文本填入编辑器后，由插件点击 X 的发布按钮。
+- 虽然由用户点击插件按钮触发，但最终的发布动作不是用户本人在 X 界面上完成的，与任务书 §10「不触发发布」「不得拦截或接管 X 的原生发布按钮」冲突。
+
+**处理**：安全策略 `autoPublishClick` 默认关闭。关闭时隐藏「一键发布 / 一键回复」按钮，分享卡的发布按钮退化为「填入到 X」；保留「填入」能力，由用户亲自检查并点击发布。
+
+### H3 · 默认开启的后台重放与自动巡检（N2、N4、N5、N6、N12）——高
+
+- 页面可见期间，插件会周期性地以用户登录态重放内部接口：数据分析每 3 分钟、首页时间线每 15 分钟、标杆账号每 10 分钟、通知与推文详情每 15 分钟。其中 `autoSync` 被 `loadSettings` 强制改写为 `true`，用户无法关闭。
+- 评论巡检和爆款公式会在用户未操作时自动调用 AI（默认是 X Grok）。
+- 违反任务书 §18.5「禁止默认启用未经用户明确授权的自动巡检、批量回复和后台拉取功能」。
+
+**处理**：新增安全策略层 `src/core/safety.js`，以下开关全部默认关闭，并在设置页「数据与隐私」中逐项说明后由用户自行开启：
+
+| 策略开关 | 控制的上游行为 |
+|---|---|
+| `autoAnalyticsSync` | N2 数据分析定时重放（手动「同步」按钮与访问分析页时的被动采集不受影响） |
+| `autoRadarSync` | N4 首页时间线定时重放（被动采集不受影响） |
+| `autoBenchmarkSync` | N5 标杆账号定时拉取（在标杆页手动拉取不受影响） |
+| `autoReplyGuardScan` | N6 评论区自动巡检及其自动 AI 起草（手动打开巡检不受影响） |
+| `copilotAutoPeek` | 小精灵自动弹出（及其附带的 Grok 额度请求） |
+| `autoTopFormula` | N12 爆款公式自动 AI 解读（手动点击刷新不受影响） |
+
+### H4 · 借用 X 内部签名与 Grok 内部接口（N9、N10、N11）——高
+
+- `xct-signer.js` 加载 X 的 `ondemand.s` 模块生成 `x-client-transaction-id`，用于 Grok 和各类重放请求。`grok-client.js` 读取 `ct0` Cookie 作为 CSRF 头，以用户会话调用 Grok 内部接口并查询额度。
+- 这类调用属于平台反自动化校验的敏感区域；任务书 §18.8 要求不 **新增** 此类能力，§18.6 要求不读取 Cookie。上游已有，不在本次新增范围内，但需默认收紧。
+
+**处理**：安全策略 `xGrok` 默认关闭。关闭时，上游 AI 功能在选择 X Grok 引擎时会返回明确提示（改用自定义 API 或手动开启），Grok 额度查询也不再发起。X Creator OS 新增的战略评估 **不使用** Grok，只使用用户自带 Key 的 OpenAI 兼容 API，并且不读取任何 Cookie。手动同步、手动拉取标杆等上游功能仍会读取 `ct0` 并使用签名，这一点在设置页中明确告知。
+
+### M1 · 上游 Pro 商业服务（N13）——中
+
+- 配置 Pro Token 后，插件会自动把标杆账号库、分身包等数据备份到 `xguru.org`；打开官方包时还会访问公开预览接口。
+- 违反任务书 §18.4「不自动连接上游 Pro 商业服务」。
+
+**处理**：安全策略 `proCloud` 默认关闭；关闭时 `background.js` 拒绝所有 `xguru:pro-*` 与 `xguru:packs-preview` 消息，`main.js` 不再安排自动云同步。
+
+### M2 · MAIN world ↔ 内容脚本消息通道未鉴权——中
+
+- `xguru:capture`、`xguru:timeline-capture` 等消息只校验 `ev.source === window`，页面脚本可以伪造采集数据（数据投毒）。
+- 影响：伪造的推文文本、指标可能进入本地缓存和 AI 评估输入。
+
+**处理（Phase 1）**：不改动上游通道。X Creator OS 把所有推文数据（无论来自 GraphQL 还是 DOM）都视为不可信输入：提示词中以分隔块包裹并声明不可信，AI 输出经过 Schema 与数值校验，最终分数由本地规则计算与约束（见 `STRATEGY_ENGINE.md`）。
+
+### M3 · AI API Key 存储——中
+
+- 上游把 Key 明文存于 `chrome.storage.local.xguruAiKey`，由内容脚本（隔离环境）读取后，随消息传给后台。没有注入 MAIN world，诊断日志也会过滤 `token/auth/secret` 等字段，这部分是合格的。
+- 扩展存储没有加密；能访问扩展存储的扩展上下文都能读取。
+
+**处理（Phase 1）**：X Creator OS 使用独立键 `xcos:aiKey`，**只由后台 Service Worker 读取**，内容脚本和页面脚本都拿不到；设置页只写入、不回显。所有导出功能均使用白名单字段构建，不含 Key。
+
+### L1 · 未经核实的「行业均值」常量——低（数据诚实性）
+
+- `view.js` 中 `AVG_V_SHARE = 0.1` 以「与行业均值相比」的形式展示认证曝光占比，来源不明。
+- 收益单价由用户自己的历史发放记录校准（`estimate.js`），没有使用第三方单价，这一点符合 §17。
+
+**处理**：Phase 1 不改动，列入 Phase 5「数据口径核查」。
+
+### L2 · 推文解析把「未知」记成 0——低（数据诚实性）
+
+- `radar.extractTweetResult` 会丢弃浏览量未知的推文，粉丝数缺失时记为 0。对流速徽章没有问题，但不适合战略评估。
+
+**处理（Phase 1）**：在 `radar.js` 中新增 `extractTweetFacts`，缺失字段保留 `null`，不修改原函数行为。
+
+### L3 · 品牌——低
+
+- README 声明「蓝V大神」「XGuru」名称与 `icons/` 资产归原作者所有，衍生分发版不得冒用。
+
+**处理**：扩展名称改为 X Creator OS，工具栏图标改为独立生成的 `icons/xcos/*`，README 顶部注明为非官方个人二开版本。上游面板内部仍有「蓝V大神」文案与原 Logo（属于沿用的上游功能界面），列为已知遗留项；本版本不对外分发。
+
+### 信息项
+
+- `settings` 在 `main.js` 的 `storage.onChanged` 中未经过 `loadSettings` 的清洗，属于上游的小问题，不影响安全。
+- 上游诊断日志导出只包含状态字段，已核对 `log.js` 的过滤规则。
+- 预置标杆头像来自 `pbs.twimg.com`（X 自己的 CDN）。
+
+## 5. X Creator OS 新增部分的安全设计
+
+> 状态：Phase 0 完成第 7、8 条中的安全策略开关部分；其余为 Phase 1 的设计要求，实现后在此更新。
+
+1. **不发帖、不互动**：新增代码中没有任何点赞、关注、转发、回复、发帖或点击 X 原生按钮的逻辑。「复制切入角度」只写剪贴板。
+2. **AI 按需调用**：新增 AI 功能有总开关（默认关闭）；只有用户点击「分析价值」时才发请求，没有任何后台批量调用。
+3. **调用约束**：后台网关统一处理超时、并发上限、单次取消、失败重试上限与每日调用预算；同一推文的请求会去重并缓存。
+4. **数据发送范围**：只发送被分析推文的正文、作者公开信息、公开互动指标、本地初筛结果，以及当前账号战略摘要。不发送 Cookie、Token、私信、他人数据或本地历史数据。
+5. **提示词注入防护**：推文内容放在 `<tweet_data>` 分隔块中并声明为不可信数据；分隔符被转义；AI 输出只接受符合 Schema 的 JSON；总分由本地按权重重新计算，并受相关性闸门等本地规则约束。
+6. **失败可见**：AI 失败、超时、校验不通过时显示具体原因，不展示任何结果，也不把本地初筛伪装成 AI 结论。
+7. **本地优先**：所有新增数据存在 `chrome.storage.local`，按账号 handle 分区；设置页提供导出、清除功能；没有遥测。
+8. **一键关闭**：设置页可以一键关闭全部新增 AI 功能，或关闭 X Creator OS 的页内界面。
+
+## 6. 遗留风险
+
+- 用户手动开启的上游功能（手动同步、手动拉取标杆、手动巡检、X Grok）仍会以登录态调用内部接口并生成签名，频率由用户的操作决定。
+- 页面脚本可以伪造推文数据，影响评估输入（见 M2）。
+- 自定义 AI 服务商会收到被分析推文的内容，需由用户自行选择可信的服务商。
+- 多个 x.com 标签页同时写入同一账号数据时，存在后写覆盖的可能（概率低，且只影响评估缓存与决策记录）。

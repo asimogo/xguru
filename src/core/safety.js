@@ -1,0 +1,247 @@
+/*
+ * X Creator OS 全局配置与安全策略：
+ * 1. 统一维护 chrome.storage.local['xcos:config']（页内开关、上游高风险功能开关、AI 网关配置）；
+ * 2. 上游高风险功能（定时重放、自动巡检、自动发布、Grok、Pro 云服务）默认全部关闭，
+ *    配置加载完成前一律按关闭处理（fail-closed）；
+ * 3. 纯函数部分（normalizeConfig 等）可在 Node 中测试。
+ */
+(function (root) {
+  'use strict';
+
+  const CONFIG_KEY = 'xcos:config';
+  const CONFIG_SCHEMA_VERSION = 1;
+
+  /** 上游已有、默认关闭的高风险行为；文案供设置页展示 */
+  const SAFETY_FEATURES = [
+    {
+      key: 'autoAnalyticsSync',
+      zh: '自动同步创作者数据',
+      desc: '页面可见时每 3 分钟以登录态重放「数据分析」与收益接口。关闭后仍可手动同步，访问分析页时也会被动更新。',
+    },
+    {
+      key: 'autoRadarSync',
+      zh: '自动刷新热点雷达',
+      desc: '每 15 分钟重放一次首页时间线请求。关闭后只使用正常浏览时看到的推文。',
+    },
+    {
+      key: 'autoBenchmarkSync',
+      zh: '自动拉取标杆账号',
+      desc: '每 10 分钟后台请求最多 2 个标杆账号的资料与推文。关闭后可在标杆页手动拉取。',
+    },
+    {
+      key: 'autoReplyGuardScan',
+      zh: '评论区自动巡检',
+      desc: '每 15 分钟请求通知与推文详情接口，并自动调用 AI 批量起草回复。关闭后仍可手动打开巡检。',
+    },
+    {
+      key: 'copilotAutoPeek',
+      zh: '小精灵自动弹出',
+      desc: '发现热点时自动弹出写稿面板，并查询 Grok 额度。',
+    },
+    {
+      key: 'autoTopFormula',
+      zh: '爆款公式自动 AI 解读',
+      desc: '数据更新时自动调用 AI 解读爆款公式。关闭后仍可手动点击刷新。',
+    },
+    {
+      key: 'autoPublishClick',
+      zh: '一键发布（由插件点击发布按钮）',
+      desc: '填入编辑器后由插件点击 X 的「发布 / 回复」按钮。关闭后只填入，由你本人检查并点击发布。',
+    },
+    {
+      key: 'xGrok',
+      zh: '使用 X Grok 引擎',
+      desc: '借用 X 网页签名与登录会话调用 Grok 内部接口，并读取 ct0 Cookie。存在账号风控风险。',
+    },
+    {
+      key: 'proCloud',
+      zh: '连接 XGuru Pro 云服务',
+      desc: '向 xguru.org 发送 Pro 校验、云端备份、托管 AI 与官方包请求。',
+    },
+  ];
+
+  const DEFAULT_SAFETY = Object.freeze(SAFETY_FEATURES.reduce((acc, f) => {
+    acc[f.key] = false;
+    return acc;
+  }, {}));
+
+  const DEFAULT_AI = Object.freeze({
+    enabled: false,
+    provider: 'openai-compatible',
+    baseUrl: '',
+    model: '',
+    jsonMode: true,
+    temperature: 0.2,
+    timeoutMs: 30000,
+    maxRetries: 1,
+    maxConcurrent: 2,
+    dailyBudget: 100,
+  });
+
+  const DEFAULT_CONFIG = Object.freeze({
+    schemaVersion: CONFIG_SCHEMA_VERSION,
+    enabled: true,
+    safety: DEFAULT_SAFETY,
+    ai: DEFAULT_AI,
+  });
+
+  function clampInt(v, min, max, fallback) {
+    const n = Math.round(Number(v));
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  function clampNum(v, min, max, fallback) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  /** 只接受 https，或本机调试用的 http://localhost / 127.0.0.1；返回去掉末尾斜杠的地址，非法时返回空串 */
+  function normalizeBaseUrl(raw) {
+    const s = String(raw || '').trim().replace(/\/+$/, '');
+    if (!s) return '';
+    let u;
+    try {
+      u = new URL(s);
+    } catch (e) {
+      return '';
+    }
+    const isLocal = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLocal)) return '';
+    if (u.username || u.password) return '';
+    return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`;
+  }
+
+  function normalizeAiConfig(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    return {
+      enabled: r.enabled === true,
+      provider: 'openai-compatible',
+      baseUrl: normalizeBaseUrl(r.baseUrl),
+      model: String(r.model || '').trim().slice(0, 120),
+      jsonMode: r.jsonMode !== false,
+      temperature: clampNum(r.temperature, 0, 1, DEFAULT_AI.temperature),
+      timeoutMs: clampInt(r.timeoutMs, 5000, 120000, DEFAULT_AI.timeoutMs),
+      maxRetries: clampInt(r.maxRetries, 0, 2, DEFAULT_AI.maxRetries),
+      maxConcurrent: clampInt(r.maxConcurrent, 1, 4, DEFAULT_AI.maxConcurrent),
+      dailyBudget: clampInt(r.dailyBudget, 1, 2000, DEFAULT_AI.dailyBudget),
+    };
+  }
+
+  function normalizeConfig(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const srcSafety = r.safety && typeof r.safety === 'object' ? r.safety : {};
+    const safety = {};
+    for (const f of SAFETY_FEATURES) safety[f.key] = srcSafety[f.key] === true;
+    return {
+      schemaVersion: CONFIG_SCHEMA_VERSION,
+      enabled: r.enabled !== false,
+      safety,
+      ai: normalizeAiConfig(r.ai),
+    };
+  }
+
+  /** AI 网关是否已就绪（总开关打开且 Base URL、模型名已填写）；不检查 Key，Key 只由后台读取 */
+  function isAiConfigured(config) {
+    const ai = config && config.ai;
+    return !!(ai && ai.enabled && ai.baseUrl && ai.model);
+  }
+
+  /* ---------- 运行时缓存（内容脚本 / 后台 / 设置页） ---------- */
+
+  let current = normalizeConfig(null);
+  let loaded = false;
+  let loadPromise = null;
+  const listeners = new Set();
+
+  function hasChromeStorage() {
+    return typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
+  }
+
+  function applyRaw(raw) {
+    current = normalizeConfig(raw);
+    loaded = true;
+    for (const fn of listeners) {
+      try { fn(current); } catch (e) { /* 监听器异常不影响其它监听器 */ }
+    }
+  }
+
+  function load() {
+    if (!hasChromeStorage()) return Promise.resolve(current);
+    if (!loadPromise) {
+      loadPromise = chrome.storage.local.get(CONFIG_KEY)
+        .then((r) => {
+          applyRaw(r && r[CONFIG_KEY]);
+          return current;
+        })
+        .catch(() => current);
+    }
+    return loadPromise;
+  }
+
+  async function save(patch) {
+    if (!hasChromeStorage()) throw new Error('storage_unavailable');
+    const r = await chrome.storage.local.get(CONFIG_KEY);
+    const prev = normalizeConfig(r && r[CONFIG_KEY]);
+    const p = patch && typeof patch === 'object' ? patch : {};
+    const next = normalizeConfig({
+      enabled: p.enabled !== undefined ? p.enabled : prev.enabled,
+      safety: Object.assign({}, prev.safety, p.safety || {}),
+      ai: Object.assign({}, prev.ai, p.ai || {}),
+    });
+    await chrome.storage.local.set({ [CONFIG_KEY]: next });
+    applyRaw(next);
+    return next;
+  }
+
+  /** 上游高风险功能是否被允许；配置尚未加载完成时一律返回 false */
+  function allows(feature) {
+    if (!loaded) return false;
+    return current.safety[feature] === true;
+  }
+
+  function getConfig() {
+    return JSON.parse(JSON.stringify(current));
+  }
+
+  function isLoaded() {
+    return loaded;
+  }
+
+  function onChange(fn) {
+    if (typeof fn === 'function') listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  if (hasChromeStorage()) {
+    load();
+    if (chrome.storage.onChanged && chrome.storage.onChanged.addListener) {
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local' || !changes[CONFIG_KEY]) return;
+        applyRaw(changes[CONFIG_KEY].newValue);
+      });
+    }
+  }
+
+  const api = {
+    CONFIG_KEY,
+    CONFIG_SCHEMA_VERSION,
+    SAFETY_FEATURES,
+    DEFAULT_SAFETY,
+    DEFAULT_AI,
+    DEFAULT_CONFIG,
+    normalizeBaseUrl,
+    normalizeAiConfig,
+    normalizeConfig,
+    isAiConfigured,
+    load,
+    save,
+    allows,
+    getConfig,
+    isLoaded,
+    onChange,
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.XP = Object.assign(root.XP || {}, { safety: api });
+})(typeof globalThis !== 'undefined' ? globalThis : this);

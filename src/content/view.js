@@ -3433,6 +3433,8 @@
       ? (isReplyMode ? L('正在回复…', 'Replying…') : L('正在发布…', 'Posting…'))
       : (isReplyMode ? L('一键回复', '1-Click Reply') : L('一键 X 发布', '1-Click Post'));
     const actionDisabled = !activeText || cp.loading || cp.publishing;
+    const safetyApi = root.XP && root.XP.safety;
+    const showPublishBtn = !safetyApi || typeof safetyApi.allows !== 'function' || safetyApi.allows('autoPublishClick');
     const isLowFreq = Boolean(m && m.settings && m.settings.copilotPeekFreq === 'low');
     const muteOpen = Boolean(cp.muteMenuOpen);
     const muteBtnHtml = `<div class="cp-mute-wrap">
@@ -3457,7 +3459,7 @@
       : `<div class="cp-foot-stack">
           <div class="cp-foot-pri">
             <button type="button" class="cp-btn sec" data-act="copilot-fill"${actionDisabled ? ' disabled' : ''}>${fillBtnLabel}</button>
-            <button type="button" class="cp-btn pri" data-act="copilot-publish"${actionDisabled ? ' disabled' : ''}>${ICONS.xLogo}<span>${pubBtnLabel}</span></button>
+            ${showPublishBtn ? `<button type="button" class="cp-btn pri" data-act="copilot-publish"${actionDisabled ? ' disabled' : ''}>${ICONS.xLogo}<span>${pubBtnLabel}</span></button>` : ''}
           </div>
           <div class="cp-foot-sub">
             ${muteBtnHtml}
@@ -4444,7 +4446,9 @@
     } else if (rgUi.finished) {
       primaryBtn = `<button type="button" class="rg-send-btn" data-act="rg-close">${L('完成并关闭', 'Done')}</button>`;
     } else if (items.length) {
-      const label = pendingReplyCount > 0
+      // X Creator OS 加载安全策略后不再代发回复，按钮只保存筛选结果
+      const noApiPosting = !!(root.XP && root.XP.safety);
+      const label = pendingReplyCount > 0 && !noApiPosting
         ? L(`一键批量回复 (${pendingReplyCount})`, `Batch Reply (${pendingReplyCount})`)
         : L('保存跳过与黑名单', 'Apply Skips & Blocks');
       primaryBtn = `<button type="button" class="rg-send-btn" data-act="rg-send-batch"${isBusy ? ' disabled' : ''}>${ICONS.xLogo}<span>${label}</span></button>`;

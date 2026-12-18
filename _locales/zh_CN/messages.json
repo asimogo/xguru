@@ -1,6 +1,6 @@
 {
-  "extName": { "message": "蓝V大神 - X 创作者收益与爆款助手" },
-  "extShortName": { "message": "蓝V大神" },
-  "extDescription": { "message": "在 x.com 右侧栏或右下角显示原创内容奖励的达标进度、累计与预估收益，以及近期爆款帖子。数据只存在本机。" },
-  "actionTitle": { "message": "蓝V大神" }
+  "extName": { "message": "X Creator OS（个人二开版）" },
+  "extShortName": { "message": "X Creator OS" },
+  "extDescription": { "message": "个人自用的 X 创作者运营决策辅助：判断什么值得做、什么不值得做。基于开源 XGuru（AGPL-3.0）二次开发，非官方版本。数据只存在本机。" },
+  "actionTitle": { "message": "X Creator OS" }
 }

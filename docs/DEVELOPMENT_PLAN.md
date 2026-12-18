@@ -1,0 +1,99 @@
+# X Creator OS · 开发计划与技术方案
+
+> 目标闭环：打开 X → 浏览时间线 → 点击推文价值分析 → 获取战略评分 → 查看推荐行动和原创切入角度 → 手动选择是否参与。
+> 完成该闭环后暂停新增大功能，等待实际使用反馈。
+
+## 1. 现状结论（Phase 0 审计）
+
+详见 [ARCHITECTURE.md](ARCHITECTURE.md) 与 [SECURITY_REVIEW.md](SECURITY_REVIEW.md)。
+
+### 1.1 可直接复用
+
+| 能力 | 来源 |
+|---|---|
+| 被动读取时间线 / 推文详情 GraphQL 响应 | `net-tap.js` → `main.js ingestTimeline / ingestTweetContextCapture` |
+| 推文 DOM 定位、头部插入点、引用卡片识别、正文与回复上下文提取 | `copilot.findFeedTweetTargets`、`findQuotedTweetTargets`、`extractTweetFromContainer` |
+| 爆款评分、平均流速（累计浏览 ÷ 发布时长）、DOM 计数兜底 | `radar.scoreTweet`、`buildVelocityInsight`、`extractDomTweetMetrics` |
+| 广告识别（timeline entry 层 `promotedMetadata`） | `radar.promotedTweetIdFrom` |
+| 自定义 OpenAI 兼容 API 的后台请求、可选域名权限申请 | `background.js`、`main.js` |
+| 按账号分区存储与串行更新队列模式 | `store.js` |
+| 诊断日志敏感字段过滤 | `log.js` |
+| 收益单价只按本人历史发放校准 | `estimate.js` |
+
+### 1.2 需要改造
+
+| 项 | 原因 | 方式 |
+|---|---|---|
+| 推文解析的「未知」语义 | 浏览量未知时丢弃推文，粉丝缺失记为 0 | `radar.js` 新增 `extractTweetFacts / extractTimelineFacts`，原函数不变 |
+| 中文关键词匹配 | 上游只有用于画像的 2–3 字切词，没有简繁兼容 | 新增 `text-match.js`（简繁折叠、全半角、中文连续文本子串匹配、英文词边界） |
+| AI 调度 | 上游没有超时以外的约束；Key 经内容脚本传递 | 扩展 `ai-brain.js` 的网关工具函数；后台新增 X Creator OS 专用网关，Key 只由后台读取 |
+| 上游高风险功能 | 默认开启 | Phase 0 已加安全策略层，默认关闭 |
+| 标杆账号属性与分类 | 只有赛道 id | Phase 3 扩展 `benchmarks.js` |
+
+### 1.3 必须新增
+
+`strategy.js`（账号战略）、`content-judge.js`（初筛与评估）、`decision-log.js`（评估缓存与决策记录）、`xcos-store.js`（存储适配）、`creator-os.js` + `xcos-view.js`（页内徽章与详情面板）、扩展设置页、后台 AI 网关；后续阶段再加 `topic-bank.js`、`post-review.js`、`action-planner.js`。
+
+不机械创建重复模块：Phase 1 不新建 `action-planner.js`，「推荐行动」由 `content-judge.js` 的评估结果承载；Phase 4 的每日计划再独立成模块。
+
+### 1.4 对现有系统的影响
+
+- 对上游文件只做少量、可定位的修改：安全策略检查、`main.js` 中 4 处挂钩（账号识别、时间线 JSON、推文详情 JSON、信息流装饰）、`view.js` / `share.js` 隐藏自动发布按钮、`net-tap.js` 关闭代发。
+- 新数据全部使用 `xcos:` 前缀的独立存储键，不修改上游的 `acct:*` 与 `settings` 结构。
+- 上游测试必须保持全部通过；新增测试放在 `tests/xcos-*.test.js`。
+
+## 2. 分阶段计划
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| Phase 0 | 审计、基线、安全策略层、独立名称与图标、设置页骨架 | 已完成 |
+| Phase 1 | 多账号战略、阶段选择、觀筑先生预设、中文关键词兼容、本地初筛、战略徽章、AI 语义评估、结构化结果、详情面板、手动选择与决策记录、导出 | 进行中 |
+| Phase 2 | 手动触发 AI 草稿、回复角度深挖（L2）、人工反馈统计 | 未开始 |
+| Phase 3 | 原创选题库、标杆账号分类与候选发现、选题导出 | 未开始 |
+| Phase 4 | 原创主帖 / 回复发布前审核、每日行动计划、每周资产目标 | 未开始 |
+| Phase 5 | 复盘闭环、反馈准确率、官方 Analytics CSV 导入、数据口径核查、观测区间流速 | 未开始 |
+
+## 3. Phase 1 技术方案
+
+### 3.1 模块
+
+| 文件 | 类型 | 职责 |
+|---|---|---|
+| `src/core/text-match.js` | 纯函数 | 文本折叠（简繁、全半角、大小写）、关键词匹配、语言与简繁判断、文本哈希 |
+| `src/core/strategy.js` | 纯函数 | 战略 Schema、五个运营阶段、觀筑先生预设、校验与归一化、版本号、导入导出、复制 |
+| `src/core/content-judge.js` | 纯函数 | L0 本地初筛、评估提示词、AI 输出解析与 Schema 校验、本地约束与最终评分、缓存键 |
+| `src/core/decision-log.js` | 纯函数 | 评估缓存（上限 600 条）、决策记录（上限 3000 条）、已处理判断、导出 |
+| `src/core/xcos-store.js` | 存储适配 | `xcos:strategy:<handle>`、`xcos:data:<handle>` 的读写与串行更新队列 |
+| `src/core/radar.js` | 扩展 | `extractTweetFacts / extractTimelineFacts`（保留 null） |
+| `src/core/ai-brain.js` | 扩展 | 并发闸门、可重试判断、退避、每日预算、JSON 文本提取 |
+| `src/background.js` | 扩展 | `xcos:ai-chat` / `xcos:ai-abort` 网关；Key 只在这里读取 |
+| `src/content/xcos-view.js` | 纯函数 | 徽章与详情面板 HTML（全部转义） |
+| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、徽章注入、面板交互、评估流程、决策记录 |
+| `src/options/*` | 扩展页面 | 账号战略、内容评估、AI 模型、数据与隐私、决策记录 |
+
+### 3.2 评估分层
+
+- **L0 本地初筛**（每条可见推文，零成本）：广告、垃圾 / 诱导互动、互关互推、排除领域、黑名单、已处理、重复、时效、语言、核心 / 延伸赛道关键词。徽章显示「初筛」，不显示数字分，避免把规则结果伪装成 AI 评分。
+- **L1 AI 评估**（仅用户点击「分析价值」时）：返回结构化 JSON，本地校验后按用户权重计算总分，再应用本地约束。
+- **L2 深度分析**：Phase 2 再做。
+
+### 3.3 关键设计决定
+
+1. **战略设置放在扩展设置页**，不放在 x.com 页面内：设置页运行在扩展自身源，Key 输入不经过 x.com 页面；表单较长，也不适合塞进侧栏面板。
+2. **新 AI 功能只支持自带 Key 的 OpenAI 兼容 API**，不使用 X Grok（见 SECURITY_REVIEW H4）。
+3. **总分由本地计算**：AI 只给各维度分与理由，总分按用户权重加权；赛道相关性不足时设置上限（相关性闸门），保证「高流量无关内容」得不到高分。
+4. **评估结果与推荐行动必须一致**：本地按分档校正 AI 推荐行动，并把每次校正写进 `adjustments` 展示给用户。
+5. **决策记录只记录用户本人的选择**，不会触发任何 X 操作。
+
+### 3.4 Phase 1 不包含
+
+小批次评估当前可见推文、草稿生成、选题库、标杆分类、发布前审核、每日计划、观测区间流速、Analytics CSV 导入。
+
+## 4. 同步上游
+
+```bash
+git fetch upstream
+git checkout creator-os
+git merge upstream/main   # 冲突集中在 main.js / view.js / share.js / net-tap.js / background.js / manifest.json 的挂钩处
+npm test
+```
