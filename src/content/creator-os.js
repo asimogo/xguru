@@ -1,0 +1,767 @@
+/*
+ * X Creator OS 页内控制器（隔离世界内容脚本，在 main.js 之后加载）：
+ * 1. 从 main.js 转来的 GraphQL 响应中提取推文事实（保留未知值），DOM 兜底；
+ * 2. 在推文头部注入战略徽章（每条推文只注入一个，随 X 的 SPA 路由与 DOM 更新增量刷新）；
+ * 3. 点击徽章打开详情面板（Shadow DOM），用户点击「分析价值」后才调用 AI（经扩展后台网关，Key 不进入本脚本）；
+ * 4. 记录用户本人的选择与反馈；不触发任何 X 操作（不点赞、不关注、不转发、不回复、不发帖）。
+ */
+(function (root) {
+  'use strict';
+
+  const XP = root.XP || {};
+  const TM = XP.textMatch;
+  const ST = XP.strategy;
+  const CJ = XP.contentJudge;
+  const DL = XP.decisionLog;
+  const XS = XP.xcosStore;
+  const XV = XP.xcosView;
+  const R = XP.radar;
+  const C = XP.copilot;
+  const SAFE = XP.safety;
+  if (!TM || !ST || !CJ || !DL || !XS || !XV || !SAFE || typeof chrome === 'undefined' || !chrome.storage) return;
+
+  const store = XS.createStore(chrome.storage.local);
+  const FACTS_MAX = 1500;
+  const DOM_FACTS_TTL = 8000;
+  const EXCLUDED_PATH_RE = /^\/(i\/account_analytics|i\/jf\/|settings\/|messages|compose\/)/;
+  const STYLE_ID = 'xcos-badge-style';
+
+  const factsCache = new Map();
+  const domFactsCache = new Map();
+  const textHashOwner = new Map();
+  const uiState = new Map();
+  const inflight = new Map();
+  const targetsById = new Map();
+  const TARGETS_MAX = 300;
+
+  let handle = '';
+  let strategy = null;
+  let data = null;
+  let loadSeq = 0;
+  let aiStatus = null;
+  let aiStatusAt = 0;
+  let panel = null;
+
+  /* ---------- 基础 ---------- */
+
+  function enabled() {
+    return !!(SAFE.isLoaded() && SAFE.getConfig().enabled);
+  }
+
+  function host() {
+    return (root.XP && root.XP.xcosHost) || null;
+  }
+
+  function requestScan() {
+    const h = host();
+    if (h && typeof h.requestScan === 'function') h.requestScan();
+  }
+
+  function sendMessage(msg) {
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage(msg, (res) => {
+          const err = chrome.runtime.lastError;
+          resolve(err ? { ok: false, code: 'runtime', error: err.message || '扩展通信失败' } : (res || { ok: false, error: '无响应' }));
+        });
+      } catch (e) {
+        resolve({ ok: false, code: 'runtime', error: (e && e.message) || '扩展通信失败（可能需要刷新页面）' });
+      }
+    });
+  }
+
+  function isDarkTheme() {
+    try {
+      const bg = getComputedStyle(document.body).backgroundColor || '';
+      const m = bg.match(/(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+      if (!m) return false;
+      const lum = (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3])) / 255;
+      return lum < 0.5;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function ensureStyle() {
+    if (!document.getElementById(STYLE_ID)) {
+      const st = document.createElement('style');
+      st.id = STYLE_ID;
+      st.textContent = XV.BADGE_CSS;
+      (document.head || document.documentElement).appendChild(st);
+    }
+    const theme = isDarkTheme() ? 'dark' : 'light';
+    if (document.documentElement.dataset.xcosTheme !== theme) document.documentElement.dataset.xcosTheme = theme;
+  }
+
+  function removeAllBadges() {
+    document.querySelectorAll('[data-xcos-badge]').forEach((el) => el.remove());
+  }
+
+  /* ---------- 账号与数据 ---------- */
+
+  /** 读取账号战略与数据；resetUi=true 时清空页内状态（切换账号或战略变化时） */
+  async function loadAccount(h, resetUi) {
+    const seq = ++loadSeq;
+    const [s, d] = await Promise.all([store.loadStrategy(h), store.loadData(h)]);
+    if (seq !== loadSeq || h !== handle) return;
+    strategy = s;
+    data = d;
+    if (resetUi) {
+      for (const [id, st] of uiState) {
+        if (st.status !== 'loading') uiState.delete(id);
+      }
+    }
+    requestScan();
+    if (panel && panel.tweetId) renderPanel();
+  }
+
+  function setHandle(h) {
+    const next = ST.cleanHandle(h);
+    if (!next || next === handle) return;
+    handle = next;
+    strategy = null;
+    data = null;
+    uiState.clear();
+    closePanel();
+    removeAllBadges();
+    loadAccount(handle, true).catch(() => {});
+  }
+
+  /* ---------- 推文事实 ---------- */
+
+  function rememberFacts(f) {
+    if (!f || !f.id) return;
+    const prev = factsCache.get(f.id);
+    if (prev) factsCache.delete(f.id);
+    let merged = f;
+    if (prev) {
+      merged = Object.assign({}, prev);
+      for (const k of Object.keys(f)) {
+        if (f[k] !== null && f[k] !== undefined && f[k] !== '') merged[k] = f[k];
+      }
+      if (prev.views != null && f.views != null) merged.views = Math.max(prev.views, f.views);
+      merged.isPromoted = !!(prev.isPromoted || f.isPromoted);
+    }
+    factsCache.set(f.id, merged);
+    while (factsCache.size > FACTS_MAX) factsCache.delete(factsCache.keys().next().value);
+    const compactLen = TM.foldText(merged.text || '').replace(/\s+/g, '').length;
+    if (compactLen >= 24 && !merged.isRetweet) {
+      const hsh = TM.hashText(merged.text);
+      if (!textHashOwner.has(hsh)) textHashOwner.set(hsh, merged.id);
+      if (textHashOwner.size > FACTS_MAX * 2) textHashOwner.delete(textHashOwner.keys().next().value);
+    }
+  }
+
+  function ingestJson(json) {
+    if (!R || typeof R.extractTimelineFacts !== 'function' || !json) return;
+    const list = R.extractTimelineFacts(json, Date.now());
+    for (const f of list) rememberFacts(f);
+    if (list.length && enabled()) requestScan();
+  }
+
+  function domFacts(target, now) {
+    const id = target.linkInfo.id;
+    const cached = domFactsCache.get(id);
+    if (cached && now - cached.at < DOM_FACTS_TTL) return cached.facts;
+    const ex = C && typeof C.extractTweetFromContainer === 'function' ? C.extractTweetFromContainer(target, null) : null;
+    if (!ex) return null;
+    const dom = R && typeof R.extractDomTweetMetrics === 'function' ? R.extractDomTweetMetrics(target, now) : null;
+    let createdAt = dom ? dom.createdAt : null;
+    if (!createdAt && target.timeEl && target.timeEl.getAttribute) {
+      const ms = Date.parse(target.timeEl.getAttribute('datetime') || '');
+      createdAt = Number.isFinite(ms) && ms > 0 ? ms : null;
+    }
+    const facts = {
+      id,
+      url: ex.url || `https://x.com/i/web/status/${id}`,
+      authorHandle: ex.authorHandle || '',
+      authorName: ex.authorName || ex.authorHandle || '',
+      authorUserId: '',
+      authorVerified: null,
+      authorFollowers: null,
+      text: ex.text || '',
+      lang: null,
+      createdAt: createdAt || null,
+      views: dom ? dom.views : null,
+      likes: dom ? dom.likes : null,
+      replies: dom ? dom.replies : null,
+      retweets: dom ? dom.retweets : null,
+      quotes: null,
+      bookmarks: dom ? dom.bookmarks : null,
+      contentKind: ex.isReply ? 'reply' : 'post',
+      isReply: !!ex.isReply,
+      isQuote: null,
+      isRetweet: false,
+      isArticle: false,
+      isPromoted: false,
+      inReplyToHandle: ex.replyToHandles && ex.replyToHandles[0] ? ex.replyToHandles[0] : null,
+      quotedText: null,
+      hasImage: false,
+      hasVideo: false,
+      hasLink: false,
+      source: 'dom',
+      observedAt: now,
+    };
+    domFactsCache.set(id, { at: now, facts });
+    if (domFactsCache.size > 400) domFactsCache.delete(domFactsCache.keys().next().value);
+    return facts;
+  }
+
+  function factsForTarget(target, now) {
+    const id = target && target.linkInfo && String(target.linkInfo.id || '');
+    if (!id) return null;
+    const f = factsCache.get(id);
+    if (f && f.text) return f;
+    const d = domFacts(target, now);
+    if (f && d) return Object.assign({}, d, f, { text: f.text || d.text });
+    return f || d;
+  }
+
+  function viralFor(facts, now) {
+    if (!R || typeof R.buildVelocityInsight !== 'function' || !facts || !facts.views || !facts.createdAt) return null;
+    try {
+      const ins = R.buildVelocityInsight({
+        views: facts.views,
+        likes: facts.likes || 0,
+        retweets: facts.retweets || 0,
+        replies: facts.replies || 0,
+        bookmarks: facts.bookmarks || 0,
+        createdAt: facts.createdAt,
+      }, now, 'zh');
+      return ins && Number.isFinite(ins.score) ? { score: ins.score, velocityLabel: ins.velocityLabel || '' } : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /* ---------- 评估状态 ---------- */
+
+  function screenFor(facts, now) {
+    const handled = data ? DL.isHandled(data, facts.id) : null;
+    const hsh = TM.hashText(facts.text || '');
+    const owner = textHashOwner.get(hsh);
+    return CJ.localScreen(facts, strategy, {
+      now,
+      handled,
+      duplicateOf: owner && owner !== facts.id ? owner : null,
+    });
+  }
+
+  function evaluationFor(facts, screen) {
+    if (!data || !strategy) return null;
+    const key = CJ.cacheKeyFor(handle, strategy, facts.id, screen.textHash);
+    return DL.getEvaluation(data, key);
+  }
+
+  function stateFor(tweetId) {
+    let s = uiState.get(tweetId);
+    if (!s) {
+      s = { status: 'idle', error: null, showDetails: false, feedbackOpen: false, feedbackTags: [], notice: '', noticeErr: false };
+      uiState.set(tweetId, s);
+    }
+    return s;
+  }
+
+  /* ---------- 徽章 ---------- */
+
+  function findOwnBadge(target) {
+    const parent = target.insertParent;
+    if (parent && parent.children) {
+      for (const ch of parent.children) {
+        if (ch.hasAttribute && ch.hasAttribute('data-xcos-badge')) return ch;
+      }
+    }
+    if (target.headerRow && target.headerRow.querySelectorAll) {
+      for (const b of target.headerRow.querySelectorAll('[data-xcos-badge]')) {
+        if (!(C && typeof C.isInsideQuotedCard === 'function' && C.isInsideQuotedCard(b, target.tweetContainer))) return b;
+      }
+    }
+    return null;
+  }
+
+  function placeBadge(target, badge) {
+    const parent = target.insertParent;
+    let vel = null;
+    let write = null;
+    for (const ch of parent.children) {
+      if (ch.getAttribute('data-xguru-vel-badge') === '1') vel = ch;
+      else if (ch.hasAttribute('data-xguru-write-btn')) write = ch;
+    }
+    const ref = vel ? vel.nextSibling : (write || target.insertBefore || null);
+    if (badge.parentNode === parent && (badge.nextSibling === ref || badge === ref)) return;
+    if (ref && ref.parentNode !== parent) parent.appendChild(badge);
+    else parent.insertBefore(badge, ref);
+  }
+
+  function decorate(targets) {
+    if (!enabled() || !handle) {
+      removeAllBadges();
+      return;
+    }
+    if (EXCLUDED_PATH_RE.test(location.pathname)) return;
+    ensureStyle();
+    const now = Date.now();
+    const selfKey = handle.toLowerCase();
+    for (const target of targets || []) {
+      if (!target || target.isQuoted || !target.insertParent || !target.linkInfo) continue;
+      const existing = findOwnBadge(target);
+      const facts = factsForTarget(target, now);
+      if (!facts || String(facts.authorHandle || target.linkInfo.authorHandle || '').toLowerCase() === selfKey) {
+        if (existing) existing.remove();
+        continue;
+      }
+      const s = stateFor(facts.id);
+      let model;
+      if (!strategy) {
+        model = XV.badgeModel({ configured: false, viralScore: null });
+      } else {
+        const screen = screenFor(facts, now);
+        const ev = evaluationFor(facts, screen);
+        const viral = viralFor(facts, now);
+        model = XV.badgeModel({
+          configured: true,
+          screen,
+          evaluation: ev,
+          status: s.status,
+          viralScore: viral ? viral.score : null,
+          handled: data ? DL.isHandled(data, facts.id) : null,
+        });
+      }
+      let badge = existing;
+      if (!badge) {
+        badge = document.createElement('button');
+        badge.type = 'button';
+        badge.setAttribute('data-xcos-badge', '1');
+        badge.addEventListener('click', onBadgeClick, true);
+      }
+      badge.dataset.xcosTweet = facts.id;
+      placeBadge(target, badge);
+      const cls = `xcos-badge ${model.cls}${model.isLocal ? ' is-local' : ''}`;
+      if (badge.className !== cls) badge.className = cls;
+      if (badge.dataset.xcosKey !== model.key) {
+        badge.dataset.xcosKey = model.key;
+        badge.innerHTML = XV.renderBadgeInner(model);
+        badge.title = model.title;
+        badge.setAttribute('aria-label', model.segments.join('，'));
+      }
+      if (targetsById.has(facts.id)) targetsById.delete(facts.id);
+      targetsById.set(facts.id, target);
+      while (targetsById.size > TARGETS_MAX) targetsById.delete(targetsById.keys().next().value);
+    }
+    if (panel && panel.tweetId && panel.anchor && !panel.anchor.isConnected) {
+      const replacement = document.querySelector(`[data-xcos-badge][data-xcos-tweet="${CSS.escape(panel.tweetId)}"]`);
+      if (replacement) panel.anchor = replacement;
+    }
+  }
+
+  function onBadgeClick(ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const badge = ev.currentTarget;
+    const id = badge && badge.dataset.xcosTweet;
+    if (!id) return;
+    if (panel && panel.tweetId === id && panel.host.isConnected) {
+      closePanel();
+      return;
+    }
+    openPanel(id, badge);
+  }
+
+  /* ---------- 详情面板 ---------- */
+
+  function ensurePanel() {
+    if (panel && panel.host.isConnected) return panel;
+    const hostEl = document.createElement('div');
+    hostEl.setAttribute('data-xcos-panel-host', '1');
+    const shadow = hostEl.attachShadow({ mode: 'closed' });
+    const style = document.createElement('style');
+    style.textContent = XV.PANEL_CSS;
+    const box = document.createElement('div');
+    box.className = 'panel';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', 'X Creator OS 战略价值');
+    shadow.appendChild(style);
+    shadow.appendChild(box);
+    document.body.appendChild(hostEl);
+    box.addEventListener('click', onPanelClick);
+    box.addEventListener('change', onPanelChange);
+    panel = { host: hostEl, shadow, box, tweetId: '', anchor: null };
+    return panel;
+  }
+
+  function closePanel() {
+    if (panel && panel.host && panel.host.isConnected) panel.host.remove();
+    if (panel) {
+      panel.tweetId = '';
+      panel.anchor = null;
+    }
+  }
+
+  function positionPanel() {
+    if (!panel || !panel.box) return;
+    const box = panel.box;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const w = Math.min(400, vw - 16);
+    const a = panel.anchor && panel.anchor.isConnected ? panel.anchor.getBoundingClientRect() : null;
+    if (!a) return;
+    const left = Math.min(vw - w - 8, Math.max(8, a.right - w));
+    let top = a.bottom + 6;
+    const maxH = Math.min(vh * 0.72, 680);
+    if (top + Math.min(maxH, 320) > vh) top = Math.max(8, a.top - 6 - Math.min(maxH, box.offsetHeight || maxH));
+    box.style.left = `${Math.round(left)}px`;
+    box.style.top = `${Math.round(top)}px`;
+  }
+
+  async function refreshAiStatus(force) {
+    if (!force && aiStatus && Date.now() - aiStatusAt < 20000) return aiStatus;
+    const res = await sendMessage({ type: 'xcos:ai-status' });
+    aiStatus = res;
+    aiStatusAt = Date.now();
+    return res;
+  }
+
+  function aiReadiness(st) {
+    if (!st || !st.ok) return { ready: false, reason: `无法读取 AI 设置：${(st && st.error) || '未知错误'}` };
+    if (!st.aiEnabled) return { ready: false, reason: 'AI 辅助功能已关闭。可在设置页「AI 模型」开启并填写你自己的 OpenAI 兼容 API。' };
+    if (!st.configured) return { ready: false, reason: '尚未配置 AI 模型（Base URL 与模型名）。' };
+    if (!st.permissionGranted) return { ready: false, reason: '尚未授权访问你配置的 API 域名，请在设置页「AI 模型」点击「保存并授权」。' };
+    const local = /\/\/(localhost|127\.0\.0\.1)(:|$)/.test(String(st.baseOrigin || ''));
+    if (!st.hasKey && !local) return { ready: false, reason: '尚未保存 API Key。' };
+    return { ready: true, reason: '' };
+  }
+
+  function currentFactsFor(tweetId) {
+    const target = targetsById.get(tweetId);
+    const now = Date.now();
+    if (target && target.insertParent && target.insertParent.isConnected) return factsForTarget(target, now);
+    return factsCache.get(tweetId) || null;
+  }
+
+  function renderPanel() {
+    if (!panel || !panel.tweetId) return;
+    const tweetId = panel.tweetId;
+    const facts = currentFactsFor(tweetId) || panel.lastFacts;
+    if (!facts) {
+      closePanel();
+      return;
+    }
+    panel.lastFacts = facts;
+    const s = stateFor(tweetId);
+    const now = Date.now();
+    const screen = strategy ? screenFor(facts, now) : CJ.localScreen(facts, null, { now });
+    const ev = strategy ? evaluationFor(facts, screen) : null;
+    const viral = viralFor(facts, now);
+    let sentFields = [];
+    if (strategy && !ev) {
+      try { sentFields = CJ.buildEvaluationMessages(facts, strategy, screen, { now }).sentFields; } catch (e) { sentFields = []; }
+    }
+    const stage = strategy ? ST.stageById(strategy.stage) : null;
+    const preset = ST.presetForHandle(handle);
+    const scrollTop = panel.box.scrollTop;
+    panel.box.dataset.theme = isDarkTheme() ? 'dark' : 'light';
+    panel.box.innerHTML = XV.renderPanel({
+      configured: !!strategy,
+      handle,
+      presetAvailable: !strategy && !!preset,
+      strategy: strategy ? { accountHandle: strategy.accountHandle, accountName: strategy.accountName, stageLabel: `${stage.code}. ${stage.label}`, version: strategy.version } : null,
+      facts,
+      screen,
+      evaluation: ev,
+      status: s.status,
+      error: s.error,
+      ai: aiReadiness(aiStatus),
+      sentFields,
+      viral,
+      handled: data ? DL.isHandled(data, tweetId) : null,
+      showDetails: s.showDetails,
+      feedbackOpen: s.feedbackOpen,
+      feedbackTags: s.feedbackTags,
+      notice: s.notice,
+      noticeErr: s.noticeErr,
+    });
+    panel.box.scrollTop = scrollTop;
+    positionPanel();
+  }
+
+  function openPanel(tweetId, anchor) {
+    ensurePanel();
+    panel.tweetId = tweetId;
+    panel.anchor = anchor;
+    panel.lastFacts = null;
+    const s = stateFor(tweetId);
+    s.notice = '';
+    renderPanel();
+    refreshAiStatus(false).then(() => {
+      if (panel && panel.tweetId === tweetId) renderPanel();
+    });
+  }
+
+  function setNotice(tweetId, text, isErr) {
+    const s = stateFor(tweetId);
+    s.notice = text;
+    s.noticeErr = !!isErr;
+  }
+
+  /* ---------- 分析 ---------- */
+
+  function makeRequestId() {
+    return `xcos_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  async function analyze(tweetId, force) {
+    const facts = currentFactsFor(tweetId) || (panel && panel.lastFacts);
+    if (!facts || !strategy || !data) return;
+    const h = handle;
+    const st = strategy;
+    const now = Date.now();
+    const screen = screenFor(facts, now);
+    const key = CJ.cacheKeyFor(h, st, facts.id, screen.textHash);
+    if (!force && DL.getEvaluation(data, key)) {
+      renderPanel();
+      return;
+    }
+    if (inflight.has(key)) return;
+    const s = stateFor(tweetId);
+    const ready = aiReadiness(await refreshAiStatus(true));
+    if (!ready.ready) {
+      s.status = 'error';
+      s.error = { code: 'not_ready', message: ready.reason, details: [] };
+      renderPanel();
+      return;
+    }
+    const requestId = makeRequestId();
+    s.status = 'loading';
+    s.error = null;
+    s.requestId = requestId;
+    s.notice = '';
+    renderPanel();
+    requestScan();
+
+    const job = (async () => {
+      const { messages } = CJ.buildEvaluationMessages(facts, st, screen, { now });
+      const res = await sendMessage({ type: 'xcos:ai-chat', requestId, messages, maxTokens: 1800 });
+      if (!res || !res.ok) {
+        return { ok: false, error: { code: (res && res.code) || 'error', message: (res && res.error) || 'AI 请求失败', details: [] } };
+      }
+      const parsed = CJ.parseAiOutput(res.text);
+      if (!parsed.ok) {
+        return { ok: false, error: { code: 'invalid_output', message: 'AI 输出未通过结构校验，未采用该结果', details: parsed.errors.slice(0, 6) } };
+      }
+      const final = CJ.finalizeEvaluation(parsed.value, { facts, strategy: st, screen, now: Date.now(), model: res.model, warnings: parsed.warnings, handle: h });
+      await store.updateData(h, (d) => DL.putEvaluation(d, final));
+      return { ok: true, final };
+    })();
+    inflight.set(key, job);
+    let out;
+    try {
+      out = await job;
+    } catch (e) {
+      out = { ok: false, error: { code: 'error', message: (e && e.message) || '评估失败', details: [] } };
+    } finally {
+      inflight.delete(key);
+    }
+    if (h !== handle) return;
+    if (out.ok) {
+      data = await store.loadData(h);
+      s.status = 'done';
+      s.error = null;
+    } else {
+      s.status = out.error.code === 'aborted' ? 'idle' : 'error';
+      s.error = out.error.code === 'aborted' ? null : out.error;
+    }
+    s.requestId = '';
+    requestScan();
+    if (panel && panel.tweetId === tweetId) renderPanel();
+  }
+
+  function cancel(tweetId) {
+    const s = stateFor(tweetId);
+    if (s.requestId) sendMessage({ type: 'xcos:ai-abort', requestId: s.requestId });
+  }
+
+  /* ---------- 决策与反馈 ---------- */
+
+  async function record(tweetId, input) {
+    const facts = currentFactsFor(tweetId) || (panel && panel.lastFacts);
+    if (!facts || !handle) return;
+    const h = handle;
+    const screen = strategy ? screenFor(facts, Date.now()) : null;
+    const ev = screen ? evaluationFor(facts, screen) : null;
+    let result = null;
+    data = await store.updateData(h, (d) => {
+      result = DL.addDecision(d, Object.assign({
+        tweetId: facts.id,
+        tweetUrl: facts.url,
+        authorHandle: facts.authorHandle,
+        accountId: h,
+        evaluation: ev,
+        strategyId: strategy ? strategy.id : null,
+        strategyVersion: strategy ? strategy.version : null,
+        evalSource: ev ? 'ai' : 'local',
+        localLevel: screen ? screen.level : null,
+      }, input), Date.now());
+    });
+    if (h !== handle) return;
+    const s = stateFor(tweetId);
+    if (result && result.ok) {
+      if (input.kind === 'feedback') {
+        s.feedbackOpen = false;
+        s.feedbackTags = [];
+        setNotice(tweetId, input.verdict === 'accurate' ? '已记录：判断准确' : '已记录误判反馈，谢谢');
+      } else {
+        setNotice(tweetId, `已记录你的选择：${CJ.ACTION_LABELS[input.choice] || input.choice}`);
+      }
+    } else {
+      setNotice(tweetId, (result && result.error) || '记录失败', true);
+    }
+    requestScan();
+    renderPanel();
+  }
+
+  async function unhandle(tweetId) {
+    if (!handle) return;
+    data = await store.updateData(handle, (d) => DL.clearHandled(d, tweetId));
+    setNotice(tweetId, '已撤销「已处理」标记（历史记录仍保留）');
+    requestScan();
+    renderPanel();
+  }
+
+  async function importPreset() {
+    const preset = ST.presetForHandle(handle);
+    if (!preset || strategy) return;
+    const res = ST.strategyFromPreset(preset.id, handle);
+    if (!res.ok) return;
+    const saved = await store.saveStrategy(res.value);
+    if (saved.ok) {
+      strategy = saved.value;
+      uiState.clear();
+      requestScan();
+      renderPanel();
+    }
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).then(() => true, () => fallbackCopy(text));
+    }
+    return Promise.resolve(fallbackCopy(text));
+  }
+
+  function fallbackCopy(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function onPanelChange(ev) {
+    const t = ev.target;
+    if (!panel || !t || !t.dataset || !t.dataset.tag) return;
+    const s = stateFor(panel.tweetId);
+    const set = new Set(s.feedbackTags);
+    if (t.checked) set.add(t.dataset.tag);
+    else set.delete(t.dataset.tag);
+    s.feedbackTags = [...set];
+  }
+
+  function onPanelClick(ev) {
+    const btn = ev.target && ev.target.closest ? ev.target.closest('[data-act]') : null;
+    if (!btn || !panel) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const id = panel.tweetId;
+    const s = stateFor(id);
+    const act = btn.dataset.act;
+    if (act === 'close') closePanel();
+    else if (act === 'analyze') analyze(id, false);
+    else if (act === 'reanalyze') analyze(id, true);
+    else if (act === 'cancel') cancel(id);
+    else if (act === 'open-options') sendMessage({ type: 'xcos:open-options' });
+    else if (act === 'import-preset') importPreset();
+    else if (act === 'toggle-details') { s.showDetails = !s.showDetails; renderPanel(); }
+    else if (act === 'choose') record(id, { kind: 'choice', choice: btn.dataset.choice });
+    else if (act === 'feedback-accurate') record(id, { kind: 'feedback', verdict: 'accurate' });
+    else if (act === 'feedback-open') { s.feedbackOpen = true; s.feedbackTags = []; renderPanel(); }
+    else if (act === 'feedback-cancel') { s.feedbackOpen = false; renderPanel(); }
+    else if (act === 'feedback-submit') {
+      const noteEl = panel.box.querySelector('[data-role="note"]');
+      record(id, { kind: 'feedback', verdict: 'misjudged', tags: s.feedbackTags.slice(), note: noteEl ? noteEl.value : '' });
+    } else if (act === 'unhandle') unhandle(id);
+    else if (act === 'copy-angle') {
+      const facts = currentFactsFor(id) || panel.lastFacts;
+      const ev2 = facts && strategy ? evaluationFor(facts, screenFor(facts, Date.now())) : null;
+      const a = ev2 && ev2.originalAngles[Number(btn.dataset.idx)];
+      if (!a) return;
+      copyText(`${a.title}\n${a.infoGain}`).then((ok) => {
+        setNotice(id, ok ? '已复制到剪贴板（只复制，不会填入或发布）' : '复制失败，请手动选择文字复制', !ok);
+        renderPanel();
+      });
+    }
+  }
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && panel && panel.tweetId) closePanel();
+  }, true);
+
+  document.addEventListener('pointerdown', (ev) => {
+    if (!panel || !panel.tweetId) return;
+    const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [];
+    if (path.includes(panel.host)) return;
+    if (ev.target && ev.target.closest && ev.target.closest('[data-xcos-badge]')) return;
+    closePanel();
+  }, true);
+
+  let scrollRaf = 0;
+  window.addEventListener('scroll', () => {
+    if (!panel || !panel.tweetId || scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      positionPanel();
+    });
+  }, { passive: true });
+
+  function onRouteChange() {
+    closePanel();
+  }
+
+  function wantsTargets() {
+    return enabled() && !!handle && !EXCLUDED_PATH_RE.test(location.pathname);
+  }
+
+  /* ---------- 设置变化 ---------- */
+
+  SAFE.onChange(() => {
+    if (!enabled()) {
+      closePanel();
+      removeAllBadges();
+    } else {
+      requestScan();
+    }
+    aiStatusAt = 0;
+  });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !handle) return;
+    const k = handle.toLowerCase();
+    if (changes[XS.STRATEGY_PREFIX + k] || changes[XS.DATA_PREFIX + k]) {
+      loadAccount(handle, !!changes[XS.STRATEGY_PREFIX + k]).catch(() => {});
+    }
+    if (changes[XS.AI_KEY] || changes[XS.USAGE_KEY]) aiStatusAt = 0;
+  });
+
+  const api = { setHandle, ingestJson, decorate, wantsTargets, onRouteChange };
+  root.XP = Object.assign(root.XP || {}, { creatorOs: api });
+
+  const h0 = host();
+  if (h0 && typeof h0.getHandle === 'function' && h0.getHandle()) setHandle(h0.getHandle());
+})(typeof globalThis !== 'undefined' ? globalThis : this);

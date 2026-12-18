@@ -1,0 +1,176 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const XV = require('../src/content/xcos-view.js');
+
+const ROOT = path.join(__dirname, '..');
+const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
+
+const EV = {
+  source: 'ai',
+  overallScore: 94,
+  rawScore: 94,
+  tier: 'high',
+  recommendedAction: 'PRIORITY_REPLY',
+  aiRecommendedAction: 'PRIORITY_REPLY',
+  alternativeActions: ['QUOTE'],
+  dimensionScores: {
+    relevance: { score: 95, reason: '核心赛道', weight: 30 },
+    audience: { score: 90, reason: '受众', weight: 25 },
+    originality: { score: 90, reason: '增量', weight: 20 },
+    propagation: { score: 40, reason: '流量', weight: 15 },
+    timing: { score: 95, reason: '时机', weight: 10 },
+  },
+  reasons: ['<img src=x onerror=alert(1)>'],
+  originalAngles: [{ title: '角度<b>', infoGain: '增量 & 数据', format: 'reply' }],
+  contentPotential: 'article',
+  researchAuthor: true,
+  researchAuthorReason: '长期输出',
+  followUpTopic: '得房率',
+  evidence: [],
+  missingInformation: ['作者背景'],
+  risks: [],
+  requiresFactCheck: false,
+  confidence: 0.82,
+  needsHumanJudgment: false,
+  adjustments: [],
+  model: 'm',
+  strategyVersion: 3,
+  evaluatedAt: Date.UTC(2026, 11, 19),
+};
+
+const FACTS = {
+  id: '1',
+  authorHandle: 'someone',
+  authorFollowers: null,
+  views: null,
+  likes: 3,
+  replies: null,
+  retweets: null,
+  bookmarks: null,
+  createdAt: null,
+  contentKind: 'post',
+  source: 'graphql',
+};
+
+test('徽章：本地初筛不显示数字分，虚线样式，并标明「初筛」', () => {
+  const m = XV.badgeModel({ configured: true, screen: { level: 'core' }, status: 'idle', viralScore: 82 });
+  assert.equal(m.isLocal, true);
+  assert.equal(m.cls, 'c-yellow');
+  assert.deepEqual(m.segments, ['传播 82', '初筛 核心']);
+  assert.ok(!/战略 \d/.test(m.segments.join('')), '初筛结果不能显示成战略分');
+  assert.equal(XV.badgeModel({ configured: true, screen: { level: 'risk' } }).cls, 'c-red');
+  assert.equal(XV.badgeModel({ configured: true, screen: { level: 'none' } }).cls, 'c-gray');
+  assert.deepEqual(XV.badgeModel({ configured: false }).segments, ['战略 未配置']);
+  assert.ok(XV.badgeModel({ configured: true, screen: { level: 'core' }, status: 'loading' }).segments.includes('战略 分析中…'));
+});
+
+test('徽章：AI 评估显示「传播 ｜ 战略 ｜ 行动」，颜色按档位', () => {
+  const m = XV.badgeModel({ configured: true, evaluation: EV, viralScore: 82 });
+  assert.equal(m.isLocal, false);
+  assert.equal(m.cls, 'c-green');
+  assert.deepEqual(m.segments, ['传播 82', '战略 94', '优先回复']);
+  assert.equal(XV.badgeModel({ configured: true, evaluation: Object.assign({}, EV, { tier: 'medium', recommendedAction: 'REPLY' }) }).cls, 'c-yellow');
+  assert.equal(XV.badgeModel({ configured: true, evaluation: Object.assign({}, EV, { tier: 'observe', recommendedAction: 'OBSERVE' }) }).cls, 'c-gray');
+  assert.equal(XV.badgeModel({ configured: true, evaluation: Object.assign({}, EV, { tier: 'skip', recommendedAction: 'SKIP' }) }).cls, 'c-red');
+  assert.ok(XV.badgeModel({ configured: true, evaluation: Object.assign({}, EV, { needsHumanJudgment: true }) }).segments.includes('优先回复?'));
+  assert.equal(XV.renderBadgeInner({ segments: ['<x>'] }), '<span>&lt;x&gt;</span>');
+});
+
+test('面板：三种来源分开标注；AI 文本全部转义；未知指标显示「未知」', () => {
+  const html = XV.renderPanel({
+    configured: true,
+    strategy: { accountHandle: 'ArchAsset', stageLabel: 'A. 冷启动', version: 3 },
+    facts: FACTS,
+    screen: { level: 'core', matchedTracks: [{ name: '住宅产品', tier: 'core', keywords: ['户型'] }], flags: [] },
+    evaluation: EV,
+    status: 'done',
+    viral: null,
+  });
+  assert.ok(html.includes('AI 评估'));
+  assert.ok(html.includes('本地初筛 · 规则'));
+  assert.ok(html.includes('X 公开数据'));
+  assert.ok(!html.includes('<img src=x'), 'AI 理由必须转义');
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+  assert.ok(html.includes('角度&lt;b&gt;'));
+  assert.ok(html.includes('未知'));
+  assert.ok(html.includes('值得发展为深度长文'));
+  assert.ok(html.includes('建议研究作者'));
+  assert.ok(html.includes('按建议：优先回复'));
+  assert.ok(html.includes('标记误判'));
+  assert.ok(html.includes('不会在 X 上执行任何操作'));
+});
+
+test('面板：未评估时显示分析按钮与数据发送范围；AI 未就绪时引导设置；失败时显示原因', () => {
+  const base = { configured: true, strategy: { accountHandle: 'a', stageLabel: 'A', version: 1 }, facts: FACTS, screen: { level: 'none', matchedTracks: [], flags: [] } };
+  const ready = XV.renderPanel(Object.assign({}, base, { ai: { ready: true }, sentFields: ['推文正文'] }));
+  assert.ok(ready.includes('data-act="analyze"'));
+  assert.ok(ready.includes('推文正文'));
+  assert.ok(ready.includes('不代表语义无关'));
+  const notReady = XV.renderPanel(Object.assign({}, base, { ai: { ready: false, reason: 'AI 辅助功能已关闭' } }));
+  assert.ok(!notReady.includes('data-act="analyze"'));
+  assert.ok(notReady.includes('去设置 AI 模型'));
+  const failed = XV.renderPanel(Object.assign({}, base, { ai: { ready: true }, status: 'error', error: { message: 'AI 输出未通过结构校验', details: ['缺少 reasons'] } }));
+  assert.ok(failed.includes('AI 评估失败'));
+  assert.ok(failed.includes('缺少 reasons'));
+  assert.ok(failed.includes('本地初筛结果不受影响'));
+  assert.ok(!failed.includes('class="score"'), '失败时不展示任何分数');
+  const loading = XV.renderPanel(Object.assign({}, base, { ai: { ready: true }, status: 'loading' }));
+  assert.ok(loading.includes('data-act="cancel"'));
+  const unconfigured = XV.renderPanel({ configured: false, handle: 'ArchAsset', presetAvailable: true });
+  assert.ok(unconfigured.includes('导入觀筑先生预设'));
+});
+
+test('页内控制器：不读取 Key、不调用 X 接口、不点击 X 按钮、不与页面脚本通信', () => {
+  const src = read('src', 'content', 'creator-os.js');
+  assert.ok(!/storage\.local\.get\([^)]*AI_KEY/.test(src), '内容脚本不读取 API Key');
+  assert.ok(!/aiKey/i.test(src.replace(/XS\.AI_KEY/g, '')), '除监听存储变化外不出现 Key');
+  assert.ok(!/\bfetch\(/.test(src), '不直接发网络请求');
+  assert.ok(!/XMLHttpRequest/.test(src));
+  assert.ok(!/postMessage/.test(src), '不经 window.postMessage 与页面脚本通信');
+  assert.ok(!/CreateTweet|FavoriteTweet|CreateRetweet|friendships|tweetButton|data-testid="(like|retweet|reply)"/.test(src), '不触发 X 的互动或发布');
+  assert.ok(!/\.click\(\)/.test(src), '不模拟点击');
+  assert.match(src, /attachShadow\(\{ mode: 'closed' \}\)/);
+  assert.match(src, /type: 'xcos:ai-chat'/);
+  assert.match(src, /type: 'xcos:ai-abort'/);
+  assert.match(src, /data-xcos-badge/);
+  assert.match(src, /findOwnBadge/, '每条推文只注入一个徽章');
+});
+
+test('main.js 挂钩：账号切换、时间线 JSON、推文详情 JSON、信息流装饰、路由切换', () => {
+  const src = read('src', 'content', 'main.js');
+  assert.match(src, /handle = h;\n\s+xcosCall\('setHandle', h\);/);
+  assert.equal((src.match(/xcosCall\('ingestJson', json\)/g) || []).length, 2);
+  assert.match(src, /const needXcos = !!xcosCall\('wantsTargets'\);/);
+  assert.match(src, /xcosCall\('decorate', needXcos \? targets : \[\]\);/);
+  assert.match(src, /xcosCall\('onRouteChange', location\.pathname\);/);
+  assert.match(src, /xcosHost: \{/);
+});
+
+test('manifest 与设置页：脚本顺序、最小权限、设置页无内联脚本', () => {
+  const manifest = JSON.parse(read('manifest.json'));
+  const js = manifest.content_scripts[1].js;
+  const idx = (f) => js.indexOf(f);
+  for (const f of ['src/core/text-match.js', 'src/core/strategy.js', 'src/core/content-judge.js', 'src/core/decision-log.js', 'src/core/xcos-store.js', 'src/content/xcos-view.js', 'src/content/creator-os.js']) {
+    assert.ok(idx(f) >= 0, `缺少 ${f}`);
+  }
+  assert.ok(idx('src/core/ai-brain.js') < idx('src/core/content-judge.js'));
+  assert.ok(idx('src/core/text-match.js') < idx('src/core/strategy.js'));
+  assert.ok(idx('src/core/strategy.js') < idx('src/core/content-judge.js'));
+  assert.ok(idx('src/core/content-judge.js') < idx('src/core/decision-log.js'));
+  assert.ok(idx('src/core/decision-log.js') < idx('src/core/xcos-store.js'));
+  assert.ok(idx('src/content/main.js') < idx('src/content/creator-os.js'), 'creator-os 在 main.js 之后加载');
+  assert.equal(js[js.length - 1], 'src/content/creator-os.js');
+  assert.deepEqual(manifest.permissions, ['storage']);
+  assert.deepEqual(manifest.host_permissions, ['https://x.com/*', 'https://twitter.com/*', 'https://xguru.org/*']);
+  assert.ok(manifest.optional_host_permissions.includes('https://*/*'), '自定义 API 域名按需申请');
+  const html = read('src', 'options', 'options.html');
+  assert.ok(!/<script>(?!\s*<\/script>)/.test(html), '不允许内联脚本');
+  for (const f of ['safety.js', 'text-match.js', 'strategy.js', 'content-judge.js', 'decision-log.js', 'xcos-store.js']) assert.ok(html.includes(`../core/${f}`), `设置页缺少 ${f}`);
+  const opts = read('src', 'options', 'options.js');
+  assert.ok(!/storage\.local\.get\([^)]*AI_KEY/.test(opts), '设置页只写入 Key，不读取 Key 的值');
+  assert.match(opts, /chrome\.permissions\.request\(\{ origins: \[pattern\] \}\)/);
+});

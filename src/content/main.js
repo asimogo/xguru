@@ -26,6 +26,24 @@
     );
   }
 
+  /* X Creator OS 页内控制器（creator-os.js 在本文件之后加载，按需惰性获取；异常不影响上游流程） */
+  function xcosCall(name, ...args) {
+    const x = window.XP && window.XP.creatorOs;
+    if (!x || typeof x[name] !== 'function') return undefined;
+    try {
+      return x[name](...args);
+    } catch (e) {
+      logEvent('warn', 'xcos.hook_error', { hook: name, message: String((e && e.message) || e).slice(0, 120) });
+      return undefined;
+    }
+  }
+  window.XP = Object.assign(window.XP || {}, {
+    xcosHost: {
+      requestScan: () => scheduleTimelineScan(),
+      getHandle: () => handle,
+    },
+  });
+
   function currentTz() {
     const lang = V && typeof V.resolveLang === 'function' ? V.resolveLang(settings && settings.lang) : 'zh';
     if (TZ && typeof TZ.resolveTimezone === 'function') {
@@ -327,6 +345,7 @@
   async function setHandle(h, fromCache) {
     if (!h || h === handle) return;
     handle = h;
+    xcosCall('setHandle', h);
     logEvent('info', 'handle.set', { handle: h, fromCache: !!fromCache });
     if (!fromCache) S.saveLastHandle(handle).catch(() => {});
     acct = await S.load(handle);
@@ -765,6 +784,7 @@
       return;
     }
     indexTweetGraphFromJson(json);
+    xcosCall('ingestJson', json);
     const now = Date.now();
     const tweets = R ? R.extractTimelineTweets(json) : [];
     if (recordFeedMetrics(tweets)) scheduleTimelineScan();
@@ -1041,6 +1061,7 @@
       return;
     }
     indexTweetGraphFromJson(json);
+    xcosCall('ingestJson', json);
     if (R && typeof R.extractTimelineTweets === 'function') {
       if (recordFeedMetrics(R.extractTimelineTweets(json))) scheduleTimelineScan();
     }
@@ -2344,6 +2365,7 @@
       hideCopilotPortal();
     }
     hideVelocityPopover(true);
+    xcosCall('onRouteChange', location.pathname);
     scheduleTimelineScan();
     if (!isPanelAllowed()) {
       hidePanelUi(true);
@@ -6646,7 +6668,11 @@
       document.querySelectorAll('[data-xguru-vel-badge]').forEach((el) => el.remove());
       hideVelocityPopover(true);
     }
-    if (!needWrite && !needVel) return;
+    const needXcos = !!xcosCall('wantsTargets');
+    if (!needWrite && !needVel && !needXcos) {
+      xcosCall('decorate', []);
+      return;
+    }
     if (/^\/(i\/account_analytics|i\/jf\/|settings\/|messages)/.test(location.pathname)) return;
     const getStyle = typeof window.getComputedStyle === 'function' ? window.getComputedStyle : null;
     const targets = C.findFeedTweetTargets(document, getStyle, { pathname: location.pathname });
@@ -6657,6 +6683,7 @@
       injectFeedVelocityBadges(quotedTargets.length ? targets.concat(quotedTargets) : targets);
     }
     if (needWrite) injectTweetWriteButtons(targets, getStyle);
+    xcosCall('decorate', needXcos ? targets : []);
   }
   function scheduleTimelineScan() {
     if (timelineScanRaf) return;

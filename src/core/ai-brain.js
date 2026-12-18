@@ -169,6 +169,262 @@
     };
   }
 
+  /* ---------- X Creator OS：OpenAI 兼容网关的通用工具（后台使用，纯函数可测试） ---------- */
+
+  /** 从模型输出中取出第一个完整的 JSON 对象文本（兼容 ```json 代码块与前后多余文字） */
+  function extractJsonText(text) {
+    let s = String(text || '').trim();
+    const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fence && fence[1].includes('{')) s = fence[1];
+    const start = s.indexOf('{');
+    if (start < 0) return '';
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = start; i < s.length; i++) {
+      const ch = s[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') inStr = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) return s.slice(start, i + 1);
+      }
+    }
+    return '';
+  }
+
+  /** 简单并发闸门：同时最多 max 个任务，其余排队 */
+  function createLimiter(max) {
+    let limit = Math.max(1, Number(max) || 1);
+    let active = 0;
+    const queue = [];
+    function pump() {
+      while (active < limit && queue.length) {
+        const job = queue.shift();
+        if (job.signal && job.signal.aborted) {
+          job.reject(Object.assign(new Error('aborted'), { code: 'aborted' }));
+          continue;
+        }
+        active++;
+        Promise.resolve()
+          .then(job.fn)
+          .then(job.resolve, job.reject)
+          .finally(() => {
+            active--;
+            pump();
+          });
+      }
+    }
+    return {
+      run(fn, signal) {
+        return new Promise((resolve, reject) => {
+          queue.push({ fn, resolve, reject, signal });
+          pump();
+        });
+      },
+      setMax(n) {
+        limit = Math.max(1, Number(n) || 1);
+        pump();
+      },
+      stats() {
+        return { active, queued: queue.length, limit };
+      },
+    };
+  }
+
+  /** 可重试：网络错误（0）、超时、限流与服务端临时错误；4xx 参数 / 鉴权错误不重试 */
+  function isRetryableStatus(status) {
+    const n = Number(status) || 0;
+    return n === 0 || n === 408 || n === 409 || n === 425 || n === 429 || n === 500 || n === 502 || n === 503 || n === 504;
+  }
+
+  /** 指数退避（上限 8 秒）；服务端给出 Retry-After 时取较大值，但不超过 20 秒 */
+  function backoffMs(attempt, retryAfter, rand) {
+    const r = typeof rand === 'function' ? rand() : Math.random();
+    const base = Math.min(8000, 800 * Math.pow(2, Math.max(0, Number(attempt) || 0)));
+    const jitter = Math.round(base * 0.25 * r);
+    const ra = Number(retryAfter);
+    const fromHeader = Number.isFinite(ra) && ra > 0 ? Math.min(20000, ra * 1000) : 0;
+    return Math.max(base + jitter, fromHeader);
+  }
+
+  /** 本地日期键（YYYY-MM-DD），预算按用户本地时区每天重置 */
+  function dayKey(now) {
+    const d = new Date(Number(now) || Date.now());
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${d.getFullYear()}-${mm}-${dd}`;
+  }
+
+  function normalizeUsage(usage, now) {
+    const day = dayKey(now);
+    const u = usage && typeof usage === 'object' && usage.day === day ? usage : null;
+    return {
+      day,
+      calls: u ? Math.max(0, Number(u.calls) || 0) : 0,
+      failures: u ? Math.max(0, Number(u.failures) || 0) : 0,
+      promptTokens: u ? Math.max(0, Number(u.promptTokens) || 0) : 0,
+      completionTokens: u ? Math.max(0, Number(u.completionTokens) || 0) : 0,
+    };
+  }
+
+  /** 每日预算检查：budget 为当天允许的请求次数（含重试） */
+  function checkBudget(usage, budget, now) {
+    const u = normalizeUsage(usage, now);
+    const limit = Math.max(0, Number(budget) || 0);
+    return { ok: u.calls < limit, used: u.calls, remaining: Math.max(0, limit - u.calls), limit, day: u.day };
+  }
+
+  function recordUsage(usage, now, delta) {
+    const u = normalizeUsage(usage, now);
+    const d = delta || {};
+    u.calls += Number(d.calls) || 0;
+    u.failures += Number(d.failures) || 0;
+    u.promptTokens += Number(d.promptTokens) || 0;
+    u.completionTokens += Number(d.completionTokens) || 0;
+    return u;
+  }
+
+  function buildChatBody(opts) {
+    const o = opts || {};
+    const body = {
+      model: String(o.model || ''),
+      messages: Array.isArray(o.messages) ? o.messages.map((m) => ({ role: m.role, content: String(m.content || '') })) : [],
+      temperature: Number.isFinite(Number(o.temperature)) ? Number(o.temperature) : 0.2,
+    };
+    if (o.jsonMode) body.response_format = { type: 'json_object' };
+    if (Number(o.maxTokens) > 0) body.max_tokens = Math.floor(Number(o.maxTokens));
+    return body;
+  }
+
+  function parseChatResponse(data) {
+    const choice = data && Array.isArray(data.choices) ? data.choices[0] : null;
+    const content = choice && choice.message ? choice.message.content : null;
+    const text = typeof content === 'string'
+      ? content
+      : (Array.isArray(content) ? content.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('') : '');
+    const usage = data && data.usage ? data.usage : {};
+    return {
+      text: String(text || ''),
+      finishReason: choice ? choice.finish_reason || null : null,
+      promptTokens: Number(usage.prompt_tokens) || 0,
+      completionTokens: Number(usage.completion_tokens) || 0,
+      model: data && data.model ? String(data.model) : '',
+    };
+  }
+
+  function sleepMs(ms, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal && signal.aborted) {
+        reject(Object.assign(new Error('aborted'), { code: 'aborted' }));
+        return;
+      }
+      const t = setTimeout(resolve, ms);
+      if (signal) {
+        signal.addEventListener('abort', () => {
+          clearTimeout(t);
+          reject(Object.assign(new Error('aborted'), { code: 'aborted' }));
+        }, { once: true });
+      }
+    });
+  }
+
+  /**
+   * 调用 OpenAI 兼容的 /chat/completions。
+   * 处理：单次超时、外部取消、可重试错误的有限重试、JSON 模式不被支持时去掉 response_format 再试一次。
+   * onAttempt(info) 在每次真正发出请求前调用（用于计入预算）。错误对象带 code / status，不含 Key。
+   */
+  async function runChatCompletion(opts) {
+    const o = opts || {};
+    const fetchImpl = o.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) throw Object.assign(new Error('fetch 不可用'), { code: 'no_fetch' });
+    const baseUrl = String(o.baseUrl || '').replace(/\/+$/, '');
+    const url = `${baseUrl}/chat/completions`;
+    const maxRetries = Math.max(0, Math.min(2, Number(o.maxRetries) || 0));
+    const timeoutMs = Math.max(1000, Number(o.timeoutMs) || 30000);
+    const sleep = o.sleep || sleepMs;
+    let jsonMode = !!o.jsonMode;
+    let jsonFallbackUsed = false;
+    let attempt = 0;
+    let lastErr = null;
+
+    while (attempt <= maxRetries) {
+      if (o.signal && o.signal.aborted) throw Object.assign(new Error('已取消'), { code: 'aborted' });
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+      const onAbort = () => controller.abort();
+      if (o.signal) o.signal.addEventListener('abort', onAbort, { once: true });
+      if (typeof o.onAttempt === 'function') await o.onAttempt({ attempt, jsonMode });
+      let res;
+      try {
+        const headers = { 'content-type': 'application/json' };
+        if (o.apiKey) headers.authorization = `Bearer ${o.apiKey}`;
+        res = await fetchImpl(url, {
+          method: 'POST',
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify(buildChatBody(Object.assign({}, o, { jsonMode }))),
+        });
+      } catch (e) {
+        clearTimeout(timer);
+        if (o.signal) o.signal.removeEventListener('abort', onAbort);
+        if (o.signal && o.signal.aborted) throw Object.assign(new Error('已取消'), { code: 'aborted' });
+        lastErr = timedOut
+          ? Object.assign(new Error(`请求超时（${Math.round(timeoutMs / 1000)} 秒）`), { code: 'timeout', status: 0 })
+          : Object.assign(new Error('网络请求失败'), { code: 'network', status: 0 });
+        if (attempt < maxRetries) {
+          await sleep(backoffMs(attempt, 0), o.signal);
+          attempt++;
+          continue;
+        }
+        throw lastErr;
+      }
+      clearTimeout(timer);
+      if (o.signal) o.signal.removeEventListener('abort', onAbort);
+
+      if (!res.ok) {
+        const detail = await res.text().catch(() => '');
+        const status = Number(res.status) || 0;
+        if (jsonMode && !jsonFallbackUsed && status === 400 && /response_format|json_object|json mode/i.test(detail)) {
+          jsonMode = false;
+          jsonFallbackUsed = true;
+          continue;
+        }
+        let code = 'http_error';
+        if (status === 401 || status === 403) code = 'auth';
+        else if (status === 404) code = 'not_found';
+        else if (status === 429) code = 'rate_limited';
+        else if (status >= 500) code = 'server_error';
+        lastErr = Object.assign(new Error(`API 请求失败（HTTP ${status}）${detail ? `：${detail.replace(/\s+/g, ' ').slice(0, 160)}` : ''}`), { code, status });
+        if (isRetryableStatus(status) && attempt < maxRetries) {
+          const ra = res.headers && typeof res.headers.get === 'function' ? res.headers.get('retry-after') : null;
+          await sleep(backoffMs(attempt, ra), o.signal);
+          attempt++;
+          continue;
+        }
+        throw lastErr;
+      }
+
+      let data;
+      try {
+        data = await res.json();
+      } catch (e) {
+        throw Object.assign(new Error('API 返回的不是 JSON'), { code: 'bad_response', status: res.status });
+      }
+      const parsed = parseChatResponse(data);
+      if (!parsed.text) throw Object.assign(new Error('API 返回内容为空'), { code: 'empty', status: res.status });
+      return Object.assign(parsed, { attempts: attempt + 1, jsonMode });
+    }
+    throw lastErr || Object.assign(new Error('API 请求失败'), { code: 'unknown' });
+  }
+
   const api = {
     BUILTIN_PROVIDERS,
     registerProvider,
@@ -177,6 +433,17 @@
     resolveProviderId,
     isProviderReady,
     createBrain,
+    extractJsonText,
+    createLimiter,
+    isRetryableStatus,
+    backoffMs,
+    dayKey,
+    normalizeUsage,
+    checkBudget,
+    recordUsage,
+    buildChatBody,
+    parseChatResponse,
+    runChatCompletion,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { aiBrain: api });

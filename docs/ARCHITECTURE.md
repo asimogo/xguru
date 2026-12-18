@@ -31,11 +31,14 @@
 │   content/view.js 面板 HTML 渲染（纯函数）                       │
 │   content/main.js 状态、采集入库、定时器、事件与页内注入          │
 │   content/share.js / qr.js  分享海报                            │
+│   content/xcos-view.js   战略徽章与详情面板 HTML（新增，纯函数）  │
+│   content/creator-os.js  战略徽章、面板与评估流程（新增）         │
 └───────────────────────────────────────────────────────────────┘
           │ chrome.runtime.sendMessage
           ▼
 ┌ 后台 Service Worker：background.js ┐   ┌ 扩展设置页（新增）：src/options/ ┐
-│ 点击图标打开 x.com；AI 与 Pro 请求    │   │ 账号战略、AI、数据与隐私           │
+│ 点击图标打开 x.com；AI 与 Pro 请求    │   │ 账号战略、内容评估、AI 模型、      │
+│ X Creator OS AI 网关（新增，读 Key）  │   │ 数据与隐私、决策记录               │
 └──────────────────────────────────────┘   └──────────────────────────────────┘
 ```
 
@@ -98,3 +101,83 @@
 | `main.js` `executeBatchReplySend` | 固定禁止 API 代发 |
 | `background.js` `xguru:pro-*`、`xguru:packs-preview` | `proCloud`（后台从存储读取，独立判断） |
 | `net-tap.js` `CreateTweet` | 构建常量 `ALLOW_API_POSTING = false` |
+
+## 7. X Creator OS 模块（Phase 1 新增）
+
+| 文件 | 运行环境 | 职责 |
+|---|---|---|
+| `src/core/text-match.js` | 内容脚本 / 设置页 / Node | 简繁与全半角折叠、关键词编译与匹配、语言判断、文本哈希 |
+| `src/core/strategy.js` | 内容脚本 / 设置页 / Node | 战略 Schema、五个阶段、觀筑先生预设、校验、版本号、导入导出、提示词摘要 |
+| `src/core/content-judge.js` | 内容脚本 / 设置页 / Node | L0 初筛、评估提示词、AI 输出校验、本地约束与最终评分、缓存键 |
+| `src/core/decision-log.js` | 内容脚本 / 设置页 / Node | 评估缓存、决策记录、已处理状态、导出（JSON / CSV）与脱敏 |
+| `src/core/xcos-store.js` | 内容脚本 / 设置页 | `chrome.storage.local` 适配与按键串行写入；备份与清除 |
+| `src/core/radar.js`（扩展） | 内容脚本 / Node | `extractTweetFacts / extractTimelineFacts`：缺失字段保留 `null` |
+| `src/core/ai-brain.js`（扩展） | 后台 / 内容脚本 / Node | `runChatCompletion`（超时、取消、重试、JSON 模式回退）、并发闸门、每日预算 |
+| `src/background.js`（扩展） | 后台 | `xcos:ai-chat` / `xcos:ai-status` / `xcos:ai-abort` 网关 |
+| `src/content/xcos-view.js` | 内容脚本 / Node | 徽章模型与面板 HTML，全部转义 |
+| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、徽章注入、面板交互、评估流程、决策记录 |
+| `src/options/*` | 扩展设置页 | 账号战略、内容评估、AI 模型、数据与隐私、决策记录 |
+
+战略引擎的规则见 [STRATEGY_ENGINE.md](STRATEGY_ENGINE.md)。
+
+### 7.1 数据流
+
+```
+X 页面自身的 GraphQL 响应 ──net-tap.js──▶ main.js ingestTimeline / ingestTweetContextCapture
+                                              │ xcosCall('ingestJson', json)
+                                              ▼
+                              creator-os.js  radar.extractTimelineFacts → 推文事实缓存（≤1500 条）
+                                              │
+main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推文：L0 localScreen → 徽章
+                                              │ 用户点击徽章 → 详情面板（Shadow DOM，closed）
+                                              │ 用户点击「分析价值」
+                                              ▼
+            buildEvaluationMessages ──chrome.runtime.sendMessage('xcos:ai-chat')──▶ background.js
+                                                                                      │ 检查开关、配置、域名授权、预算
+                                                                                      │ 读取 xcos:aiKey，调用 /chat/completions
+            parseAiOutput → finalizeEvaluation ◀──────────── 文本结果（不含 Key）──────┘
+                                              │
+                                              ▼
+                       decision-log.putEvaluation → xcos:data:<handle>；徽章与面板更新
+                                              │ 用户手动选择 / 反馈
+                                              ▼
+                                   decision-log.addDecision（不触发任何 X 操作）
+```
+
+没有 GraphQL 数据时（例如页面直接渲染的推文），`creator-os.js` 用 `copilot.extractTweetFromContainer` 与 `radar.extractDomTweetMetrics` 从 DOM 提取，缺失计数记为未知。
+
+### 7.2 与上游的挂钩（`main.js`）
+
+| 位置 | 调用 |
+|---|---|
+| 识别到当前账号（`handle = h` 之后） | `xcosCall('setHandle', h)` |
+| `ingestTimeline`、`ingestTweetContextCapture` | `xcosCall('ingestJson', json)` |
+| `injectFeedDecorations` | 开始时询问 `wantsTargets`；结束时 `xcosCall('decorate', targets)` |
+| `handleRouteChange` | `xcosCall('onRouteChange', pathname)` |
+
+`xcosCall` 捕获异常并写诊断日志，X Creator OS 出错不会影响上游功能。反方向，`main.js` 暴露 `XP.xcosHost = { requestScan, getHandle }`。
+
+### 7.3 后台消息
+
+| 消息 | 发送方 | 说明 |
+|---|---|---|
+| `xcos:ai-chat` | 内容脚本、设置页 | 依次检查：X Creator OS 开关 → AI 开关 → Base URL 与模型 → 消息格式（仅 system / user，≤6 条，≤24000 字）→ 域名授权 → 每日预算；通过后经并发闸门调用 |
+| `xcos:ai-status` | 内容脚本、设置页 | 返回开关、是否已配置、是否已保存 Key（布尔值）、域名是否授权、模型、Base URL 的 origin、今日用量 |
+| `xcos:ai-abort` | 内容脚本 | 取消进行中的请求 |
+| `xcos:open-options` | 内容脚本 | 打开扩展设置页 |
+
+后台只接受本扩展发出的消息，且来源必须是 x.com 页面或本扩展页面。
+
+### 7.4 新增存储键
+
+| 键 | 写入方 | 内容 |
+|---|---|---|
+| `xcos:config` | 设置页 | Phase 0 安全策略、X Creator OS 开关、AI 设置（不含 Key） |
+| `xcos:strategy:<handle 小写>` | 设置页、面板「导入预设」 | 账号战略 |
+| `xcos:data:<handle 小写>` | 内容脚本、设置页 | 评估缓存（≤600）、决策记录（≤3000）、已处理状态 |
+| `xcos:usage` | 后台 | 当日请求次数（含重试）、失败次数、token 用量；跨日自动归零 |
+| `xcos:aiKey` | 设置页（只写） | API Key；只有后台读取 |
+
+### 7.5 内容脚本加载顺序
+
+`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。

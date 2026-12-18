@@ -1,8 +1,9 @@
 > [!IMPORTANT]
 > **本分支 `creator-os` 是基于 XGuru 的个人自用二次开发版本「X Creator OS」，不是 XGuru / 蓝V大神 的官方版本，也不对外分发。**
 > 扩展名称与工具栏图标已更换；上游源码继续遵循 AGPL-3.0，原作者的品牌与商店资产归原作者所有。
-> 二开说明见 [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md)、[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) 与 [CHANGELOG.md](CHANGELOG.md)。
+> 二开说明见 [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md)、[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/STRATEGY_ENGINE.md](docs/STRATEGY_ENGINE.md)、[docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md)、[docs/ACCEPTANCE_TESTS.md](docs/ACCEPTANCE_TESTS.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 > 本版本默认关闭上游的定时重放、自动巡检、一键发布、X Grok 与 Pro 云服务，且不通过任何接口代发内容。
+> 新增的「战略徽章」在信息流中做本地初筛；只有点击「分析价值」时才会调用你自己配置的 OpenAI 兼容 API。配置入口：扩展详情 →「扩展程序选项」。所有互动和发布都由你本人完成。
 
 <div align="center">
 

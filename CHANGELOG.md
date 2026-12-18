@@ -2,6 +2,36 @@
 
 本文件只记录 `creator-os` 分支相对上游 XGuru 的改动。上游改动见 https://github.com/mileson/xguru 。
 
+## [0.1.12-xcos.1] Phase 1 · 战略评估最小闭环
+
+闭环：打开 X → 浏览时间线 → 点击推文的战略徽章 → 分析价值 → 查看战略评分、推荐行动和原创切入角度 → 手动选择或反馈。不会自动执行任何互动或发布。
+
+### 新增
+- 账号战略（`src/core/strategy.js`）：按 Handle 隔离的多账号配置，新建、编辑、复制、删除、JSON 导入导出；五个运营阶段（A–E）只能由用户选择；保存时版本号递增。
+- 觀筑先生（@ArchAsset）预设：11 个核心赛道、10 个延伸赛道、受众、目标与原则；排除领域留空待用户补充。
+- 中文关键词兼容（`src/core/text-match.js`）：简繁折叠、全半角、中文子串匹配、英文词边界、语言判断。
+- L0 本地初筛（`src/core/content-judge.js`）：广告、垃圾引流、互关互推、诱导互动、排除领域、黑白名单、过期、重复、已处理、语言；只给级别，不给数字分。
+- L1 AI 评估：仅在点击「分析价值」时调用；严格的 JSON Schema 校验；总分按权重（默认 30/25/20/15/10）本地计算，并应用相关性闸门、风险上限、分档与行动一致、事实核实、时效、已处理、置信度等约束，每次调整都展示给用户。
+- 战略徽章与详情面板（`src/content/creator-os.js`、`src/content/xcos-view.js`）：「传播 ｜ 战略 ｜ 行动」双分显示；本地初筛、AI 评估、X 公开数据分区标注；最多 3 个原创切入角度（只能复制）；数据发送范围说明。
+- 决策记录（`src/core/decision-log.js`、`src/core/xcos-store.js`）：评估缓存、手动选择、准确 / 误判反馈（带原因标签），JSON / CSV 导出，整体备份与清除。
+- 后台 AI 网关（`background.js`、`ai-brain.js`）：Key 只由后台读取；超时、取消、并发上限、重试上限、每日预算、JSON 模式回退；按 Base URL 的 origin 申请可选权限。
+- 扩展设置页：账号战略、内容评估（权重、阈值、时效、最低置信度、输出语言）、AI 模型、数据与隐私、决策记录。
+- `radar.extractTweetFacts / extractTimelineFacts`：缺失指标保留为未知。
+- `scripts/xcos-eval.js`：用自己的 API 在标注集上测量行动建议一致率。
+- 测试：`tests/xcos-*.test.js` 新增 68 条；`tests/fixtures/xcos-acceptance-set.json` 40 条合成标注样本（草稿，待账号主人复核）。
+- 文档：`docs/STRATEGY_ENGINE.md`、`docs/ACCEPTANCE_TESTS.md`；更新架构、安全审计与开发计划。
+
+### 变更
+- `manifest.json`：`version_name` 为 `0.1.12-xcos.1`；`optional_host_permissions` 新增 `https://*/*`（只在用户授权的 origin 上生效）；新增内容脚本。必需权限仍只有 `storage`。
+- `main.js`：新增 5 处挂钩（账号切换、时间线 JSON、推文详情 JSON、信息流装饰、路由切换），异常不影响上游功能。
+
+### 未完成 / 已知问题
+- 标注集一致率（≥80% 目标）尚未在真实模型上测量；标签为开发者草稿。
+- 尚未在真实 x.com 上做手动验收；端到端检查是在模拟页面上完成的。
+- 关键词为初稿，英文短词可能误命中；简繁转换不处理词汇差异。
+- API Key 明文存放在扩展存储中。
+- 上游首次引导弹窗在同步数据分析之前会在每次刷新时出现，并挡住徽章点击。
+
 ## [0.1.12-xcos.0] Phase 0 · 审计与安全基线
 
 基线：XGuru v0.1.12（`500d1f69a46047c90e918ec7aabb0cb0f954c774`），基线测试 125/125 通过。

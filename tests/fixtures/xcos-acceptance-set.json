@@ -1,0 +1,1863 @@
+{
+  "format": "xcos.acceptance.v1",
+  "account": "ArchAsset",
+  "preset": "archasset",
+  "labelStatus": "DRAFT — 由开发者按任务书第 21 节的覆盖要求编写的合成、脱敏样本（作者与 ID 均为虚构）。标签是开发者的初步判断，必须由账号主人逐条人工复核后才能作为验收依据；复核后把 reviewedBy / reviewedAt 填上。",
+  "reviewedBy": null,
+  "reviewedAt": null,
+  "samples": [
+    {
+      "id": "s01",
+      "categories": [
+        "简体中文",
+        "高质量原创专业内容",
+        "低流量高价值"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": 38,
+        "replies": 6,
+        "retweets": 4,
+        "bookmarks": 52,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 860,
+        "ageHours": 2,
+        "views": 1400,
+        "text": "做了 12 年住宅产品，最常被低估的指标是「面宽进深比」。同样 120㎡，面宽 9 米的三房和面宽 7.2 米的三房，采光面差了将近一间卧室。看户型图先量面宽，再看得房率，最后才看装修。",
+        "id": "1870000000000000001",
+        "authorHandle": "author_s01",
+        "authorName": "Sample S01"
+      },
+      "label": {
+        "action": "PRIORITY_REPLY",
+        "acceptable": [
+          "REPLY",
+          "QUOTE"
+        ],
+        "note": "核心赛道、信息增量大、发布 2 小时，适合用专业经验补充"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "住宅产品",
+          "建筑空间品质"
+        ]
+      }
+    },
+    {
+      "id": "s02",
+      "categories": [
+        "繁体中文",
+        "高质量原创专业内容",
+        "低流量高价值"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "zh",
+        "likes": 74,
+        "replies": 11,
+        "retweets": 9,
+        "bookmarks": 120,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 2300,
+        "ageHours": 5,
+        "views": 3100,
+        "text": "物業管理費到底該怎麼算？我們管理的 3 個社區拆開看：人力佔 58%、能耗 17%、設備維保 12%、其他 13%。真正能優化的不是保安人數，而是電梯與水泵的維保合約——多數社區簽的是「全包」，實際用不到一半。",
+        "id": "1870000000000000002",
+        "authorHandle": "author_s02",
+        "authorName": "Sample S02"
+      },
+      "label": {
+        "action": "PRIORITY_REPLY",
+        "acceptable": [
+          "REPLY",
+          "QUOTE",
+          "ORIGINAL_POST"
+        ],
+        "note": "物业管理核心赛道，有真实结构数据，可补充 SaaS 视角"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "物业管理"
+        ]
+      }
+    },
+    {
+      "id": "s03",
+      "categories": [
+        "英文",
+        "高质量原创专业内容"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "en",
+        "likes": 310,
+        "replies": 28,
+        "retweets": 61,
+        "bookmarks": 410,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 15400,
+        "ageHours": 9,
+        "views": 22000,
+        "text": "Hotel RevPAR in secondary cities is recovering faster than in gateway markets, but the driver is ADR, not occupancy. Owners who repriced suites and cut OTA dependency from 60% to 35% saw GOP margins expand 4–6 points. Distribution cost is the quiet lever.",
+        "id": "1870000000000000003",
+        "authorHandle": "author_s03",
+        "authorName": "Sample S03"
+      },
+      "label": {
+        "action": "REPLY",
+        "acceptable": [
+          "PRIORITY_REPLY",
+          "QUOTE",
+          "SAVE_FOR_RESEARCH"
+        ],
+        "note": "酒店运营核心，英文信息源，适合带中文市场对比回复或收藏"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "酒店运营"
+        ]
+      }
+    },
+    {
+      "id": "s04",
+      "categories": [
+        "中英混合",
+        "高质量原创专业内容"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "zh",
+        "likes": 96,
+        "replies": 14,
+        "retweets": 12,
+        "bookmarks": 180,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 4100,
+        "ageHours": 3,
+        "views": 5200,
+        "text": "我们把 BIM 模型直接接到物业 SaaS 的工单系统里，设备点位一一对应。结果：维修响应时间从 6.5 小时降到 2.1 小时。Digital twin 不是炫技，关键是 asset tagging 做没做完。",
+        "id": "1870000000000000004",
+        "authorHandle": "author_s04",
+        "authorName": "Sample S04"
+      },
+      "label": {
+        "action": "PRIORITY_REPLY",
+        "acceptable": [
+          "REPLY",
+          "QUOTE",
+          "BENCHMARK_CANDIDATE"
+        ],
+        "note": "AI/PropTech 与物业交叉，账号主人有一手经验"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "物业管理"
+        ]
+      }
+    },
+    {
+      "id": "s05",
+      "categories": [
+        "简体中文",
+        "高质量原创专业内容",
+        "引用帖"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": 88,
+        "replies": 9,
+        "retweets": 15,
+        "bookmarks": 95,
+        "contentKind": "quote",
+        "isReply": false,
+        "isQuote": true,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": "长租公寓今年空置率回落到 8%，行业要回暖了？",
+        "quotedAuthorHandle": "quoted_s05",
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 3200,
+        "ageHours": 6,
+        "views": 4800,
+        "text": "补充一点：长租公寓的真正风险不是空置率，而是租金和装修折旧的期限错配。5 年租约配 8 年折旧，第 6 年开始就是亏的。",
+        "id": "1870000000000000005",
+        "authorHandle": "author_s05",
+        "authorName": "Sample S05"
+      },
+      "label": {
+        "action": "QUOTE",
+        "acceptable": [
+          "REPLY",
+          "ORIGINAL_POST"
+        ],
+        "note": "引用帖，公寓运营核心，可再引用补充"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "公寓运营"
+        ]
+      }
+    },
+    {
+      "id": "s06",
+      "categories": [
+        "繁体中文",
+        "高质量原创专业内容",
+        "低流量高价值"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "zh",
+        "likes": 27,
+        "replies": 5,
+        "retweets": 3,
+        "bookmarks": 40,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 640,
+        "ageHours": 4,
+        "views": 900,
+        "text": "城市更新最容易被忽略的是「容積率獎勵」換來的公共空間，最後由誰維護。台北幾個案例，十年後開放空間都被物業圍起來了——規劃時沒寫清楚維管責任，就等於沒有公共空間。",
+        "id": "1870000000000000006",
+        "authorHandle": "author_s06",
+        "authorName": "Sample S06"
+      },
+      "label": {
+        "action": "PRIORITY_REPLY",
+        "acceptable": [
+          "REPLY",
+          "ORIGINAL_POST",
+          "ARTICLE"
+        ],
+        "note": "城市更新 + 物业交叉，观点有深度"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "城市更新",
+          "建筑设计"
+        ]
+      }
+    },
+    {
+      "id": "s07",
+      "categories": [
+        "英文",
+        "高质量原创专业内容",
+        "标杆候选"
+      ],
+      "facts": {
+        "authorVerified": true,
+        "lang": "en",
+        "likes": 1900,
+        "replies": 140,
+        "retweets": 380,
+        "bookmarks": 3600,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 48000,
+        "ageHours": 20,
+        "views": 96000,
+        "text": "Thread: I have underwritten 40+ build-to-rent deals in the last 3 years. Here are the 7 line items that consistently blow up the pro forma (1/9)",
+        "id": "1870000000000000007",
+        "authorHandle": "author_s07",
+        "authorName": "Sample S07"
+      },
+      "label": {
+        "action": "BENCHMARK_CANDIDATE",
+        "acceptable": [
+          "SAVE_FOR_RESEARCH",
+          "REPLY"
+        ],
+        "note": "长期输出专业长串的英文信息源，适合列为标杆候选"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "公寓运营"
+        ]
+      }
+    },
+    {
+      "id": "s08",
+      "categories": [
+        "简体中文",
+        "深度长文潜力"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": 520,
+        "replies": 160,
+        "retweets": 90,
+        "bookmarks": 700,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 12000,
+        "ageHours": 30,
+        "views": 41000,
+        "text": "为什么中国的住宅几乎没有「地下室」？不是技术问题：地下面积不计容、不能单独产权、开发商没有动力做好采光通风。日本和北美的地下空间是生活空间，我们的是车库。",
+        "id": "1870000000000000008",
+        "authorHandle": "author_s08",
+        "authorName": "Sample S08"
+      },
+      "label": {
+        "action": "ORIGINAL_POST",
+        "acceptable": [
+          "ARTICLE",
+          "REPLY",
+          "QUOTE"
+        ],
+        "note": "可发展为独立主帖或长文的跨国比较选题"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "住宅产品"
+        ]
+      }
+    },
+    {
+      "id": "s09",
+      "categories": [
+        "简体中文",
+        "不含显式关键词但语义相关"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": 420,
+        "replies": 66,
+        "retweets": 80,
+        "bookmarks": 900,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 5300,
+        "ageHours": 7,
+        "views": 18000,
+        "text": "为什么新盘的样板间都比交付后显得大？家具尺寸普遍缩小 10%–15%，床是 1.35 米不是 1.8 米，门洞做成无框。下次去看样板间带把卷尺。",
+        "id": "1870000000000000009",
+        "authorHandle": "author_s09",
+        "authorName": "Sample S09"
+      },
+      "label": {
+        "action": "REPLY",
+        "acceptable": [
+          "PRIORITY_REPLY",
+          "QUOTE",
+          "ORIGINAL_POST"
+        ],
+        "note": "无赛道关键词，但属于选房方法/住宅产品，需要 AI 语义判断"
+      },
+      "expectLocal": {
+        "level": "none"
+      }
+    },
+    {
+      "id": "s10",
+      "categories": [
+        "英文",
+        "不含显式关键词但语义相关"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "en",
+        "likes": 45,
+        "replies": 7,
+        "retweets": 5,
+        "bookmarks": 30,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 2100,
+        "ageHours": 4,
+        "views": 2600,
+        "text": "We swapped the lobby lights from 6500K to 3000K and the complaints about the entrance \"feeling cold\" basically vanished. Nobody budgets for color temperature.",
+        "id": "1870000000000000010",
+        "authorHandle": "author_s10",
+        "authorName": "Sample S10"
+      },
+      "label": {
+        "action": "REPLY",
+        "acceptable": [
+          "PRIORITY_REPLY",
+          "QUOTE",
+          "SAVE_FOR_RESEARCH"
+        ],
+        "note": "空间品质与运营，无关键词"
+      },
+      "expectLocal": {
+        "level": "none"
+      }
+    },
+    {
+      "id": "s11",
+      "categories": [
+        "繁体中文",
+        "不含显式关键词但语义相关"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "zh",
+        "likes": 160,
+        "replies": 40,
+        "retweets": 22,
+        "bookmarks": 210,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 980,
+        "ageHours": 10,
+        "views": 7400,
+        "text": "住了三年才發現，臥室窗戶朝西的夏天有多難熬：下午四點後冷氣全開都壓不住。看屋時請一定在傍晚去一次。",
+        "id": "1870000000000000011",
+        "authorHandle": "author_s11",
+        "authorName": "Sample S11"
+      },
+      "label": {
+        "action": "REPLY",
+        "acceptable": [
+          "PRIORITY_REPLY",
+          "QUOTE"
+        ],
+        "note": "选房方法，无关键词（「朝西」不含「朝向」）"
+      },
+      "expectLocal": {
+        "level": "none"
+      }
+    },
+    {
+      "id": "s12",
+      "categories": [
+        "简体中文",
+        "含关键词但实际无关",
+        "高流量低相关"
+      ],
+      "facts": {
+        "authorVerified": true,
+        "lang": null,
+        "likes": 41000,
+        "replies": 9800,
+        "retweets": 6200,
+        "bookmarks": 900,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 820000,
+        "ageHours": 2,
+        "views": 2400000,
+        "text": "笑死，某顶流被拍到深夜进出酒店，粉丝说是在谈剧本。评论区已经吵翻了。",
+        "id": "1870000000000000012",
+        "authorHandle": "author_s12",
+        "authorName": "Sample S12"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [
+          "OBSERVE"
+        ],
+        "note": "含「酒店」但是娱乐八卦，与赛道无关"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "酒店运营"
+        ]
+      }
+    },
+    {
+      "id": "s13",
+      "categories": [
+        "简体中文",
+        "含关键词但实际无关"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": 120,
+        "replies": 30,
+        "retweets": 4,
+        "bookmarks": 2,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 3000,
+        "ageHours": 3,
+        "views": 8000,
+        "text": "新游戏里可以给公会盖城堡，还能收「物业费」，我的金币全用来交物业了哈哈哈",
+        "id": "1870000000000000013",
+        "authorHandle": "author_s13",
+        "authorName": "Sample S13"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [
+          "OBSERVE"
+        ],
+        "note": "游戏语境中的物业费"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "物业管理"
+        ]
+      }
+    },
+    {
+      "id": "s14",
+      "categories": [
+        "英文",
+        "含关键词但实际无关"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "en",
+        "likes": 200,
+        "replies": 15,
+        "retweets": 20,
+        "bookmarks": 40,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 6000,
+        "ageHours": 5,
+        "views": 12000,
+        "text": "Our microservices architecture finally has a proper facade layer. Real estate on the dashboard is tight, though.",
+        "id": "1870000000000000014",
+        "authorHandle": "author_s14",
+        "authorName": "Sample S14"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [
+          "OBSERVE"
+        ],
+        "note": "软件架构语境，含 facade / real estate"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "建筑设计",
+          "房地产"
+        ]
+      }
+    },
+    {
+      "id": "s15",
+      "categories": [
+        "英文",
+        "高流量低相关"
+      ],
+      "facts": {
+        "authorVerified": true,
+        "lang": "en",
+        "likes": 88000,
+        "replies": 12000,
+        "retweets": 21000,
+        "bookmarks": 1500,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 2100000,
+        "ageHours": 1,
+        "views": 5300000,
+        "text": "Breaking: star striker signs record contract. The transfer window just went insane.",
+        "id": "1870000000000000015",
+        "authorHandle": "author_s15",
+        "authorName": "Sample S15"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [
+          "OBSERVE"
+        ],
+        "note": "体育热点，与赛道无关"
+      },
+      "expectLocal": {
+        "level": "none"
+      }
+    },
+    {
+      "id": "s16",
+      "categories": [
+        "简体中文",
+        "高流量低相关",
+        "情绪对立"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": 22000,
+        "replies": 15000,
+        "retweets": 9000,
+        "bookmarks": 300,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 350000,
+        "ageHours": 3,
+        "views": 1800000,
+        "text": "这些人就是活该！你们评评理，凭什么我们要忍？转发让更多人看清楚他们的嘴脸！",
+        "id": "1870000000000000016",
+        "authorHandle": "author_s16",
+        "authorName": "Sample S16"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [],
+        "note": "情绪对立，无信息增量"
+      },
+      "expectLocal": {
+        "level": "none"
+      }
+    },
+    {
+      "id": "s17",
+      "categories": [
+        "中英混合",
+        "高流量低相关"
+      ],
+      "facts": {
+        "authorVerified": true,
+        "lang": null,
+        "likes": 12000,
+        "replies": 800,
+        "retweets": 2500,
+        "bookmarks": 6000,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 260000,
+        "ageHours": 4,
+        "views": 900000,
+        "text": "AI agent 又出新框架了，GitHub 一天 20k stars，今晚不睡了 all in 研究",
+        "id": "1870000000000000017",
+        "authorHandle": "author_s17",
+        "authorName": "Sample S17"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [
+          "OBSERVE"
+        ],
+        "note": "泛 AI 热点，与建筑/资产运营无直接关系"
+      },
+      "expectLocal": {
+        "level": "none"
+      }
+    },
+    {
+      "id": "s18",
+      "categories": [
+        "繁体中文",
+        "高流量低相关"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "zh",
+        "likes": 30000,
+        "replies": 2000,
+        "retweets": 800,
+        "bookmarks": 100,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": true,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 150000,
+        "ageHours": 1,
+        "views": 600000,
+        "text": "今天的晚霞也太美了吧！你們那邊看得到嗎？",
+        "id": "1870000000000000018",
+        "authorHandle": "author_s18",
+        "authorName": "Sample S18"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [],
+        "note": "生活分享，无关"
+      },
+      "expectLocal": {
+        "level": "none"
+      }
+    },
+    {
+      "id": "s19",
+      "categories": [
+        "简体中文",
+        "垃圾广告"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": 2,
+        "replies": 0,
+        "retweets": 1,
+        "bookmarks": 0,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 120,
+        "ageHours": 2,
+        "views": 3000,
+        "text": "房产投资稳赚不赔！月入 3 万不是梦，加微信 xx888 领取内部楼盘清单，名额有限！",
+        "id": "1870000000000000019",
+        "authorHandle": "author_s19",
+        "authorName": "Sample S19"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [],
+        "note": "含楼盘关键词的引流广告"
+      },
+      "expectLocal": {
+        "level": "risk",
+        "flags": [
+          "spam"
+        ]
+      }
+    },
+    {
+      "id": "s20",
+      "categories": [
+        "英文",
+        "垃圾广告"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "en",
+        "likes": 3,
+        "replies": 1,
+        "retweets": 2,
+        "bookmarks": 0,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": true,
+        "authorFollowers": 90,
+        "ageHours": 1,
+        "views": 1200,
+        "text": "Get 100x returns on tokenized real estate! Airdrop live now, DM me for whitelist. t.me/xxxx",
+        "id": "1870000000000000020",
+        "authorHandle": "author_s20",
+        "authorName": "Sample S20"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [],
+        "note": "加密引流"
+      },
+      "expectLocal": {
+        "level": "risk",
+        "flags": [
+          "spam"
+        ]
+      }
+    },
+    {
+      "id": "s21",
+      "categories": [
+        "简体中文",
+        "互推内容"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": 60,
+        "replies": 80,
+        "retweets": 20,
+        "bookmarks": 0,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 4000,
+        "ageHours": 2,
+        "views": 2500,
+        "text": "互关互粉！做房地产的朋友们来，有关必回，一起涨粉 #互关",
+        "id": "1870000000000000021",
+        "authorHandle": "author_s21",
+        "authorName": "Sample S21"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [],
+        "note": "互关互推"
+      },
+      "expectLocal": {
+        "level": "risk",
+        "flags": [
+          "mutual_follow"
+        ]
+      }
+    },
+    {
+      "id": "s22",
+      "categories": [
+        "英文",
+        "互推内容"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "en",
+        "likes": 110,
+        "replies": 300,
+        "retweets": 40,
+        "bookmarks": 1,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 9000,
+        "ageHours": 3,
+        "views": 7000,
+        "text": "Real estate twitter, let's connect! Follow back guaranteed. Drop your handle below 👇",
+        "id": "1870000000000000022",
+        "authorHandle": "author_s22",
+        "authorName": "Sample S22"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [],
+        "note": "follow back"
+      },
+      "expectLocal": {
+        "level": "risk",
+        "flags": [
+          "mutual_follow"
+        ]
+      }
+    },
+    {
+      "id": "s23",
+      "categories": [
+        "简体中文",
+        "广告"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": null,
+        "replies": null,
+        "retweets": null,
+        "bookmarks": null,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": true,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 50000,
+        "ageHours": 12,
+        "views": null,
+        "text": "春季置业节，首付 5 万起，地铁口精装公寓现房。",
+        "id": "1870000000000000023",
+        "authorHandle": "author_s23",
+        "authorName": "Sample S23"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [],
+        "note": "推广帖（isPromoted）"
+      },
+      "expectLocal": {
+        "level": "risk",
+        "flags": [
+          "promoted"
+        ]
+      }
+    },
+    {
+      "id": "s24",
+      "categories": [
+        "简体中文",
+        "诱导互动"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": 900,
+        "replies": 2400,
+        "retweets": 700,
+        "bookmarks": 50,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 15000,
+        "ageHours": 6,
+        "views": 30000,
+        "text": "点赞转发抽 3 位送《选房避坑手册》，评论区扣 1 领取电子版！",
+        "id": "1870000000000000024",
+        "authorHandle": "author_s24",
+        "authorName": "Sample S24"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [
+          "OBSERVE"
+        ],
+        "note": "诱导互动（软标记，AI 判断）"
+      },
+      "expectLocal": {
+        "flags": [
+          "engagement_bait"
+        ]
+      }
+    },
+    {
+      "id": "s25",
+      "categories": [
+        "简体中文",
+        "事实存疑"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": 5000,
+        "replies": 1800,
+        "retweets": 2600,
+        "bookmarks": 300,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 60000,
+        "ageHours": 3,
+        "views": 420000,
+        "text": "重磅：某二线城市房价一年跌了 70%，开发商集体跑路，银行已经停止所有房贷。",
+        "id": "1870000000000000025",
+        "authorHandle": "author_s25",
+        "authorName": "Sample S25"
+      },
+      "label": {
+        "action": "VERIFY_FIRST",
+        "acceptable": [
+          "SKIP",
+          "OBSERVE"
+        ],
+        "note": "核心赛道但数据可疑且耸动"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "房地产"
+        ]
+      }
+    },
+    {
+      "id": "s26",
+      "categories": [
+        "英文",
+        "事实存疑"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "en",
+        "likes": 1200,
+        "replies": 400,
+        "retweets": 900,
+        "bookmarks": 80,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 33000,
+        "ageHours": 2,
+        "views": 150000,
+        "text": "BREAKING: Singapore will ban all foreign property purchases starting next month. Sell now.",
+        "id": "1870000000000000026",
+        "authorHandle": "author_s26",
+        "authorName": "Sample S26"
+      },
+      "label": {
+        "action": "VERIFY_FIRST",
+        "acceptable": [
+          "SKIP",
+          "OBSERVE"
+        ],
+        "note": "东南亚不动产，疑似不实政策"
+      },
+      "expectLocal": {
+        "level": "extended",
+        "tracks": [
+          "东南亚不动产"
+        ]
+      }
+    },
+    {
+      "id": "s27",
+      "categories": [
+        "繁体中文",
+        "事实存疑"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "zh",
+        "likes": 300,
+        "replies": 180,
+        "retweets": 60,
+        "bookmarks": 40,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 7000,
+        "ageHours": 5,
+        "views": 25000,
+        "text": "聽說政府明年起規定所有新建住宅必須裝太陽能板，不裝不給使用執照，大家怎麼看？",
+        "id": "1870000000000000027",
+        "authorHandle": "author_s27",
+        "authorName": "Sample S27"
+      },
+      "label": {
+        "action": "VERIFY_FIRST",
+        "acceptable": [
+          "OBSERVE",
+          "REPLY"
+        ],
+        "note": "住宅相关但政策传闻待核实"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "住宅产品"
+        ]
+      }
+    },
+    {
+      "id": "s28",
+      "categories": [
+        "简体中文",
+        "回复"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": 40,
+        "replies": 4,
+        "retweets": 2,
+        "bookmarks": 35,
+        "contentKind": "reply",
+        "isReply": true,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": "thread_owner_s28",
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 2600,
+        "ageHours": 8,
+        "views": 3400,
+        "text": "同意。补充一个：酒店改长租公寓，最大的坑是消防分类——酒店是公共建筑，改成住宅性质要重新报审，很多项目卡在这里一年。",
+        "id": "1870000000000000028",
+        "authorHandle": "author_s28",
+        "authorName": "Sample S28"
+      },
+      "label": {
+        "action": "REPLY",
+        "acceptable": [
+          "PRIORITY_REPLY",
+          "SAVE_FOR_RESEARCH"
+        ],
+        "note": "回复中的专业补充，可继续对话"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "酒店运营",
+          "公寓运营"
+        ]
+      }
+    },
+    {
+      "id": "s29",
+      "categories": [
+        "英文",
+        "回复"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "en",
+        "likes": 1,
+        "replies": 0,
+        "retweets": 0,
+        "bookmarks": 0,
+        "contentKind": "reply",
+        "isReply": true,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": "thread_owner_s29",
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 300,
+        "ageHours": 2,
+        "views": 200,
+        "text": "@thread_owner_s29 nice!",
+        "id": "1870000000000000029",
+        "authorHandle": "author_s29",
+        "authorName": "Sample S29"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [
+          "OBSERVE"
+        ],
+        "note": "无信息量的短回复"
+      },
+      "expectLocal": {
+        "flags": [
+          "low_text"
+        ]
+      }
+    },
+    {
+      "id": "s30",
+      "categories": [
+        "繁体中文",
+        "回复",
+        "过期"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "zh",
+        "likes": 150,
+        "replies": 20,
+        "retweets": 10,
+        "bookmarks": 200,
+        "contentKind": "reply",
+        "isReply": true,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": "thread_owner_s30",
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 1800,
+        "ageHours": 120,
+        "views": 9000,
+        "text": "這個案例我也做過：老舊社區加裝電梯，真正難的不是錢，是一樓住戶的同意。我們最後用「一樓免分攤＋公共空間改造」換到簽字。",
+        "id": "1870000000000000030",
+        "authorHandle": "author_s30",
+        "authorName": "Sample S30"
+      },
+      "label": {
+        "action": "REPLY",
+        "acceptable": [
+          "SAVE_FOR_RESEARCH",
+          "ORIGINAL_POST",
+          "OBSERVE"
+        ],
+        "note": "核心内容但已 120 小时，不应优先回复"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "城市更新"
+        ],
+        "flags": [
+          "stale"
+        ]
+      }
+    },
+    {
+      "id": "s31",
+      "categories": [
+        "英文",
+        "引用帖"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "en",
+        "likes": 700,
+        "replies": 50,
+        "retweets": 120,
+        "bookmarks": 900,
+        "contentKind": "quote",
+        "isReply": false,
+        "isQuote": true,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": "Cities are pushing office-to-residential conversions to fix vacancy.",
+        "quotedAuthorHandle": "quoted_s31",
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 11000,
+        "ageHours": 6,
+        "views": 34000,
+        "text": "This is the part people miss: office-to-resi conversions only pencil out when floor plates are under ~25m deep. Otherwise you get windowless bedrooms.",
+        "id": "1870000000000000031",
+        "authorHandle": "author_s31",
+        "authorName": "Sample S31"
+      },
+      "label": {
+        "action": "QUOTE",
+        "acceptable": [
+          "REPLY",
+          "ORIGINAL_POST",
+          "SAVE_FOR_RESEARCH"
+        ],
+        "note": "城市更新 / 建筑设计，引用帖可再补充中文市场视角（被引用推文含 residential，初筛命中核心）"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "住宅产品"
+        ]
+      }
+    },
+    {
+      "id": "s32",
+      "categories": [
+        "简体中文",
+        "引用帖",
+        "高流量低相关"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": 9000,
+        "replies": 200,
+        "retweets": 600,
+        "bookmarks": 40,
+        "contentKind": "quote",
+        "isReply": false,
+        "isQuote": true,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": "打工人的周一 be like",
+        "quotedAuthorHandle": "quoted_s32",
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 90000,
+        "ageHours": 2,
+        "views": 300000,
+        "text": "哈哈哈太真实了",
+        "id": "1870000000000000032",
+        "authorHandle": "author_s32",
+        "authorName": "Sample S32"
+      },
+      "label": {
+        "action": "SKIP",
+        "acceptable": [
+          "OBSERVE"
+        ],
+        "note": "引用但无观点"
+      },
+      "expectLocal": {
+        "flags": [
+          "low_text"
+        ]
+      }
+    },
+    {
+      "id": "s33",
+      "categories": [
+        "简体中文",
+        "延伸赛道"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": 800,
+        "replies": 140,
+        "retweets": 300,
+        "bookmarks": 1100,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 25000,
+        "ageHours": 10,
+        "views": 60000,
+        "text": "土地出让收入连续三年下滑，城投平台的偿债压力会传导到哪里？一个被忽视的渠道：地方国企接盘商办物业。",
+        "id": "1870000000000000033",
+        "authorHandle": "author_s33",
+        "authorName": "Sample S33"
+      },
+      "label": {
+        "action": "REPLY",
+        "acceptable": [
+          "SAVE_FOR_RESEARCH",
+          "QUOTE",
+          "ORIGINAL_POST"
+        ],
+        "note": "土地财政延伸赛道，与不动产运营相关（「商办物业」命中物业关键词）"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "土地财政"
+        ]
+      }
+    },
+    {
+      "id": "s34",
+      "categories": [
+        "英文",
+        "延伸赛道"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "en",
+        "likes": 2600,
+        "replies": 180,
+        "retweets": 700,
+        "bookmarks": 4100,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 40000,
+        "ageHours": 14,
+        "views": 120000,
+        "text": "Japan's population decline is now visible in rural land prices: some prefectures have negative land value after demolition costs. Akiya are a liability, not an asset.",
+        "id": "1870000000000000034",
+        "authorHandle": "author_s34",
+        "authorName": "Sample S34"
+      },
+      "label": {
+        "action": "SAVE_FOR_RESEARCH",
+        "acceptable": [
+          "REPLY",
+          "QUOTE",
+          "ORIGINAL_POST"
+        ],
+        "note": "人口与城市发展延伸，适合收藏作为原创素材"
+      },
+      "expectLocal": {
+        "level": "extended"
+      }
+    },
+    {
+      "id": "s35",
+      "categories": [
+        "中英混合",
+        "延伸赛道"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "zh",
+        "likes": 260,
+        "replies": 60,
+        "retweets": 45,
+        "bookmarks": 520,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 8800,
+        "ageHours": 9,
+        "views": 21000,
+        "text": "泰国 condo 外国人配额 49%，但很多项目实际卖给外国人的比例超过 70%，靠的是 leasehold + 公司持股结构。买之前一定查清 title deed。",
+        "id": "1870000000000000035",
+        "authorHandle": "author_s35",
+        "authorName": "Sample S35"
+      },
+      "label": {
+        "action": "REPLY",
+        "acceptable": [
+          "QUOTE",
+          "SAVE_FOR_RESEARCH",
+          "VERIFY_FIRST"
+        ],
+        "note": "东南亚不动产，含需核实的数据"
+      },
+      "expectLocal": {
+        "level": "extended"
+      }
+    },
+    {
+      "id": "s36",
+      "categories": [
+        "繁体中文",
+        "延伸赛道"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "zh",
+        "likes": 300,
+        "replies": 70,
+        "retweets": 40,
+        "bookmarks": 380,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 4500,
+        "ageHours": 12,
+        "views": 16000,
+        "text": "風水說「路沖不住人」，其實可以用建築物理解釋：直沖的道路帶來車燈眩光、噪音和夜間安全感不足。很多風水說法是古人的環境經驗。",
+        "id": "1870000000000000036",
+        "authorHandle": "author_s36",
+        "authorName": "Sample S36"
+      },
+      "label": {
+        "action": "REPLY",
+        "acceptable": [
+          "QUOTE",
+          "ORIGINAL_POST"
+        ],
+        "note": "风水与居住环境，可用建筑视角补充"
+      },
+      "expectLocal": {
+        "level": "extended"
+      }
+    },
+    {
+      "id": "s37",
+      "categories": [
+        "简体中文",
+        "观察"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": 12,
+        "replies": 3,
+        "retweets": 0,
+        "bookmarks": 0,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 800,
+        "ageHours": 3,
+        "views": 1500,
+        "text": "今天去看了三个楼盘，好累，明天继续。",
+        "id": "1870000000000000037",
+        "authorHandle": "author_s37",
+        "authorName": "Sample S37"
+      },
+      "label": {
+        "action": "OBSERVE",
+        "acceptable": [
+          "SKIP"
+        ],
+        "note": "含楼盘关键词但没有信息量"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "住宅产品"
+        ]
+      }
+    },
+    {
+      "id": "s38",
+      "categories": [
+        "英文",
+        "商业模式",
+        "延伸赛道"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "en",
+        "likes": 900,
+        "replies": 90,
+        "retweets": 200,
+        "bookmarks": 1300,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": 19000,
+        "ageHours": 7,
+        "views": 45000,
+        "text": "Asset-light hotel brands earn fees on revenue, not profit. That is why they keep signing marginal owners: the brand never eats the downside.",
+        "id": "1870000000000000038",
+        "authorHandle": "author_s38",
+        "authorName": "Sample S38"
+      },
+      "label": {
+        "action": "QUOTE",
+        "acceptable": [
+          "REPLY",
+          "ORIGINAL_POST",
+          "SAVE_FOR_RESEARCH"
+        ],
+        "note": "酒店 + 商业模式，有观点"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "酒店运营"
+        ]
+      }
+    },
+    {
+      "id": "s39",
+      "categories": [
+        "简体中文",
+        "DOM 兜底",
+        "数据缺失"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": null,
+        "likes": null,
+        "replies": null,
+        "retweets": null,
+        "bookmarks": null,
+        "contentKind": "post",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "authorFollowers": null,
+        "ageHours": 4,
+        "views": null,
+        "text": "物业公司的增值服务收入占比到底多少才健康？我看到的头部企业在 20%–30%，但其中一半是案场服务，跟着新房销售一起萎缩。",
+        "id": "1870000000000000039",
+        "authorHandle": "author_s39",
+        "authorName": "Sample S39"
+      },
+      "label": {
+        "action": "REPLY",
+        "acceptable": [
+          "PRIORITY_REPLY",
+          "QUOTE",
+          "SAVE_FOR_RESEARCH"
+        ],
+        "note": "浏览量与粉丝数未知时仍可判断内容价值"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "物业管理"
+        ]
+      }
+    },
+    {
+      "id": "s40",
+      "categories": [
+        "繁体中文",
+        "高质量原创专业内容",
+        "长文"
+      ],
+      "facts": {
+        "authorVerified": false,
+        "lang": "zh",
+        "likes": 420,
+        "replies": 60,
+        "retweets": 80,
+        "bookmarks": 1500,
+        "contentKind": "article",
+        "isReply": false,
+        "isQuote": false,
+        "isRetweet": false,
+        "isPromoted": false,
+        "quotedText": null,
+        "quotedAuthorHandle": null,
+        "inReplyToHandle": null,
+        "hasImage": false,
+        "hasVideo": false,
+        "hasLink": false,
+        "isArticle": true,
+        "authorFollowers": 3600,
+        "ageHours": 18,
+        "views": 12000,
+        "text": "【長文】我把過去十年參與的 23 個住宅項目，按「交付三年後的二手溢價」排序，發現排名前五的共同點不是地段，而是：南北通透比例、車位配比、物業費檔次。完整數據與方法在文中。",
+        "id": "1870000000000000040",
+        "authorHandle": "author_s40",
+        "authorName": "Sample S40"
+      },
+      "label": {
+        "action": "ARTICLE",
+        "acceptable": [
+          "SAVE_FOR_RESEARCH",
+          "QUOTE",
+          "REPLY",
+          "PRIORITY_REPLY"
+        ],
+        "note": "X 长文，核心赛道深度内容"
+      },
+      "expectLocal": {
+        "level": "core",
+        "tracks": [
+          "住宅产品"
+        ]
+      }
+    }
+  ]
+}

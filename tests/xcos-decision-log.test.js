@@ -1,0 +1,178 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const DL = require('../src/core/decision-log.js');
+const XS = require('../src/core/xcos-store.js');
+const ST = require('../src/core/strategy.js');
+
+const NOW = Date.UTC(2026, 11, 19, 8, 0, 0);
+
+function fakeArea(initial) {
+  const data = Object.assign({}, initial || {});
+  const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+  return {
+    data,
+    async get(keys) {
+      if (keys === null || keys === undefined) return clone(data);
+      const list = Array.isArray(keys) ? keys : [keys];
+      const out = {};
+      for (const k of list) if (k in data) out[k] = clone(data[k]);
+      return out;
+    },
+    async set(obj) { for (const k of Object.keys(obj)) data[k] = clone(obj[k]); },
+    async remove(keys) { for (const k of [].concat(keys)) delete data[k]; },
+  };
+}
+
+const EVAL = {
+  source: 'ai',
+  cacheKey: 'archasset|stg@1|111|aaaa|xcos.eval.v1',
+  tweetId: '111',
+  tweetUrl: 'https://x.com/a/status/111',
+  authorHandle: 'a',
+  accountId: 'ArchAsset',
+  strategyId: 'stg',
+  strategyVersion: 1,
+  overallScore: 86,
+  tier: 'high',
+  recommendedAction: 'PRIORITY_REPLY',
+  reasons: ['r1', 'r2', 'r3', 'r4'],
+  localScreen: { level: 'core' },
+  evaluatedAt: NOW,
+};
+
+test('决策记录：实际选择会标记已处理，并计算是否采用推荐', () => {
+  const d = DL.emptyData('ArchAsset');
+  const r = DL.addDecision(d, { kind: 'choice', choice: 'reply', tweetId: '111', evaluation: EVAL }, NOW);
+  assert.equal(r.ok, true);
+  assert.equal(r.record.choice, 'REPLY');
+  assert.equal(r.record.adopted, false);
+  assert.equal(r.record.overallScore, 86);
+  assert.equal(r.record.reasons.length, 3);
+  assert.deepEqual(DL.isHandled(d, '111'), { choice: 'REPLY', at: NOW });
+  const r2 = DL.addDecision(d, { kind: 'choice', choice: 'PRIORITY_REPLY', tweetId: '111', evaluation: EVAL }, NOW + 1);
+  assert.equal(r2.record.adopted, true);
+  const noEval = DL.addDecision(d, { kind: 'choice', choice: 'SKIP', tweetId: '222' }, NOW);
+  assert.equal(noEval.record.adopted, null, '没有 AI 推荐时不计算采用率');
+  DL.clearHandled(d, '111');
+  assert.equal(DL.isHandled(d, '111'), null);
+  assert.equal(DL.decisionsForTweet(d, '111').length, 2, '撤销标记不删除历史');
+});
+
+test('决策记录：拒绝非法行动、非法推文 ID；误判反馈需要原因', () => {
+  const d = DL.emptyData('x');
+  assert.equal(DL.addDecision(d, { kind: 'choice', choice: 'AUTO_POST', tweetId: '1' }, NOW).ok, false);
+  assert.equal(DL.addDecision(d, { kind: 'choice', choice: 'SKIP', tweetId: 'abc' }, NOW).ok, false);
+  assert.equal(DL.addDecision(d, { kind: 'feedback', verdict: 'maybe', tweetId: '1' }, NOW).ok, false);
+  assert.equal(DL.addDecision(d, { kind: 'feedback', verdict: 'misjudged', tweetId: '1' }, NOW).ok, false);
+  const mis = DL.addDecision(d, { kind: 'feedback', verdict: 'misjudged', tags: ['track_irrelevant', 'bogus', 'accurate'], tweetId: '1', evaluation: EVAL }, NOW);
+  assert.equal(mis.ok, true);
+  assert.deepEqual(mis.record.tags, ['track_irrelevant']);
+  const acc = DL.addDecision(d, { kind: 'feedback', verdict: 'accurate', tweetId: '1', evaluation: EVAL }, NOW);
+  assert.deepEqual(acc.record.tags, ['accurate']);
+  assert.equal(DL.isHandled(d, '1'), null, '反馈不算已处理');
+  assert.deepEqual(DL.FEEDBACK_TAGS.map((t) => t.label), ['判断准确', '赛道不相关', '流量判断不合理', '回复角度缺乏价值', '存在事实错误', '内容值得深挖', '其他']);
+});
+
+test('容量上限：评估 600 条、决策 3000 条，超出淘汰最旧', () => {
+  const d = DL.emptyData('x');
+  for (let i = 0; i < DL.MAX_EVALUATIONS + 25; i++) {
+    DL.putEvaluation(d, { cacheKey: `k${i}`, tweetId: String(i), evaluatedAt: NOW + i });
+  }
+  assert.equal(Object.keys(d.evaluations).length, DL.MAX_EVALUATIONS);
+  assert.equal(DL.getEvaluation(d, 'k0'), null);
+  assert.ok(DL.getEvaluation(d, `k${DL.MAX_EVALUATIONS + 24}`));
+  assert.equal(DL.latestEvaluationForTweet(d, '0'), null);
+  for (let i = 0; i < DL.MAX_DECISIONS + 10; i++) DL.addDecision(d, { kind: 'choice', choice: 'SKIP', tweetId: String(1000 + i) }, NOW + i);
+  assert.equal(d.decisions.length, DL.MAX_DECISIONS);
+  assert.ok(Object.keys(d.handled).length <= DL.MAX_DECISIONS);
+});
+
+test('汇总：采用率与反馈准确率只基于有记录的样本', () => {
+  const d = DL.emptyData('x');
+  assert.equal(DL.summarize(d).adoptionRate, null);
+  DL.addDecision(d, { kind: 'choice', choice: 'PRIORITY_REPLY', tweetId: '1', evaluation: EVAL }, NOW);
+  DL.addDecision(d, { kind: 'choice', choice: 'SKIP', tweetId: '2', evaluation: EVAL }, NOW);
+  DL.addDecision(d, { kind: 'feedback', verdict: 'accurate', tweetId: '1', evaluation: EVAL }, NOW);
+  DL.addDecision(d, { kind: 'feedback', verdict: 'misjudged', tags: ['weak_angles'], tweetId: '2', evaluation: EVAL }, NOW);
+  const s = DL.summarize(d);
+  assert.equal(s.adoptionRate, 0.5);
+  assert.equal(s.feedbackAccuracy, 0.5);
+  assert.equal(s.tagCounts.weak_angles, 1);
+  assert.equal(s.choiceCounts.SKIP, 1);
+});
+
+test('导出：JSON 去掉凭证字段；CSV 防公式注入并正确转义', () => {
+  const d = DL.emptyData('x');
+  DL.putEvaluation(d, Object.assign({}, EVAL, { apiKey: 'sk-should-not-leak', nested: { authorization: 'Bearer zzz', keep: 1 } }));
+  DL.addDecision(d, { kind: 'choice', choice: 'REPLY', tweetId: '111', evaluation: EVAL, note: '=HYPERLINK("http://evil")' }, NOW);
+  const out = DL.exportData(d, { accountHandle: 'x', token: 't' }, NOW);
+  const text = JSON.stringify(out);
+  assert.ok(!text.includes('sk-should-not-leak'));
+  assert.ok(!text.includes('Bearer zzz'));
+  assert.ok(text.includes('"keep":1'));
+  assert.equal(out.format, DL.EXPORT_FORMAT);
+  assert.equal(out.decisions.length, 1);
+  const csv = DL.decisionsToCsv(d.decisions);
+  assert.ok(csv.startsWith('\ufeff记录时间,'));
+  assert.ok(csv.includes(`"'=HYPERLINK(""http://evil"")"`), csv);
+  assert.ok(csv.includes('优先回复') === false, '推荐行动以枚举值导出');
+  assert.ok(csv.includes('PRIORITY_REPLY'));
+});
+
+test('存储：不同账号的战略与数据互相隔离；保存时版本号递增', async () => {
+  const area = fakeArea();
+  const store = XS.createStore(area);
+  const a = ST.strategyFromPreset('archasset', null, NOW).value;
+  const b = ST.copyStrategy(a, 'second_acct', NOW).value;
+  assert.equal((await store.saveStrategy(a)).ok, true);
+  assert.equal((await store.saveStrategy(b)).ok, true);
+  const changed = await store.saveStrategy(Object.assign({}, a, { stage: 'brand_building' }));
+  assert.equal(changed.value.version, 2);
+  assert.equal((await store.loadStrategy('second_acct')).version, 1);
+  assert.equal((await store.loadStrategy('@archasset')).stage, 'brand_building');
+  assert.deepEqual((await store.listStrategies()).map((s) => s.accountHandle), ['ArchAsset', 'second_acct']);
+
+  await Promise.all([
+    store.updateData('ArchAsset', (d) => { DL.addDecision(d, { kind: 'choice', choice: 'SKIP', tweetId: '1' }, NOW); }),
+    store.updateData('ArchAsset', (d) => { DL.addDecision(d, { kind: 'choice', choice: 'REPLY', tweetId: '2' }, NOW); }),
+    store.updateData('second_acct', (d) => { DL.addDecision(d, { kind: 'choice', choice: 'QUOTE', tweetId: '3' }, NOW); }),
+  ]);
+  const da = await store.loadData('archasset');
+  const db = await store.loadData('second_acct');
+  assert.equal(da.decisions.length, 2, '同一账号并发更新不能互相覆盖');
+  assert.equal(db.decisions.length, 1);
+  assert.equal(DL.isHandled(db, '1'), null, '账号 B 看不到账号 A 的处理记录');
+  assert.equal((await store.saveStrategy(Object.assign({}, a, { accountHandle: '' }))).ok, false);
+});
+
+test('存储：备份不含 API Key；清除默认保留 Key 与配置', async () => {
+  const area = fakeArea({
+    'xcos:aiKey': 'sk-secret',
+    'xcos:config': { enabled: true, ai: { baseUrl: 'https://api.example.com/v1' } },
+    'xcos:usage': { day: '2026-12-19', calls: 3 },
+    'acct:archasset': { upstream: true },
+  });
+  const store = XS.createStore(area);
+  await store.saveStrategy(ST.strategyFromPreset('archasset', null, NOW).value);
+  await store.updateData('ArchAsset', (d) => { DL.addDecision(d, { kind: 'choice', choice: 'SKIP', tweetId: '9' }, NOW); });
+  const backup = await store.exportBackup(NOW);
+  const text = JSON.stringify(backup);
+  assert.ok(!text.includes('sk-secret'));
+  assert.ok(!text.includes('acct:archasset'), '备份不包含上游 XGuru 数据');
+  assert.equal(backup.strategies.length, 1);
+  assert.ok(backup.data.archasset);
+
+  const removed = await store.clear({ scope: 'data' });
+  assert.deepEqual(removed, ['xcos:data:archasset']);
+  assert.ok(area.data['xcos:strategy:archasset']);
+  await store.clear({ scope: 'all' });
+  assert.equal(area.data['xcos:strategy:archasset'], undefined);
+  assert.equal(area.data['xcos:usage'], undefined);
+  assert.equal(area.data['xcos:aiKey'], 'sk-secret');
+  assert.ok(area.data['xcos:config']);
+  assert.ok(area.data['acct:archasset'], '不清除上游数据');
+  await store.clear({ scope: 'all', includeKey: true });
+  assert.equal(area.data['xcos:aiKey'], undefined);
+});

@@ -1,0 +1,163 @@
+/*
+ * X Creator OS 存储适配层：
+ *  - xcos:strategy:<handle>  每个账号一份战略配置
+ *  - xcos:data:<handle>      每个账号一份评估缓存与决策记录
+ *  - xcos:usage              AI 网关当天调用计数（后台写入）
+ *  - xcos:aiKey              API Key（只由设置页写入、后台读取；本模块的导出与清除默认不碰它）
+ * 同一个 key 的写入串行排队，避免内容脚本多处并发更新互相覆盖。
+ * area 需提供 Promise 风格的 get / set / remove（chrome.storage.local 或测试替身）。
+ */
+(function (root) {
+  'use strict';
+
+  const isNode = typeof module !== 'undefined' && module.exports;
+  const ST = isNode ? require('./strategy.js') : (root.XP && root.XP.strategy);
+  const DL = isNode ? require('./decision-log.js') : (root.XP && root.XP.decisionLog);
+
+  const STRATEGY_PREFIX = 'xcos:strategy:';
+  const DATA_PREFIX = 'xcos:data:';
+  const USAGE_KEY = 'xcos:usage';
+  const AI_KEY = 'xcos:aiKey';
+  const CONFIG_KEY = 'xcos:config';
+  const BACKUP_FORMAT = 'xcos.backup.v1';
+
+  function hk(handle) {
+    return ST ? ST.handleKey(handle) : String(handle || '').replace(/^@+/, '').toLowerCase();
+  }
+
+  function createStore(area) {
+    const queues = new Map();
+
+    async function getKey(key) {
+      const r = await area.get(key);
+      return r ? r[key] : undefined;
+    }
+
+    function queued(key, fn) {
+      const prev = queues.get(key) || Promise.resolve();
+      const next = prev.catch(() => {}).then(fn);
+      queues.set(key, next);
+      next.finally(() => { if (queues.get(key) === next) queues.delete(key); }).catch(() => {});
+      return next;
+    }
+
+    async function loadStrategy(handle) {
+      const k = hk(handle);
+      if (!k) return null;
+      const raw = await getKey(STRATEGY_PREFIX + k);
+      if (!raw) return null;
+      const res = ST.validateStrategy(raw);
+      return res.value && res.value.accountHandle ? res.value : null;
+    }
+
+    /** 保存战略：校验失败不写入；内容变化时版本号自动 +1 */
+    function saveStrategy(next, now) {
+      const k = hk(next && next.accountHandle);
+      if (!k) return Promise.resolve({ ok: false, errors: ['X Handle 无效'], warnings: [] });
+      return queued(STRATEGY_PREFIX + k, async () => {
+        const prevRaw = await getKey(STRATEGY_PREFIX + k);
+        const prev = prevRaw ? ST.validateStrategy(prevRaw).value : null;
+        const res = ST.prepareForSave(next, prev, now);
+        if (!res.ok) return res;
+        await area.set({ [STRATEGY_PREFIX + k]: res.value });
+        return res;
+      });
+    }
+
+    function deleteStrategy(handle) {
+      const k = hk(handle);
+      return queued(STRATEGY_PREFIX + k, () => area.remove(STRATEGY_PREFIX + k));
+    }
+
+    async function listStrategies() {
+      const all = (await area.get(null)) || {};
+      return Object.keys(all)
+        .filter((key) => key.startsWith(STRATEGY_PREFIX))
+        .map((key) => ST.validateStrategy(all[key]).value)
+        .filter((s) => s && s.accountHandle)
+        .sort((a, b) => a.accountHandle.localeCompare(b.accountHandle));
+    }
+
+    async function loadData(handle) {
+      const k = hk(handle);
+      return DL.normalizeData(k ? await getKey(DATA_PREFIX + k) : null, k);
+    }
+
+    /** 串行更新账号数据：fn(data) 可直接修改 data 或返回新对象 */
+    function updateData(handle, fn) {
+      const k = hk(handle);
+      if (!k) return Promise.reject(new Error('handle_required'));
+      return queued(DATA_PREFIX + k, async () => {
+        const data = DL.normalizeData(await getKey(DATA_PREFIX + k), k);
+        const out = await fn(data);
+        const next = out && typeof out === 'object' ? out : data;
+        await area.set({ [DATA_PREFIX + k]: next });
+        return next;
+      });
+    }
+
+    async function listDataHandles() {
+      const all = (await area.get(null)) || {};
+      return Object.keys(all).filter((key) => key.startsWith(DATA_PREFIX)).map((key) => key.slice(DATA_PREFIX.length));
+    }
+
+    /** 本地备份：战略、各账号数据、全局配置（不含 API Key、不含上游 XGuru 数据） */
+    async function exportBackup(now) {
+      const all = (await area.get(null)) || {};
+      const out = {
+        format: BACKUP_FORMAT,
+        exportedAt: new Date(Number(now) || Date.now()).toISOString(),
+        config: all[CONFIG_KEY] || null,
+        strategies: [],
+        data: {},
+      };
+      for (const key of Object.keys(all)) {
+        if (key.startsWith(STRATEGY_PREFIX)) out.strategies.push(all[key]);
+        else if (key.startsWith(DATA_PREFIX)) out.data[key.slice(DATA_PREFIX.length)] = all[key];
+      }
+      return DL.stripSecrets(out);
+    }
+
+    /**
+     * 清除 X Creator OS 数据。scope: 'data'（只清评估与决策）| 'all'（再加战略与用量）。
+     * API Key 与全局配置只有 includeKey / includeConfig 为 true 时才清除。
+     */
+    async function clear(opts) {
+      const o = opts || {};
+      const all = (await area.get(null)) || {};
+      const keys = Object.keys(all).filter((key) => {
+        if (key.startsWith(DATA_PREFIX)) return true;
+        if (o.scope === 'all' && (key.startsWith(STRATEGY_PREFIX) || key === USAGE_KEY)) return true;
+        if (o.includeKey && key === AI_KEY) return true;
+        if (o.includeConfig && key === CONFIG_KEY) return true;
+        return false;
+      });
+      if (keys.length) await area.remove(keys);
+      return keys;
+    }
+
+    return {
+      loadStrategy,
+      saveStrategy,
+      deleteStrategy,
+      listStrategies,
+      loadData,
+      updateData,
+      listDataHandles,
+      exportBackup,
+      clear,
+    };
+  }
+
+  const api = {
+    STRATEGY_PREFIX,
+    DATA_PREFIX,
+    USAGE_KEY,
+    AI_KEY,
+    CONFIG_KEY,
+    BACKUP_FORMAT,
+    createStore,
+  };
+  if (isNode) module.exports = api;
+  else root.XP = Object.assign(root.XP || {}, { xcosStore: api });
+})(typeof globalThis !== 'undefined' ? globalThis : this);

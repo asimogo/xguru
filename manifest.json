@@ -3,7 +3,7 @@
   "name": "__MSG_extName__",
   "short_name": "__MSG_extShortName__",
   "version": "0.1.12",
-  "version_name": "0.1.12-xcos.0",
+  "version_name": "0.1.12-xcos.1",
   "description": "__MSG_extDescription__",
   "icons": {
     "16": "icons/xcos/icon16.png",
@@ -42,7 +42,8 @@
     "https://dashscope.aliyuncs.com/*",
     "https://api.siliconflow.cn/*",
     "http://localhost/*",
-    "http://127.0.0.1/*"
+    "http://127.0.0.1/*",
+    "https://*/*"
   ],
   "web_accessible_resources": [
     {
@@ -97,14 +98,21 @@
         "src/core/benchmarks.js",
         "src/core/copilot.js",
         "src/core/ai-brain.js",
+        "src/core/text-match.js",
+        "src/core/strategy.js",
+        "src/core/content-judge.js",
+        "src/core/decision-log.js",
+        "src/core/xcos-store.js",
         "src/core/reply-guard.js",
         "src/core/store.js",
         "src/core/log.js",
         "src/content/styles.js",
         "src/content/view.js",
+        "src/content/xcos-view.js",
         "src/content/qr.js",
         "src/content/share.js",
-        "src/content/main.js"
+        "src/content/main.js",
+        "src/content/creator-os.js"
       ],
       "run_at": "document_start"
     }
