@@ -107,6 +107,8 @@
 
   function sourceTag(kind) {
     if (kind === 'ai') return '<span class="src src-ai">AI 评估</span>';
+    if (kind === 'ai-manual') return '<span class="src src-ai">AI 评估 · 手动转交</span>';
+    if (kind === 'relay') return '<span class="src src-ai">手动转交</span>';
     if (kind === 'local') return '<span class="src src-local">本地初筛 · 规则</span>';
     return '<span class="src src-data">X 公开数据</span>';
   }
@@ -164,9 +166,9 @@
       ${renderDims(ev)}
       ${ev.evidence && ev.evidence.length ? `<div class="lbl">依据</div>${list(ev.evidence)}` : ''}
       ${ev.adjustments && ev.adjustments.length ? `<div class="lbl">本地校正（规则约束，非 AI）</div>${list(ev.adjustments, 'adj')}` : ''}
-      <p class="muted">AI 原始总分 ${esc(ev.rawScore)} · 原始建议 ${esc(ACTION_LABELS[ev.aiRecommendedAction] || ev.aiRecommendedAction)} · 模型 ${esc(ev.model || '未知')} · 战略 v${esc(ev.strategyVersion)} · ${esc(fmtTime(ev.evaluatedAt))}</p>` : '';
+      <p class="muted">AI 原始总分 ${esc(ev.rawScore)} · 原始建议 ${esc(ACTION_LABELS[ev.aiRecommendedAction] || ev.aiRecommendedAction)} · ${ev.channel === 'manual' ? `手动转交 · 模型 ${esc(ev.model || '未记录')}` : `模型 ${esc(ev.model || '未知')}`} · 战略 v${esc(ev.strategyVersion)} · ${esc(fmtTime(ev.evaluatedAt))}</p>` : '';
     return `<section class="blk">
-      <div class="blk-h">${sourceTag('ai')}<span class="muted">置信度 ${esc(Math.round((ev.confidence || 0) * 100))}%</span></div>
+      <div class="blk-h">${sourceTag(ev.channel === 'manual' ? 'ai-manual' : 'ai')}<span class="muted">置信度 ${esc(Math.round((ev.confidence || 0) * 100))}%</span></div>
       <div class="concl ${colorForEvaluation(ev)}">
         <div class="score">${esc(ev.overallScore)}</div>
         <div><div class="tier">${esc(tier.label)} · ${esc(tier.hint)}</div>
@@ -182,6 +184,40 @@
       ${(ev.missingInformation && ev.missingInformation.length) || (ev.risks && ev.risks.length) ? `<div class="lbl">不确定信息与风险</div>${list((ev.missingInformation || []).map((x) => `缺失：${x}`).concat((ev.risks || []).map((x) => `风险：${x}`)))}` : ''}
       <button type="button" class="lnk" data-act="toggle-details">${showDetails ? '收起详细理由' : '查看详细理由（各维度评分、依据、本地校正）'}</button>
       ${detail}
+    </section>`;
+  }
+
+  const RELAY_OPEN_URL = 'https://chatgpt.com/';
+
+  /** 手动转交：尚未复制提示词时的说明与入口 */
+  function renderRelayStart(s) {
+    return `<div class="blk-h">${sourceTag('relay')}<span class="muted">不调用 API，用你自己的 ChatGPT 等聊天工具</span></div>
+      <ol class="steps">
+        <li>点「复制提示词」</li>
+        <li>打开 ChatGPT，新建对话，粘贴并发送</li>
+        <li>把它的完整回复粘贴回这里，点「提交回复」</li>
+      </ol>
+      <div class="btns"><button type="button" class="btn pri" data-act="relay-start">复制提示词</button></div>
+      ${s.sentFields && s.sentFields.length ? `<details class="scope"><summary>提示词包含的数据（由你自己粘贴到聊天工具）</summary>${list(s.sentFields)}<p class="muted">插件不会发送这些数据。你粘贴到哪个服务，数据就交给谁，并按该服务的账号与数据设置保存。</p></details>` : ''}`;
+  }
+
+  /** 手动转交：已复制提示词，等待粘贴回复 */
+  function renderRelay(s) {
+    const r = s.relay || {};
+    const err = s.relayError;
+    return `<section class="blk relay">
+      <div class="blk-h">${sourceTag('relay')}<span class="muted">编号 ${esc(r.id)} · ${esc(fmtTime(r.createdAt))}</span></div>
+      <p class="${r.copied ? 'ok' : 'warn'}">${r.copied ? '提示词已复制到剪贴板。' : '没能自动复制，请展开「查看提示词全文」手动复制。'}粘贴到 ChatGPT 发送后，把完整回复粘贴到下面。</p>
+      <div class="btns">
+        <button type="button" class="btn" data-act="relay-copy">再次复制</button>
+        <a class="btn" href="${RELAY_OPEN_URL}" target="_blank" rel="noopener noreferrer">打开 ChatGPT</a>
+      </div>
+      <details class="scope"><summary>查看提示词全文</summary><textarea class="note prompt" readonly>${esc(r.prompt)}</textarea></details>
+      <div class="lbl">粘贴回复</div>
+      <textarea class="note reply" data-role="relay-reply" maxlength="30000" placeholder="把聊天工具的完整回复粘贴到这里（带代码块或前后说明文字也可以）">${esc(s.relayText || '')}</textarea>
+      ${err ? `<p class="err">回复未采用：${esc(err.message)}</p>${list(err.details, 'errs')}` : ''}
+      <div class="btns"><button type="button" class="btn pri" data-act="relay-submit">提交回复</button><button type="button" class="btn" data-act="relay-cancel">取消转交</button></div>
+      <p class="muted">回复会经过与 API 模式相同的结构校验；总分由本地按你的权重计算，并应用相同的规则约束。</p>
     </section>`;
   }
 
@@ -228,8 +264,9 @@
   /**
    * 面板 HTML。state:
    * { configured, strategy:{accountHandle, accountName, stageLabel, version}, handle, presetAvailable,
-   *   facts, screen, evaluation, status, error:{code, message, details[]}, ai:{ready, reason},
-   *   sentFields[], viral:{score, velocityLabel}, handled, showDetails, feedbackOpen, feedbackTags[], notice }
+   *   facts, screen, evaluation, status, error:{code, message, details[]}, ai:{ready, reason, mode},
+   *   sentFields[], viral:{score, velocityLabel}, handled, showDetails, feedbackOpen, feedbackTags[], notice,
+   *   relay:{id, prompt, createdAt, copied}, relayText, relayError:{message, details[]} }
    */
   function renderPanel(state) {
     const s = state || {};
@@ -250,8 +287,12 @@
     }
 
     const sections = [];
+    const manual = !!(s.ai && s.ai.ready && s.ai.mode === 'manual');
+    if (manual && s.relay) sections.push(renderRelay(s));
     if (s.evaluation) {
       sections.push(renderEvaluation(s.evaluation, s.showDetails));
+    } else if (manual) {
+      if (!s.relay) sections.push(`<section class="blk">${renderRelayStart(s)}</section>`);
     } else {
       const aiBlock = [];
       if (s.status === 'loading') {
@@ -274,7 +315,9 @@
     sections.push(renderDecisionArea(s));
     sections.push(renderScreen(s.screen));
     sections.push(renderFacts(s.facts, s.viral));
-    if (s.evaluation) {
+    if (s.evaluation && manual && !s.relay) {
+      sections.push('<section class="blk"><div class="btns"><button type="button" class="btn" data-act="relay-start">重新转交（复制新的提示词）</button></div></section>');
+    } else if (s.evaluation && !manual) {
       sections.push('<section class="blk"><div class="btns"><button type="button" class="btn" data-act="reanalyze">重新分析（会再次调用 AI）</button></div></section>');
     }
     return `${head}<div class="body">${notice}${sections.join('')}</div>`;
@@ -362,6 +405,10 @@
     .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
     .note { width: 100%; box-sizing: border-box; margin-top: 6px; min-height: 48px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); font: inherit; padding: 6px; }
     details.scope { margin-top: 8px; } details.scope summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+    .steps { margin: 4px 0; padding-left: 18px; }
+    a.btn { text-decoration: none; display: inline-block; }
+    .note.prompt { min-height: 120px; font-size: 11.5px; color: var(--muted); }
+    .note.reply { min-height: 96px; }
     button:focus-visible, summary:focus-visible { outline: 2px solid var(--pri); outline-offset: 1px; }
   `;
 
@@ -374,6 +421,7 @@
     colorForEvaluation,
     colorForScreen,
     CHOICE_BUTTONS,
+    RELAY_OPEN_URL,
     BADGE_CSS,
     PANEL_CSS,
   };

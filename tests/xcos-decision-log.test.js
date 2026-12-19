@@ -213,3 +213,16 @@ test('存储：按原始大小写写入后，用小写键读取与列出账号�
   const list = await store.listDataAccounts();
   assert.deepEqual(list.find((a) => a.key === 'old_acct'), { key: 'old_acct', displayHandle: 'old_acct' });
 });
+
+test('决策记录：记录评估通道（API / 手动转交），CSV 中可区分', () => {
+  const d = DL.emptyData('ArchAsset');
+  const r1 = DL.addDecision(d, { kind: 'choice', tweetId: '111', choice: 'REPLY', evaluation: Object.assign({}, EVAL, { channel: 'manual' }) }, NOW);
+  const r2 = DL.addDecision(d, { kind: 'choice', tweetId: '112', choice: 'SKIP', evaluation: EVAL }, NOW + 1);
+  const r3 = DL.addDecision(d, { kind: 'choice', tweetId: '113', choice: 'SKIP', evalSource: 'local' }, NOW + 2);
+  assert.equal(r1.record.evalChannel, 'manual');
+  assert.equal(r2.record.evalChannel, 'api', '旧评估没有 channel 字段时按 API 处理');
+  assert.equal(r3.record.evalChannel, null, '没有 AI 评估时为空');
+  const csv = DL.decisionsToCsv(d.decisions);
+  assert.ok(csv.split('\r\n')[0].includes('评估通道'));
+  assert.ok(csv.includes('手动转交') && csv.includes(',API,'));
+});

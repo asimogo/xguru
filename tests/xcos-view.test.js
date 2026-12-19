@@ -191,3 +191,46 @@ test('manifest 与设置页：脚本顺序、最小权限、设置页无内联�
   assert.ok(!/storage\.local\.get\([^)]*AI_KEY/.test(opts), '设置页只写入 Key，不读取 Key 的值');
   assert.match(opts, /chrome\.permissions\.request\(\{ origins: \[pattern\] \}\)/);
 });
+
+test('面板：手动转交模式显示复制提示词入口、粘贴框与校验错误，全部转义；不显示 API 分析按钮', () => {
+  const base = { configured: true, strategy: { accountHandle: 'a', stageLabel: 'A', version: 1 }, facts: FACTS, screen: { level: 'none', matchedTracks: [], flags: [] }, ai: { ready: true, mode: 'manual' } };
+  const start = XV.renderPanel(Object.assign({}, base, { sentFields: ['推文正文'] }));
+  assert.ok(start.includes('data-act="relay-start"'));
+  assert.ok(!start.includes('data-act="analyze"'));
+  assert.ok(start.includes('推文正文') && start.includes('插件不会发送这些数据'));
+
+  const relay = { id: 'R-ABCDEF', prompt: '规则 </textarea><script>alert(1)</script>', createdAt: Date.UTC(2026, 11, 19), copied: true };
+  const waiting = XV.renderPanel(Object.assign({}, base, { relay, relayText: '回复 </textarea><img src=x onerror=1>', relayError: { message: '回复未通过结构校验', details: ['<b>缺少 reasons</b>'] } }));
+  assert.ok(waiting.includes('R-ABCDEF'));
+  assert.ok(waiting.includes('data-role="relay-reply"'));
+  assert.ok(waiting.includes('data-act="relay-submit"') && waiting.includes('data-act="relay-cancel"') && waiting.includes('data-act="relay-copy"'));
+  assert.ok(waiting.includes(`href="${XV.RELAY_OPEN_URL}"`) && waiting.includes('rel="noopener noreferrer"'));
+  assert.ok(!waiting.includes('<script>') && !waiting.includes('<img ') && !waiting.includes('<b>缺少'), '提示词、粘贴内容与错误全部转义');
+  assert.equal((waiting.match(/<\/textarea>/g) || []).length, 2, '正文中的 </textarea> 不能提前闭合输入框');
+  assert.ok(waiting.includes('&lt;/textarea&gt;&lt;script&gt;'));
+  assert.ok(waiting.includes('回复未采用：回复未通过结构校验'));
+  assert.ok(!waiting.includes('data-act="relay-start"'));
+
+  const notCopied = XV.renderPanel(Object.assign({}, base, { relay: Object.assign({}, relay, { copied: false }) }));
+  assert.ok(notCopied.includes('没能自动复制'));
+
+  const ev = Object.assign({}, EV, { channel: 'manual', model: '' });
+  const done = XV.renderPanel(Object.assign({}, base, { evaluation: ev, showDetails: true }));
+  assert.ok(done.includes('AI 评估 · 手动转交'));
+  assert.ok(done.includes('手动转交 · 模型 未记录'));
+  assert.ok(done.includes('data-act="relay-start"') && done.includes('重新转交'));
+  assert.ok(!done.includes('data-act="reanalyze"'));
+  const apiDone = XV.renderPanel(Object.assign({}, base, { ai: { ready: true, mode: 'api' }, evaluation: EV }));
+  assert.ok(apiDone.includes('data-act="reanalyze"') && !apiDone.includes('手动转交'));
+});
+
+test('页内控制器：手动转交只复制与解析，不发请求；回复经编号核对与结构校验后才保存', () => {
+  const src = read('src', 'content', 'creator-os.js');
+  const body = src.slice(src.indexOf('function startRelay'), src.indexOf('function onPanelInput'));
+  assert.ok(body.length > 200);
+  assert.ok(!/sendMessage\(/.test(body), '转交流程不经后台发任何请求');
+  assert.match(body, /CJ\.parseRelayReply\(/);
+  assert.match(body, /channel: 'manual'/);
+  assert.ok(body.indexOf('parseRelayReply') < body.indexOf('DL.putEvaluation'), '先校验后保存');
+  assert.match(body, /r\.strategyVersion !== st\.version/, '战略变化后不采用旧提示词的回复');
+});

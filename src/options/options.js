@@ -563,6 +563,7 @@
     function fetchBlocker() {
       if (st.enabled === false) return '需先在「数据与隐私」打开「在 X 页面显示战略徽章与详情面板」';
       if (!ai.enabled) return '需先打开上方「AI 辅助功能总开关」';
+      if (ai.mode === 'manual') return '当前为手动转交模式，不调用 API';
       if (!st.baseOrigin) return '需先填写 Base URL 并点「保存并授权」';
       return '';
     }
@@ -694,19 +695,66 @@
     const defaults = st.defaultCompat && st.defaultCompat.tokenParam ? `该服务商的默认：输出上限参数用 ${st.defaultCompat.tokenParam}。` : '';
 
     const usage = st.usage || {};
+    const manual = ai.mode === 'manual';
     const statusPills = [
       h('span', { class: `pill ${ai.enabled ? 'ok' : ''}`, text: ai.enabled ? 'AI 辅助已开启' : 'AI 辅助已关闭' }),
+      h('span', { class: 'pill ok', text: manual ? '手动转交模式' : 'API 模式' }),
+    ].concat(manual ? [] : [
       h('span', { class: `pill ${st.configured ? 'ok' : 'warn'}`, text: st.configured ? '已配置模型' : '未配置模型' }),
       h('span', { class: `pill ${state.hasKey ? 'ok' : 'warn'}`, text: state.hasKey ? '已保存 Key' : '未保存 Key' }),
       h('span', { class: `pill ${st.permissionGranted ? 'ok' : 'warn'}`, text: st.permissionGranted ? '已授权域名' : '未授权域名' }),
+    ]);
+
+    const MODES = [
+      ['api', 'API（自带 Key）', '在推文面板点「分析价值」后，由扩展后台调用你配置的 OpenAI 兼容 API；按服务商的 token 价格计费。'],
+      ['manual', '手动转交（用 ChatGPT 订阅）', '在推文面板复制提示词，你自己粘贴到 ChatGPT 等聊天工具，再把回复粘贴回来。扩展不发任何 AI 请求，不需要 API Key，也不占每日调用预算。'],
     ];
+    const modeChoices = h('div', { class: 'stages' }, MODES.map(([v, title, desc]) => {
+      const input = h('input', { type: 'radio', name: 'xcos-ai-mode', value: v, checked: ai.mode === v });
+      input.addEventListener('change', async () => {
+        if (!input.checked) return;
+        try {
+          state.config = await Safety.save({ ai: { mode: v } });
+          await refreshAiStatus();
+          setStatus(v === 'manual' ? '已切换为手动转交：不会调用 API' : '已切换为 API 模式');
+          render();
+        } catch (e) {
+          setStatus(`保存失败：${(e && e.message) || e}`, true);
+          render();
+        }
+      });
+      return h('label', { class: 'stage' }, [input, h('div', {}, [h('div', { class: 'title', text: title }), h('div', { class: 'desc', text: desc })])]);
+    }));
+
+    const relayLabel = h('input', { type: 'text', maxlength: '60', value: ai.relayModelLabel || '', placeholder: '例如你在 ChatGPT 里选用的模型名（可留空）' });
+    relayLabel.addEventListener('change', async () => {
+      try {
+        state.config = await Safety.save({ ai: { relayModelLabel: relayLabel.value } });
+        setStatus('已保存');
+      } catch (e) {
+        setStatus(`保存失败：${(e && e.message) || e}`, true);
+      }
+    });
+    const relaySection = manual ? [
+      h('h3', { text: '手动转交' }),
+      h('ol', {}, [
+        '在 x.com 点推文的战略徽章，面板里点「复制提示词」',
+        '打开 ChatGPT（或其他聊天工具），新建对话，粘贴并发送',
+        '把它的完整回复粘贴回面板，点「提交回复」',
+      ].map((t) => h('li', { text: t }))),
+      h('p', { class: 'hint', text: '回复按不可信数据处理：必须带回本次提示词的编号，并通过与 API 模式相同的结构校验；总分由本地按你的权重计算，并应用相同的规则约束。每条推文需要你手动复制、粘贴各一次。' }),
+      h('div', { class: 'grid' }, [
+        field('记录的模型名（可选）', relayLabel, { hint: '写进评估与决策记录，便于以后对比不同模型的一致率；插件不核实。修改后离开输入框即保存。' }),
+      ]),
+      h('p', { class: 'hint', text: '数据范围：提示词包含的内容与 API 模式发送的相同（见下方「数据发送范围」）。扩展不会发送它们；你粘贴到哪个服务，数据就交给谁，并按该服务的账号与数据设置保存。' }),
+    ] : [];
 
     fillModelList();
 
     return [
       h('section', { class: 'card' }, [
         h('h2', { text: 'AI 模型' }),
-        h('p', { class: 'hint', text: '只支持你自己提供的 OpenAI 兼容 API（自带 Key）。本插件不内置任何模型、价格或可用性信息；X Creator OS 的新功能不使用 X Grok，也不连接 XGuru Pro。' }),
+        h('p', { class: 'hint', text: '两种调用方式：用你自己的 OpenAI 兼容 API（自带 Key），或手动转交到 ChatGPT 等聊天工具（不需要 Key）。本插件不内置任何模型、价格或可用性信息；X Creator OS 的新功能不使用 X Grok，也不连接 XGuru Pro。' }),
         h('div', { class: 'row' }, [
           h('div', { class: 'info' }, [
             h('div', { class: 'title', text: 'AI 辅助功能总开关' }),
@@ -725,6 +773,11 @@
           }),
         ]),
         h('div', {}, statusPills),
+        h('h3', { text: '调用方式' }),
+        modeChoices,
+        ...relaySection,
+        h('h3', { text: 'API 设置' }),
+        manual ? h('p', { class: 'notice', text: '当前为手动转交模式：以下 API 设置暂不使用，扩展后台会拒绝 API 请求；切回「API」后生效。' }) : null,
         h('div', { class: 'grid' }, [
           field('API Base URL', baseUrl, { wide: true, hint: '请求地址为 {Base URL}/chat/completions。OpenAI 官方填 https://api.openai.com/v1。保存时会请求该域名的访问授权。' }),
           field('模型名', h('div', { class: 'stack' }, [
@@ -760,7 +813,7 @@
         ]),
         h('div', { class: 'btns' }, [
           h('button', { type: 'button', class: 'btn pri', text: '保存并授权', onclick: onSaveAndGrant }),
-          h('button', { type: 'button', class: 'btn', text: '测试连接（计 1 次）', disabled: !ai.enabled, onclick: onTest }),
+          h('button', { type: 'button', class: 'btn', text: '测试连接（计 1 次）', disabled: !ai.enabled || manual, onclick: onTest }),
           h('button', { type: 'button', class: 'btn danger', text: '清除 Key', disabled: !state.hasKey, onclick: onClearKey }),
         ]),
         h('h3', { text: `今日用量（${usage.day || '—'}）` }),
@@ -770,7 +823,9 @@
           h('tr', {}, [h('td', { text: 'Token（服务商返回）' }), h('td', { text: `输入 ${usage.promptTokens || 0} · 输出 ${usage.completionTokens || 0}` })]),
         ]),
         h('h3', { text: '数据发送范围' }),
-        h('p', { class: 'hint', text: '只有你在推文详情面板点击「分析价值」时才会发送，且只发送：' }),
+        h('p', { class: 'hint', text: manual
+          ? '手动转交模式下扩展不发送任何数据。复制的提示词只包含以下内容：'
+          : '只有你在推文详情面板点击「分析价值」时才会发送，且只发送：' }),
         h('ul', {}, [
           '当前账号的战略摘要（账号名、Handle、背景、阶段、赛道、受众、目标、原则、风格）',
           '被分析推文的正文（最多 2000 字）及被引用推文正文（最多 600 字）',

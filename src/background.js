@@ -302,6 +302,8 @@
     return p;
   }
 
+  const MANUAL_MODE_ERROR = '当前为手动转交模式，不会调用 API：可在设置页「AI 模型」把调用方式切换为「API」';
+
   function validateChatMessages(messages) {
     if (!Array.isArray(messages) || !messages.length || messages.length > 6) return '消息格式无效';
     let total = 0;
@@ -320,6 +322,7 @@
     const cfg = await readSafetyConfig(area);
     if (!cfg || !cfg.enabled) return { ok: false, code: 'xcos_disabled', error: 'X Creator OS 已在设置页关闭' };
     if (!cfg.ai.enabled) return { ok: false, code: 'ai_disabled', error: 'AI 辅助功能已关闭（设置页「AI 模型」）' };
+    if (cfg.ai.mode === 'manual') return { ok: false, code: 'manual_mode', error: MANUAL_MODE_ERROR };
     if (!Safety.isAiConfigured(cfg)) return { ok: false, code: 'ai_not_configured', error: '请先在设置页「AI 模型」填写 Base URL 与模型名' };
     const msgError = validateChatMessages(msg.messages);
     if (msgError) return { ok: false, code: 'bad_request', error: msgError };
@@ -397,6 +400,8 @@
       enabled: cfg.enabled,
       aiEnabled: cfg.ai.enabled,
       configured: Safety.isAiConfigured(cfg),
+      mode: cfg.ai.mode,
+      relayModelLabel: cfg.ai.relayModelLabel,
       hasKey: !!(r[XCOS_AI_KEY]),
       permissionGranted: cfg.ai.baseUrl ? await hasHostPermission(cfg.ai.baseUrl, d.permissions) : false,
       model: cfg.ai.model,
@@ -425,6 +430,7 @@
     const cfg = await readSafetyConfig(area);
     if (!cfg || !cfg.enabled) return { ok: false, code: 'xcos_disabled', error: 'X Creator OS 已在设置页关闭' };
     if (!cfg.ai.enabled) return { ok: false, code: 'ai_disabled', error: '请先打开 AI 辅助功能总开关' };
+    if (cfg.ai.mode === 'manual') return { ok: false, code: 'manual_mode', error: MANUAL_MODE_ERROR };
     if (!cfg.ai.baseUrl) return { ok: false, code: 'ai_not_configured', error: '请先填写 Base URL 并保存' };
     if (!(await hasHostPermission(cfg.ai.baseUrl, d.permissions))) {
       return { ok: false, code: 'host_permission_missing', error: '尚未授权访问该 API 域名：请先点击「保存并授权」' };

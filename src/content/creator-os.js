@@ -256,7 +256,7 @@
   function stateFor(tweetId) {
     let s = uiState.get(tweetId);
     if (!s) {
-      s = { status: 'idle', error: null, showDetails: false, feedbackOpen: false, feedbackTags: [], notice: '', noticeErr: false };
+      s = { status: 'idle', error: null, showDetails: false, feedbackOpen: false, feedbackTags: [], notice: '', noticeErr: false, relay: null, relayText: '', relayError: null, relaySubmitting: false };
       uiState.set(tweetId, s);
     }
     return s;
@@ -385,6 +385,7 @@
     document.body.appendChild(hostEl);
     box.addEventListener('click', onPanelClick);
     box.addEventListener('change', onPanelChange);
+    box.addEventListener('input', onPanelInput);
     panel = { host: hostEl, shadow, box, tweetId: '', anchor: null };
     return panel;
   }
@@ -423,12 +424,13 @@
 
   function aiReadiness(st) {
     if (!st || !st.ok) return { ready: false, reason: `无法读取 AI 设置：${(st && st.error) || '未知错误'}` };
-    if (!st.aiEnabled) return { ready: false, reason: 'AI 辅助功能已关闭。可在设置页「AI 模型」开启并填写你自己的 OpenAI 兼容 API。' };
+    if (!st.aiEnabled) return { ready: false, reason: 'AI 辅助功能已关闭。可在设置页「AI 模型」开启，选择用自己的 API 或手动转交到 ChatGPT。' };
+    if (st.mode === 'manual') return { ready: true, reason: '', mode: 'manual' };
     if (!st.configured) return { ready: false, reason: '尚未配置 AI 模型（Base URL 与模型名）。' };
     if (!st.permissionGranted) return { ready: false, reason: '尚未授权访问你配置的 API 域名，请在设置页「AI 模型」点击「保存并授权」。' };
     const local = /\/\/(localhost|127\.0\.0\.1)(:|$)/.test(String(st.baseOrigin || ''));
     if (!st.hasKey && !local) return { ready: false, reason: '尚未保存 API Key。' };
-    return { ready: true, reason: '' };
+    return { ready: true, reason: '', mode: 'api' };
   }
 
   function currentFactsFor(tweetId) {
@@ -459,6 +461,9 @@
     const stage = strategy ? ST.stageById(strategy.stage) : null;
     const preset = ST.presetForHandle(handle);
     const scrollTop = panel.box.scrollTop;
+    // 重绘会替换整个面板；正在粘贴回复时保留输入框的焦点与光标
+    const active = panel.shadow && panel.shadow.activeElement;
+    const keepFocus = active && active.dataset && active.dataset.role === 'relay-reply' ? [active.selectionStart, active.selectionEnd] : null;
     panel.box.dataset.theme = isDarkTheme() ? 'dark' : 'light';
     panel.box.innerHTML = XV.renderPanel({
       configured: !!strategy,
@@ -479,8 +484,18 @@
       feedbackTags: s.feedbackTags,
       notice: s.notice,
       noticeErr: s.noticeErr,
+      relay: s.relay,
+      relayText: s.relayText,
+      relayError: s.relayError,
     });
     panel.box.scrollTop = scrollTop;
+    if (keepFocus) {
+      const ta = panel.box.querySelector('[data-role="relay-reply"]');
+      if (ta) {
+        ta.focus();
+        try { ta.setSelectionRange(keepFocus[0], keepFocus[1]); } catch (e) { /* 忽略 */ }
+      }
+    }
     positionPanel();
   }
 
@@ -583,6 +598,112 @@
     if (s.requestId) sendMessage({ type: 'xcos:ai-abort', requestId: s.requestId });
   }
 
+  /* ---------- 手动转交：复制提示词 → 用户自己粘贴到 ChatGPT → 粘贴回复 ---------- */
+
+  /** 同步执行到复制为止（剪贴板写入需要点击带来的用户激活）；扩展本身不发任何请求 */
+  function startRelay(tweetId) {
+    const facts = currentFactsFor(tweetId) || (panel && panel.lastFacts);
+    if (!facts || !strategy || !data) return;
+    const s = stateFor(tweetId);
+    const ready = aiReadiness(aiStatus);
+    if (!ready.ready || ready.mode !== 'manual') {
+      setNotice(tweetId, ready.reason || '当前不是手动转交模式', true);
+      renderPanel();
+      return;
+    }
+    const now = Date.now();
+    const screen = screenFor(facts, now);
+    const id = CJ.makeRelayId();
+    const { messages } = CJ.buildEvaluationMessages(facts, strategy, screen, { now });
+    s.relay = {
+      id,
+      prompt: CJ.buildRelayPrompt(messages, id),
+      createdAt: now,
+      copied: false,
+      facts: Object.assign({}, facts),
+      screen,
+      handle,
+      strategyId: strategy.id,
+      strategyVersion: strategy.version,
+    };
+    s.relayText = '';
+    s.relayError = null;
+    s.notice = '';
+    copyRelay(tweetId);
+    renderPanel();
+  }
+
+  function copyRelay(tweetId) {
+    const s = stateFor(tweetId);
+    const r = s.relay;
+    if (!r) return;
+    copyText(r.prompt).then((ok) => {
+      if (s.relay !== r) return;
+      r.copied = ok;
+      if (panel && panel.tweetId === tweetId) renderPanel();
+    });
+  }
+
+  function cancelRelay(tweetId) {
+    const s = stateFor(tweetId);
+    s.relay = null;
+    s.relayText = '';
+    s.relayError = null;
+    renderPanel();
+  }
+
+  /** 粘贴回来的回复按不可信数据处理：核对编号 → 与 API 模式相同的严格校验 → 本地计算总分与规则约束 */
+  async function submitRelay(tweetId) {
+    const s = stateFor(tweetId);
+    const r = s.relay;
+    if (!r || s.relaySubmitting) return;
+    const ta = panel && panel.box.querySelector('[data-role="relay-reply"]');
+    if (ta) s.relayText = String(ta.value || '').slice(0, CJ.RELAY_REPLY_MAX);
+    const h = handle;
+    const st = strategy;
+    if (!st || !data || r.handle !== h || r.strategyId !== st.id || r.strategyVersion !== st.version) {
+      s.relayError = { message: '复制提示词之后，当前账号或账号战略已经变化', details: ['请点「取消转交」，再重新复制提示词'] };
+      renderPanel();
+      return;
+    }
+    const parsed = CJ.parseRelayReply(s.relayText, r.id);
+    if (!parsed.ok) {
+      s.relayError = parsed.value
+        ? { message: '结构校验未通过', details: parsed.errors.slice(0, 6) }
+        : { message: parsed.errors[0] || '无法读取回复', details: parsed.errors.slice(1, 4) };
+      renderPanel();
+      return;
+    }
+    s.relaySubmitting = true;
+    try {
+      const final = CJ.finalizeEvaluation(parsed.value, {
+        facts: r.facts,
+        strategy: st,
+        screen: r.screen,
+        now: Date.now(),
+        model: (aiStatus && aiStatus.relayModelLabel) || '',
+        warnings: parsed.warnings,
+        handle: h,
+        channel: 'manual',
+      });
+      await store.updateData(h, (d) => DL.putEvaluation(d, final));
+      if (h !== handle) return;
+      data = await store.loadData(h);
+      s.relay = null;
+      s.relayText = '';
+      s.relayError = null;
+      s.status = 'done';
+      s.error = null;
+      setNotice(tweetId, '已采用这次回复（已通过校验，总分由本地计算）');
+    } catch (e) {
+      s.relayError = { message: (e && e.message) || '保存失败', details: [] };
+    } finally {
+      s.relaySubmitting = false;
+    }
+    requestScan();
+    if (panel && panel.tweetId === tweetId) renderPanel();
+  }
+
   /* ---------- 决策与反馈 ---------- */
 
   async function record(tweetId, input) {
@@ -677,6 +798,12 @@
     s.feedbackTags = [...set];
   }
 
+  function onPanelInput(ev) {
+    const t = ev.target;
+    if (!panel || !t || !t.dataset || t.dataset.role !== 'relay-reply') return;
+    stateFor(panel.tweetId).relayText = String(t.value || '').slice(0, CJ.RELAY_REPLY_MAX);
+  }
+
   function onPanelClick(ev) {
     const btn = ev.target && ev.target.closest ? ev.target.closest('[data-act]') : null;
     if (!btn || !panel) return;
@@ -689,6 +816,10 @@
     else if (act === 'analyze') analyze(id, false);
     else if (act === 'reanalyze') analyze(id, true);
     else if (act === 'cancel') cancel(id);
+    else if (act === 'relay-start') startRelay(id);
+    else if (act === 'relay-copy') copyRelay(id);
+    else if (act === 'relay-submit') submitRelay(id);
+    else if (act === 'relay-cancel') cancelRelay(id);
     else if (act === 'open-options') sendMessage({ type: 'xcos:open-options' });
     else if (act === 'import-preset') importPreset();
     else if (act === 'toggle-details') { s.showDetails = !s.showDetails; renderPanel(); }

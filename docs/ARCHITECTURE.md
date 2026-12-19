@@ -108,14 +108,14 @@
 |---|---|---|
 | `src/core/text-match.js` | 内容脚本 / 设置页 / Node | 简繁与全半角折叠、关键词编译与匹配、语言判断、文本哈希 |
 | `src/core/strategy.js` | 内容脚本 / 设置页 / Node | 战略 Schema、五个阶段、觀筑先生预设、校验、版本号、导入导出、提示词摘要 |
-| `src/core/content-judge.js` | 内容脚本 / 设置页 / Node | L0 初筛、评估提示词、AI 输出校验、本地约束与最终评分、缓存键 |
+| `src/core/content-judge.js` | 内容脚本 / 设置页 / Node | L0 初筛、评估提示词、AI 输出校验、本地约束与最终评分、缓存键；手动转交的提示词合成与回复解析（`buildRelayPrompt` / `parseRelayReply`） |
 | `src/core/decision-log.js` | 内容脚本 / 设置页 / Node | 评估缓存、决策记录、已处理状态、导出（JSON / CSV）与脱敏 |
 | `src/core/xcos-store.js` | 内容脚本 / 设置页 | `chrome.storage.local` 适配与按键串行写入；备份与清除 |
 | `src/core/radar.js`（扩展） | 内容脚本 / Node | `extractTweetFacts / extractTimelineFacts`：缺失字段保留 `null` |
 | `src/core/ai-brain.js`（扩展） | 后台 / 内容脚本 / Node | `runChatCompletion`（超时、取消、重试、JSON 模式回退、参数自动调整与手动指定、推理强度）、并发闸门、每日预算 |
 | `src/background.js`（扩展） | 后台 | `xcos:ai-chat` / `xcos:ai-status` / `xcos:ai-abort` 网关，`xcos:ai-models` / `xcos:ai-compat-reset`（仅设置页） |
 | `src/content/xcos-view.js` | 内容脚本 / Node | 徽章模型与面板 HTML，全部转义 |
-| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、徽章注入、面板交互、评估流程、决策记录 |
+| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、徽章注入、面板交互、评估流程（API / 手动转交）、决策记录 |
 | `src/options/*` | 扩展设置页 | 账号战略、内容评估、AI 模型、数据与隐私、决策记录 |
 
 战略引擎的规则见 [STRATEGY_ENGINE.md](STRATEGY_ENGINE.md)。
@@ -168,13 +168,15 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:ai-compat-reset` | 仅设置页 | 删除当前 API 源 + 模型在 `xcos:aiCompat` 中的记录 |
 | `xcos:open-options` | 内容脚本 | 打开扩展设置页 |
 
+调用方式为「手动转交」时，`xcos:ai-chat` 与 `xcos:ai-models` 一律返回 `manual_mode`，不发请求；`xcos:ai-status` 返回 `mode` 与 `relayModelLabel`。手动转交的复制、粘贴与解析都在内容脚本内完成，不经过后台。
+
 后台只接受本扩展发出的消息，且来源必须是 x.com 页面或本扩展页面；`xcos:ai-models` 与 `xcos:ai-compat-reset` 只接受本扩展页面。
 
 ### 7.4 新增存储键
 
 | 键 | 写入方 | 内容 |
 |---|---|---|
-| `xcos:config` | 设置页 | Phase 0 安全策略、X Creator OS 开关、AI 设置（不含 Key；含高级请求参数 `tokenParam`、`reasoningHeadroom`、`temperatureMode`、`reasoningEffort`） |
+| `xcos:config` | 设置页 | Phase 0 安全策略、X Creator OS 开关、AI 设置（不含 Key；含调用方式 `mode`（`api` / `manual`）、手动转交记录的模型名 `relayModelLabel`、高级请求参数 `tokenParam`、`reasoningHeadroom`、`temperatureMode`、`reasoningEffort`） |
 | `xcos:strategy:<handle 小写>` | 设置页、面板「导入预设」 | 账号战略 |
 | `xcos:data:<handle 小写>` | 内容脚本、设置页 | 评估缓存（≤600）、决策记录（≤3000）、已处理状态；`displayHandle` 记录账号的原始大小写 |
 | `xcos:usage` | 后台 | 当日请求次数（含重试）、失败次数、token 用量；跨日自动归零 |

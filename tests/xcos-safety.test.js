@@ -57,6 +57,12 @@ test('AI 配置：Base URL 只接受 https 或本机 http，数值参数被限�
   assert.equal(adv.reasoningHeadroom, 32000);
   const bad = Safety.normalizeAiConfig({ tokenParam: 'foo', temperatureMode: 'x', reasoningEffort: 'turbo', reasoningHeadroom: -1 });
   assert.deepEqual([bad.tokenParam, bad.temperatureMode, bad.reasoningEffort, bad.reasoningHeadroom], ['auto', 'auto', '', 0]);
+  // 调用方式：默认 API；手动转交的模型名去掉控制字符并截断
+  assert.equal(ai.mode, 'api');
+  assert.equal(Safety.normalizeAiConfig({ mode: 'manual' }).mode, 'manual');
+  assert.equal(Safety.normalizeAiConfig({ mode: 'auto-post' }).mode, 'api');
+  const lbl = Safety.normalizeAiConfig({ relayModelLabel: `  ChatGPT\u0000\n${'x'.repeat(100)}` }).relayModelLabel;
+  assert.ok(lbl.startsWith('ChatGPT') && lbl.length === 60 && !/[\u0000-\u001f]/.test(lbl));
   assert.equal(Safety.isAiConfigured({ ai: { enabled: true, baseUrl: 'https://a.b', model: 'm' } }), true);
   assert.equal(Safety.isAiConfigured({ ai: { enabled: false, baseUrl: 'https://a.b', model: 'm' } }), false);
 });

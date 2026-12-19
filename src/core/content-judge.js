@@ -396,6 +396,70 @@
     };
   }
 
+  /* ---------- 手动转交：复制提示词到聊天工具，再粘贴回复 ---------- */
+
+  const RELAY_ID_RE = /^R-[0-9A-Z]{6}$/;
+  const RELAY_REPLY_MAX = 30000;
+
+  /** 每次复制提示词生成一个编号，回复中必须原样带回，用来确认回复对应的是哪一次提示词 */
+  function makeRelayId(rand) {
+    const r = typeof rand === 'function' ? rand : Math.random;
+    const chars = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+    let s = '';
+    for (let i = 0; i < 6; i++) s += chars[Math.floor(r() * chars.length) % chars.length];
+    return `R-${s}`;
+  }
+
+  /**
+   * 把评估消息合成为一段可直接粘贴到 ChatGPT 等聊天工具的提示词（网页聊天没有 system 角色）。
+   * 内容与 API 模式发送的完全相同，只多了转交说明与编号要求。
+   */
+  function buildRelayPrompt(messages, relayId) {
+    const list = Array.isArray(messages) ? messages : [];
+    const system = list.filter((m) => m && m.role === 'system').map((m) => String(m.content || '')).join('\n\n');
+    const user = list.filter((m) => m && m.role === 'user').map((m) => String(m.content || '')).join('\n\n');
+    return [
+      `【X Creator OS · 手动转交 · 编号 ${relayId}】`,
+      '下面分为「评估规则」和「待评估数据」两部分。请严格按评估规则判断；不要联网搜索、不要调用其他工具，只依据这里给出的信息。',
+      '',
+      '=== 评估规则 ===',
+      system,
+      '',
+      '=== 待评估数据 ===',
+      user,
+      '',
+      '=== 输出要求 ===',
+      `只输出一个 JSON 对象，结构见评估规则；并在 JSON 中额外加入字段 "relayId": "${relayId}"（原样照抄）。不要输出其他文字。`,
+    ].join('\n');
+  }
+
+  /**
+   * 解析用户粘贴回来的回复：取出 JSON，核对编号，再做与 API 模式相同的严格校验。
+   * 返回 { ok, value, errors, warnings }。
+   */
+  function parseRelayReply(text, relayId) {
+    const raw = String(text || '');
+    if (!raw.trim()) return { ok: false, value: null, errors: ['还没有粘贴回复'], warnings: [] };
+    if (raw.length > RELAY_REPLY_MAX) return { ok: false, value: null, errors: [`回复过长（超过 ${RELAY_REPLY_MAX} 字），请只粘贴这条推文对应的回复`], warnings: [] };
+    const jsonText = extractJson(raw);
+    if (!jsonText) return { ok: false, value: null, errors: ['回复中没有找到 JSON：请粘贴聊天工具的完整回复'], warnings: [] };
+    let obj;
+    try {
+      obj = JSON.parse(jsonText);
+    } catch (e) {
+      return { ok: false, value: null, errors: ['回复中的 JSON 无法解析：可能复制不完整'], warnings: [] };
+    }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, value: null, errors: ['回复不是 JSON 对象'], warnings: [] };
+    const got = String(obj.relayId == null ? '' : obj.relayId).trim().toUpperCase();
+    if (!got) {
+      return { ok: false, value: null, errors: [`回复中没有编号 relayId（应为 ${relayId}），无法确认它对应这条推文。请确认粘贴的是这次提示词的回复，或让聊天工具补上该字段后重新复制`], warnings: [] };
+    }
+    if (got !== String(relayId || '').toUpperCase()) {
+      return { ok: false, value: null, errors: [`回复的编号是 ${String(obj.relayId).slice(0, 20)}，而这条推文的提示词编号是 ${relayId}：这段回复对应的是另一次提示词，未采用`], warnings: [] };
+    }
+    return validateAiOutput(obj);
+  }
+
   /* ---------- L1 AI 评估：解析与校验 ---------- */
 
   function extractJson(text) {
@@ -682,6 +746,7 @@
       },
       textHash: screen.textHash || '',
       model: c.model || '',
+      channel: c.channel === 'manual' ? 'manual' : 'api',
       evaluatedAt: now,
       cacheKey: cacheKeyFor(handle, st, facts.id, screen.textHash),
     };
@@ -709,6 +774,11 @@
     parseAiOutput,
     finalizeEvaluation,
     cacheKeyFor,
+    RELAY_ID_RE,
+    RELAY_REPLY_MAX,
+    makeRelayId,
+    buildRelayPrompt,
+    parseRelayReply,
   };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { contentJudge: api });

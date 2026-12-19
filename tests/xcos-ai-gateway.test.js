@@ -472,3 +472,21 @@ test('已记住的参数调整：状态里可见，可在设置页清除', async
   const again = await call({ type: 'xcos:ai-compat-reset' }, EXT_PAGE, deps);
   assert.equal(again.cleared, false);
 });
+
+test('手动转交模式：后台拒绝 API 请求与模型列表，不发任何请求；状态里报告调用方式', async () => {
+  let fetched = 0;
+  const fetchImpl = async () => { fetched++; return res(200, OK_BODY); };
+  const area = fakeArea(readyConfig({ mode: 'manual', relayModelLabel: 'ChatGPT' }));
+  const deps = { storageArea: area, runtime: RUNTIME, permissions: granted, fetchImpl, sleep: noSleep };
+  const chat = await call({ type: 'xcos:ai-chat', requestId: 'm1', messages: MESSAGES }, X_SENDER, deps);
+  assert.equal(chat.code, 'manual_mode');
+  assert.match(chat.error, /手动转交/);
+  const models = await call({ type: 'xcos:ai-models' }, EXT_PAGE, deps);
+  assert.equal(models.code, 'manual_mode');
+  assert.equal(fetched, 0);
+  assert.equal(area.data['xcos:usage'], undefined, '不计入预算');
+  const st = await call({ type: 'xcos:ai-status' }, X_SENDER, deps);
+  assert.equal(st.mode, 'manual');
+  assert.equal(st.relayModelLabel, 'ChatGPT');
+  assert.ok(!JSON.stringify(st).includes('sk-test-secret'));
+});

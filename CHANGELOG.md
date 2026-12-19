@@ -18,7 +18,7 @@
 - 扩展设置页：账号战略、内容评估（权重、阈值、时效、最低置信度、输出语言）、AI 模型、数据与隐私、决策记录。
 - `radar.extractTweetFacts / extractTimelineFacts`：缺失指标保留为未知。
 - `scripts/xcos-eval.js`：用自己的 API 在标注集上测量行动建议一致率。
-- 测试：`tests/xcos-*.test.js` 新增 86 条；`tests/fixtures/xcos-acceptance-set.json` 40 条合成标注样本（草稿，待账号主人复核）。
+- 测试：`tests/xcos-*.test.js` 新增 93 条；`tests/fixtures/xcos-acceptance-set.json` 40 条合成标注样本（草稿，待账号主人复核）。
 - 文档：`docs/STRATEGY_ENGINE.md`、`docs/ACCEPTANCE_TESTS.md`；更新架构、安全审计与开发计划。
 
 ### 变更
@@ -31,6 +31,11 @@
   - 设置页「获取模型列表」按已保存的 Base URL 与 Key 请求 `GET {Base URL}/models`，列出服务商返回的模型（按创建时间从新到旧）供选择，也可手动填写。只发送 Key，不发送推文数据，不计入每日预算；只允许扩展设置页发起（新消息 `xcos:ai-models`）。
   - 新增「高级请求参数」（默认自动）：推理强度 `reasoning_effort`（默认不发送）、输出上限参数（自动 / 固定 `max_completion_tokens` / 固定 `max_tokens`）、推理预留额度（0–32000，默认 6000）、温度参数（自动 / 不发送）。手动指定的项不会被自动调整，也不写入 `xcos:aiCompat`。模型不接受所选推理强度时明确报错，不擅自改值。
   - 设置页显示当前 API 源 + 模型已自动记住的调整，可一键清除（新消息 `xcos:ai-compat-reset`）。
+- 手动转交模式（用 ChatGPT 订阅，不调用 API）：设置页「AI 模型 → 调用方式」选「手动转交」后，推文面板的「分析价值」换成「复制提示词」：
+  - 提示词与 API 模式发送的内容相同（评估规则 + 账号战略摘要 + 隔离的推文数据），附一个编号 `R-XXXXXX`；用户自己粘贴到 ChatGPT 等聊天工具，再把回复粘贴回面板。
+  - 粘贴的回复按不可信数据处理：必须带回本次编号（编号不符或缺失不采用），再经过与 API 模式相同的结构校验、本地计分与规则约束；复制提示词后账号或战略变化时不采用。
+  - 扩展不发任何 AI 请求、不需要 Key、不占每日预算；该模式下后台拒绝 `xcos:ai-chat` 与 `xcos:ai-models`（`manual_mode`）。
+  - 评估记录新增 `channel`（`api` / `manual`），可选记录用户填写的模型名（`ai.relayModelLabel`，不核实）；决策记录与 CSV 新增「评估通道」。
 - 上游「清空数据」（`store.clearAll`）：只删除上游数据（账号数据、设置、上游 Key 与 Pro Token、诊断日志等），保留所有 `xcos:` 前缀的 X Creator OS 数据（账号战略、评估与决策记录、AI 设置与 Key、安全配置、首次引导关闭记录）。原来调用 `chrome.storage.local.clear()` 会把它们一并删除。确认框写明保留范围；X Creator OS 数据在扩展设置页「数据与隐私」单独导出或清除。
 
 ### 未完成 / 已知问题
