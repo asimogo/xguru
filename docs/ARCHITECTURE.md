@@ -112,10 +112,11 @@
 | `src/core/decision-log.js` | 内容脚本 / 设置页 / Node | 评估缓存、决策记录、已处理状态、导出（JSON / CSV）与脱敏 |
 | `src/core/xcos-store.js` | 内容脚本 / 设置页 | `chrome.storage.local` 适配与按键串行写入；备份与清除 |
 | `src/core/radar.js`（扩展） | 内容脚本 / Node | `extractTweetFacts / extractTimelineFacts`：缺失字段保留 `null` |
+| `src/core/chatgpt-plan.js` | 后台 / 设置页 / Node | Sign in with ChatGPT：PKCE、授权网址、回调校验、换取 / 刷新 / 吊销令牌、ID 令牌验签（WebCrypto）、模型列表解析、`/v1/responses` 流式调用与错误映射；不读写存储 |
 | `src/core/ai-brain.js`（扩展） | 后台 / 内容脚本 / Node | `runChatCompletion`（超时、取消、重试、JSON 模式回退、参数自动调整与手动指定、推理强度）、并发闸门、每日预算 |
-| `src/background.js`（扩展） | 后台 | `xcos:ai-chat` / `xcos:ai-status` / `xcos:ai-abort` 网关，`xcos:ai-models` / `xcos:ai-compat-reset`（仅设置页） |
+| `src/background.js`（扩展） | 后台 | `xcos:ai-chat` / `xcos:ai-status` / `xcos:ai-abort` 网关，`xcos:ai-models` / `xcos:ai-compat-reset`（仅设置页）；ChatGPT 登录、令牌保存与刷新、登录标签页回调网址读取 |
 | `src/content/xcos-view.js` | 内容脚本 / Node | 徽章模型与面板 HTML，全部转义 |
-| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、徽章注入、面板交互、评估流程（API / 手动转交）、决策记录 |
+| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、徽章注入、面板交互、评估流程（API / ChatGPT 账号 / 手动转交）、决策记录 |
 | `src/options/*` | 扩展设置页 | 账号战略、内容评估、AI 模型、数据与隐私、决策记录 |
 
 战略引擎的规则见 [STRATEGY_ENGINE.md](STRATEGY_ENGINE.md)。
@@ -166,22 +167,35 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:ai-abort` | 内容脚本 | 取消进行中的请求 |
 | `xcos:ai-models` | 仅设置页 | 依次检查 X Creator OS 开关 → AI 开关 → Base URL → 域名授权，然后 `GET {Base URL}/models`（只带 Key，超时 ≤30 秒），返回去重、按创建时间排序的模型 id（≤500 个）；不计入每日预算 |
 | `xcos:ai-compat-reset` | 仅设置页 | 删除当前 API 源 + 模型在 `xcos:aiCompat` 中的记录 |
+| `xcos:chatgpt-signin` | 仅设置页 | 要求 ChatGPT 账号模式与三个可选权限；生成 PKCE / state / nonce（存会话存储），在新标签页打开授权页 |
+| `xcos:chatgpt-finish` | 仅设置页 | 用户粘贴的回调网址（读不到登录标签页时的备用方式），处理同下 |
+| `xcos:chatgpt-cancel` | 仅设置页 | 放弃进行中的登录 |
+| `xcos:chatgpt-signout` | 仅设置页 | 吊销刷新令牌（网络或服务端错误时最多 3 次），清除会话中的令牌；`forget: true` 时同时忘记账号注册，保留本机标识 |
+| `xcos:chatgpt-ack-welcome` | 仅设置页 | 记录已看过「You’re using your ChatGPT plan」提示 |
 | `xcos:open-options` | 内容脚本 | 打开扩展设置页 |
+
+调用方式为「ChatGPT 账号」时：`xcos:ai-chat` 依次检查已登录、已授权订阅额度（`chatgpt.tokens.use.direct`）、本次会话未被判定为不符合条件、已选模型、已授权 api.openai.com 与每日预算，然后用 `chatgpt-plan.runResponses` 调用 `POST https://api.openai.com/v1/responses`（Bearer 访问令牌，快过期时先刷新，401 时强制刷新一次再试），返回 `channel: 'chatgpt'`；额度用完时返回 `chatgpt_usage_limit` 与 `manageUsageUrl`。`xcos:ai-models` 改为 `GET https://api.openai.com/v1/models`。`xcos:ai-status` 增加 `chatgpt` 对象（是否登录、是否授权订阅额度、令牌到期时间、是否有进行中的登录、最近错误、所选模型、权限），邮箱只返回给设置页。
+
+登录回调：设置页注册 `chrome.tabs.onUpdated`，读到 `http://127.0.0.1:<端口>/auth/callback?…` 时把网址与标签页 id 用 `xcos:chatgpt-finish` 交给后台（扩展只有该地址的主机权限，读不到其他标签页的网址）。后台不监听标签页事件：Chrome 的 `tabs.onUpdated` 不支持网址过滤，放在后台会让后台随用户的每次浏览被唤醒。后台只处理端口与路径都和进行中的登录一致的网址，依次核对 state → iss / error → `client_id` → 换取令牌 → 获取 JWKS 并验证 ID 令牌 → 核对账号 → 保存，然后关闭登录标签页。与本次登录无关的网址、state 不符的网址不影响进行中的登录。
 
 调用方式为「手动转交」时，`xcos:ai-chat` 与 `xcos:ai-models` 一律返回 `manual_mode`，不发请求；`xcos:ai-status` 返回 `mode` 与 `relayModelLabel`。手动转交的复制、粘贴与解析都在内容脚本内完成，不经过后台。
 
-后台只接受本扩展发出的消息，且来源必须是 x.com 页面或本扩展页面；`xcos:ai-models` 与 `xcos:ai-compat-reset` 只接受本扩展页面。
+后台只接受本扩展发出的消息，且来源必须是 x.com 页面或本扩展页面；`xcos:ai-models`、`xcos:ai-compat-reset` 与所有 `xcos:chatgpt-*` 消息只接受本扩展页面。
 
 ### 7.4 新增存储键
 
 | 键 | 写入方 | 内容 |
 |---|---|---|
-| `xcos:config` | 设置页 | Phase 0 安全策略、X Creator OS 开关、AI 设置（不含 Key；含调用方式 `mode`（`api` / `manual`）、手动转交记录的模型名 `relayModelLabel`、高级请求参数 `tokenParam`、`reasoningHeadroom`、`temperatureMode`、`reasoningEffort`） |
+| `xcos:config` | 设置页 | Phase 0 安全策略、X Creator OS 开关、AI 设置（不含 Key；含调用方式 `mode`（`api` / `chatgpt` / `manual`）、ChatGPT 账号模式的模型 `chatgptModel`、手动转交记录的模型名 `relayModelLabel`、高级请求参数 `tokenParam`、`reasoningHeadroom`、`temperatureMode`、`reasoningEffort`） |
 | `xcos:strategy:<handle 小写>` | 设置页、面板「导入预设」 | 账号战略 |
 | `xcos:data:<handle 小写>` | 内容脚本、设置页 | 评估缓存（≤600）、决策记录（≤3000）、已处理状态；`displayHandle` 记录账号的原始大小写 |
 | `xcos:usage` | 后台 | 当日请求次数（含重试）、失败次数、token 用量；跨日自动归零 |
 | `xcos:aiCompat` | 后台 | 按「API 源 + 模型」自动记住的请求参数调整（`max_completion_tokens`、省略温度、关闭 JSON 模式、去掉推理预留额度），最多 20 条；用户在设置页手动指定的项不写入；不含 Key |
 | `xcos:aiKey` | 设置页（只写） | API Key；只有后台读取 |
+| `xcos:chatgpt` | 后台 | ChatGPT 账号注册信息：本机标识（`urn:uuid:`）、签发的 `client_id`、账号 `sub`、邮箱及是否已验证、是否授权订阅额度、是否已看过欢迎提示；**不含任何令牌**；不进备份 |
+| `xcos:chatgptTokens`（**会话存储**） | 后台 | 访问令牌、刷新令牌、ID 令牌、到期时间、授权范围；只在内存，关闭浏览器即清除；x.com 页面的内容脚本读不到（会话存储默认只对扩展自身页面开放） |
+| `xcos:chatgptPending`（**会话存储**） | 后台 | 进行中的登录：state、nonce、PKCE verifier、回调地址、登录标签页 id；15 分钟后失效 |
+| `xcos:chatgptState`（**会话存储**） | 后台 | 最近一次登录或调用错误、账号是否被判定为不符合条件 |
 | `xcos:onboardDismissed` | 内容脚本（`main.js`） | 上游首次引导弹窗的关闭时间；存在时不再弹出（所有账号通用） |
 
 上游面板的「清空数据」（`store.clearAll`）只删除不以 `xcos:` 开头的键，上表中的数据全部保留；它们由扩展设置页「数据与隐私」单独导出或清除。

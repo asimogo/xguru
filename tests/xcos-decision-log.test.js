@@ -225,4 +225,7 @@ test('决策记录：记录评估通道（API / 手动转交），CSV 中可区�
   const csv = DL.decisionsToCsv(d.decisions);
   assert.ok(csv.split('\r\n')[0].includes('评估通道'));
   assert.ok(csv.includes('手动转交') && csv.includes(',API,'));
+  const r4 = DL.addDecision(d, { kind: 'choice', tweetId: '114', choice: 'REPLY', evaluation: Object.assign({}, EVAL, { channel: 'chatgpt' }) }, NOW + 3);
+  assert.equal(r4.record.evalChannel, 'chatgpt');
+  assert.ok(DL.decisionsToCsv(d.decisions).includes('ChatGPT 账号'));
 });

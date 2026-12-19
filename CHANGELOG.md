@@ -36,6 +36,16 @@
   - 粘贴的回复按不可信数据处理：必须带回本次编号（编号不符或缺失不采用），再经过与 API 模式相同的结构校验、本地计分与规则约束；复制提示词后账号或战略变化时不采用。
   - 扩展不发任何 AI 请求、不需要 Key、不占每日预算；该模式下后台拒绝 `xcos:ai-chat` 与 `xcos:ai-models`（`manual_mode`）。
   - 评估记录新增 `channel`（`api` / `manual`），可选记录用户填写的模型名（`ai.relayModelLabel`，不核实）；决策记录与 CSV 新增「评估通道」。
+- ChatGPT 账号模式（Sign in with ChatGPT，用 ChatGPT 套餐额度调用模型）：设置页「AI 模型 → 调用方式」新增「ChatGPT 账号」，与「API（自带 Key）」「手动转交」并列。
+  - 按 OpenAI 官方文档《Token sharing for open-source apps》实现：在 auth.openai.com 走 OAuth 2.0 授权码 + PKCE（S256）+ state + nonce；首次用 `dynamic_agent_client` 动态注册并附应用名，之后用签发的 `client_id`；授权范围包含 `chatgpt.tokens.use.direct`，`resource` 为 `https://api.openai.com/v1`；本机标识 `ext_agent_host_id` 为随机 `urn:uuid:`。
+  - 回调地址按文档要求为 `http://127.0.0.1:<随机端口>/auth/callback`。扩展不能在本机开端口，因此在登录标签页跳转到该地址时，由设置页读取网址（`chrome.tabs.onUpdated`，只能读到已授权的 127.0.0.1 地址）交给后台完成登录并关闭该标签页，登录时需保持设置页打开；读不到时可把地址栏网址粘贴到设置页。文档没有覆盖这种做法。后台不监听标签页事件：Chrome 的 `tabs.onUpdated` 不支持网址过滤，放在后台会让它随用户的每次浏览被唤醒。
+  - ID 令牌按 JWKS（RS256、≥2048 位）验签，并核对 iss、aud / azp、exp、iat、nonce、sub、sid；回调核对 state、iss、`client_id`；同一本机标识下换成另一个账号时拒绝。
+  - 调用 `POST https://api.openai.com/v1/responses`：`store=false`、`stream=true`，system 消息放进 `instructions`，不发送温度、`max_output_tokens` 等文档列为不支持的字段；只有收到 `response.completed` 才采用结果。推理强度映射为 `reasoning.effort`；JSON 模式映射为 `text.format`，被拒时回退。
+  - 令牌只存在 `chrome.storage.session`（内存，x.com 页面读不到），不写硬盘、日志、备份或导出文件；关闭浏览器后需要重新登录。访问令牌到期前自动刷新，同一时间只刷新一次；刷新被明确拒绝时清除令牌，临时故障不删除。退出登录时吊销刷新令牌；「换用其他账号」同时忘记账号注册（保留本机标识）。本机存储（`xcos:chatgpt`）只记录本机标识、签发的 `client_id`、账号 `sub` 与邮箱。
+  - 额度用完（`subscription_sharing_usage_limit_exceeded`）时面板显示「Usage limit reached」与「Manage usage」，不重试，也不改用 API Key 或其他计费方式；账号不符合条件时本次浏览器会话内不再请求；暂时不可用时有限重试。错误信息保留请求 ID，不含令牌。
+  - 界面：「Continue with ChatGPT」登录按钮；「Use your ChatGPT plan」说明与 Learn more；首次登录后一次性提示「You’re using your ChatGPT plan」；模型选择处与推文面板「分析价值」旁显示「Using ChatGPT plan」与 Manage usage；模型列表由 `GET /v1/models` 按账号返回（只取 `visibility=list`）。
+  - 新增模块 `src/core/chatgpt-plan.js`（只在后台与设置页加载，不注入 x.com）；新消息 `xcos:chatgpt-signin` / `-finish` / `-cancel` / `-signout` / `-ack-welcome`（只允许设置页）；`xcos:ai-status` 增加 `chatgpt` 状态（x.com 页面拿不到邮箱）。所需权限 `auth.openai.com`、`api.openai.com`、`127.0.0.1` 都是可选权限，点击登录时申请；必需权限仍只有 `storage`。
+  - 评估记录的 `channel` 增加 `chatgpt`；决策记录 CSV 的「评估通道」显示「ChatGPT 账号」。手动转交的标题改为「手动转交（复制粘贴）」。
 - 上游「清空数据」（`store.clearAll`）：只删除上游数据（账号数据、设置、上游 Key 与 Pro Token、诊断日志等），保留所有 `xcos:` 前缀的 X Creator OS 数据（账号战略、评估与决策记录、AI 设置与 Key、安全配置、首次引导关闭记录）。原来调用 `chrome.storage.local.clear()` 会把它们一并删除。确认框写明保留范围；X Creator OS 数据在扩展设置页「数据与隐私」单独导出或清除。
 
 ### 未完成 / 已知问题
@@ -43,6 +53,7 @@
 - 尚未在真实 x.com 上做手动验收；端到端检查是在模拟页面上完成的。
 - 关键词为初稿，英文短词可能误命中；简繁转换不处理词汇差异。
 - API Key 明文存放在扩展存储中。
+- ChatGPT 账号模式尚未用真实 ChatGPT 账号验证（只在模拟的 auth.openai.com / api.openai.com 上做了端到端检查）。OpenAI 的这套文档面向「开源、本机运行的应用」，浏览器扩展能否通过注册、扩展读取回调网址的做法能否被接受，都以 OpenAI 的实际行为为准；推理强度与 JSON 格式参数是否被订阅额度调用接受，文档没有说明。
 - 首次引导弹窗关闭后，上游会显示一次聚光引导（暗色遮罩，会挡住点击）；按 Esc 或点击遮罩关闭后，上游按账号记住，不再出现。
 
 ## [0.1.12-xcos.0] Phase 0 · 审计与安全基线

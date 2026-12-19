@@ -12,6 +12,7 @@
   const CJ = XP.contentJudge;
   const DL = XP.decisionLog;
   const XS = XP.xcosStore;
+  const Plan = XP.chatgptPlan;
   const store = XS && typeof chrome !== 'undefined' && chrome.storage ? XS.createStore(chrome.storage.local) : null;
 
   const state = {
@@ -25,6 +26,8 @@
     aiStatus: null,
     hasKey: false,
     modelList: null, // { origin, at, models: [{ id, created, ownedBy }] }，只在本页内存中保留
+    chatgptModels: null, // { at, models: [{ id, name }] }，ChatGPT 账号可用的模型，只在本页内存中保留
+    callbackUrl: '', // 手动粘贴的登录回调网址（只在本页内存中）
     logHandle: '',
   };
 
@@ -535,6 +538,230 @@
     }
   }
 
+  /** ChatGPT 账号（Sign in with ChatGPT）：登录状态、登录 / 退出、模型与请求设置 */
+  function renderChatgptSection(ai, cg, onTest) {
+    if (!Plan) return [h('p', { class: 'notice err-notice', text: 'ChatGPT 登录模块未加载' })];
+
+    function onSignin() {
+      // permissions.request 必须在用户点击的同步阶段调用
+      const grant = chrome.permissions && chrome.permissions.request
+        ? chrome.permissions.request({ origins: Plan.PERMISSION_ORIGINS.slice() })
+        : Promise.resolve(true);
+      Promise.resolve(grant).then(async (granted) => {
+        if (!granted) {
+          setStatus('未获得授权：登录需要访问 auth.openai.com、api.openai.com 与本机回调地址 127.0.0.1', true);
+          return;
+        }
+        const res = await sendMessage({ type: 'xcos:chatgpt-signin' });
+        await refreshAiStatus();
+        if (!res.ok) setStatus(`无法开始登录：${res.error || res.code}`, true);
+        else setStatus('已在新标签页打开 ChatGPT 登录页；登录并同意后会自动完成（请保持本设置页打开）');
+        render();
+      }, (e) => setStatus(`授权失败：${(e && e.message) || e}`, true));
+    }
+
+    async function onFinish() {
+      const url = pasteInput.value.trim();
+      if (!url) {
+        setStatus('请粘贴登录标签页地址栏中的完整网址', true);
+        return;
+      }
+      const res = await sendMessage({ type: 'xcos:chatgpt-finish', url });
+      state.callbackUrl = '';
+      await refreshAiStatus();
+      if (res.ok) setStatus(res.planUsage ? '登录成功' : '已登录，但没有授权使用 ChatGPT 订阅额度', !res.planUsage);
+      else setStatus(`登录未完成：${res.error || res.code}`, true);
+      render();
+    }
+
+    async function onCancel() {
+      await sendMessage({ type: 'xcos:chatgpt-cancel' });
+      state.callbackUrl = '';
+      await refreshAiStatus();
+      setStatus('已取消登录');
+      render();
+    }
+
+    async function onSignout(forget) {
+      if (forget && !window.confirm('退出并忘记这个 ChatGPT 账号？下次登录可以选择其他账号（需重新同意授权）。')) return;
+      const res = await sendMessage({ type: 'xcos:chatgpt-signout', forget: !!forget });
+      state.chatgptModels = null;
+      await refreshAiStatus();
+      if (!res.ok) setStatus(`退出失败：${res.error || res.code}`, true);
+      else if (res.hadSession && !res.revoked) setStatus(`已在本机退出，但未能确认 OpenAI 已吊销登录（${res.revokeError || '未知原因'}）；可在 ChatGPT 设置中管理已授权的应用`, true);
+      else setStatus(forget ? '已退出并忘记该账号' : '已退出登录');
+      render();
+    }
+
+    async function onAckWelcome() {
+      await sendMessage({ type: 'xcos:chatgpt-ack-welcome' });
+      await refreshAiStatus();
+      render();
+    }
+
+    const cModel = h('input', { type: 'text', value: ai.chatgptModel || '', placeholder: '登录后点「获取可用模型」选择', list: 'xcos-chatgpt-models' });
+    const cModelOptions = h('datalist', { id: 'xcos-chatgpt-models' });
+    const cModelPick = h('select', { onchange: () => { if (cModelPick.value) cModel.value = cModelPick.value; } });
+    const cModelHint = h('span', { class: 'hint' });
+    const cEffort = h('select', {}, Safety.REASONING_EFFORTS.map((v) => h('option', { value: v, text: v ? v : '模型默认（不发送该参数）', selected: ai.reasoningEffort === v })));
+    const cJson = h('input', { type: 'checkbox', checked: ai.jsonMode });
+    const cTimeout = h('input', { type: 'number', min: '5', max: '120', value: String(Math.round(ai.timeoutMs / 1000)) });
+    const cRetries = h('input', { type: 'number', min: '0', max: '2', value: String(ai.maxRetries) });
+    const cConc = h('input', { type: 'number', min: '1', max: '4', value: String(ai.maxConcurrent) });
+    const cBudget = h('input', { type: 'number', min: '1', max: '2000', value: String(ai.dailyBudget) });
+    const pasteInput = h('input', { type: 'url', value: state.callbackUrl, placeholder: 'http://127.0.0.1:端口/auth/callback?code=…', oninput: () => { state.callbackUrl = pasteInput.value; } });
+
+    function fillModels() {
+      const ml = state.chatgptModels;
+      cModelPick.textContent = '';
+      cModelOptions.textContent = '';
+      if (!ml || !ml.models.length) {
+        cModelPick.appendChild(h('option', { value: '', text: ml ? '（账号没有可用模型）' : '（尚未获取）' }));
+        cModelPick.disabled = true;
+        cModelHint.textContent = '向 api.openai.com 查询这个 ChatGPT 账号可用的模型（GET /v1/models）；只发送登录令牌，不发送推文数据，不计入每日预算。换账号后请重新获取。';
+        return;
+      }
+      cModelPick.disabled = false;
+      cModelPick.appendChild(h('option', { value: '', text: `— 从列表选择（${ml.models.length} 个）—` }));
+      for (const m of ml.models) {
+        cModelPick.appendChild(h('option', { value: m.id, text: m.name && m.name !== m.id ? `${m.name}（${m.id}）` : m.id, selected: m.id === cModel.value }));
+        cModelOptions.appendChild(h('option', { value: m.id }));
+      }
+      cModelHint.textContent = `已于 ${fmtTime(ml.at)} 获取 ${ml.models.length} 个模型（按 OpenAI 返回的顺序）。选择后需点「保存 ChatGPT 设置」才生效。`;
+    }
+
+    async function onFetchModels(ev) {
+      const btn = ev && ev.currentTarget;
+      if (btn) btn.disabled = true;
+      setStatus('正在获取可用模型…');
+      const res = await sendMessage({ type: 'xcos:ai-models' });
+      if (btn) btn.disabled = false;
+      if (!res.ok) {
+        setStatus(`获取模型失败：${res.error || res.code}`, true);
+        return;
+      }
+      state.chatgptModels = { at: Date.now(), models: Array.isArray(res.models) ? res.models : [] };
+      fillModels();
+      setStatus(`已获取 ${state.chatgptModels.models.length} 个模型`);
+    }
+
+    async function onSave() {
+      try {
+        state.config = await Safety.save({
+          ai: {
+            chatgptModel: cModel.value,
+            reasoningEffort: cEffort.value,
+            jsonMode: cJson.checked,
+            timeoutMs: Number(cTimeout.value) * 1000,
+            maxRetries: Number(cRetries.value),
+            maxConcurrent: Number(cConc.value),
+            dailyBudget: Number(cBudget.value),
+          },
+        });
+        await refreshAiStatus();
+        setStatus('已保存 ChatGPT 设置');
+        render();
+      } catch (e) {
+        setStatus(`保存失败：${(e && e.message) || e}`, true);
+      }
+    }
+
+    fillModels();
+    const signedIn = !!cg.signedIn;
+    const account = signedIn
+      ? `${cg.email || '（未提供邮箱）'}${cg.email ? (cg.emailVerified ? ' · 邮箱已验证' : ' · 邮箱未验证') : ''}`
+      : (cg.pending ? '等待你在登录标签页完成登录…' : '未登录');
+    const rows = [
+      ['账号', account],
+      ['订阅额度', signedIn ? (cg.planUsage ? (cg.planBlocked ? '此账号不能在本应用使用订阅额度（本次浏览器会话内不再尝试）' : 'Using ChatGPT plan：可用额度以 ChatGPT 为准') : '登录时没有授权 chatgpt.tokens.use.direct，不能使用订阅额度') : '—'],
+      ['登录有效期', signedIn ? `访问令牌 ${fmtTime(cg.expiresAt)} 到期，到期前自动续期；关闭浏览器后需要重新登录` : '登录只保留到关闭浏览器'],
+      ['访问授权', cg.permissionGranted ? '已授权 auth.openai.com、api.openai.com、127.0.0.1' : '未授权（点「Continue with ChatGPT」时会请求）'],
+    ];
+    if (cg.lastError) rows.push(['最近错误', cg.lastError]);
+
+    const welcome = signedIn && cg.planUsage && !cg.welcomeShown
+      ? h('div', { class: 'notice ok siwc-welcome', role: 'status' }, [
+        h('div', { class: 'title', text: 'You’re using your ChatGPT plan' }),
+        h('p', { text: 'Eligible usage in this app uses your ChatGPT plan. Manage usage in your ChatGPT settings.' }),
+        h('p', { class: 'hint', text: '本应用中符合条件的调用会使用你的 ChatGPT 套餐额度，可在 ChatGPT 设置中管理用量。' }),
+        h('div', { class: 'btns' }, [
+          h('button', { type: 'button', class: 'btn pri', text: 'Got it', onclick: onAckWelcome }),
+          h('a', { class: 'btn', href: cg.usageUrl || Plan.USAGE_URL, target: '_blank', rel: 'noopener noreferrer', text: 'Manage usage' }),
+        ]),
+      ])
+      : null;
+
+    const pendingBlock = !signedIn && cg.pending
+      ? h('div', { class: 'notice' }, [
+        h('p', { text: '已在新标签页打开 ChatGPT 登录页。登录并同意授权后，该标签页会跳转到 http://127.0.0.1:端口/auth/callback，并显示「无法访问此网站」——这是正常的：本设置页会从地址栏读取授权码并自动完成登录，然后关闭该标签页。登录完成前请不要关闭本设置页。' }),
+        h('p', { text: '如果几秒后仍未完成，请把那个标签页地址栏中的完整网址复制粘贴到这里：' }),
+        h('div', { class: 'inline-row' }, [pasteInput, h('button', { type: 'button', class: 'btn pri', text: '完成登录', onclick: onFinish })]),
+        h('div', { class: 'btns' }, [h('button', { type: 'button', class: 'btn', text: '取消登录', onclick: onCancel })]),
+      ])
+      : null;
+
+    const authButtons = signedIn
+      ? [
+        h('button', { type: 'button', class: 'btn', text: '退出登录', onclick: () => onSignout(false) }),
+        h('button', { type: 'button', class: 'btn', text: '换用其他账号', onclick: () => onSignout(true) }),
+      ]
+      : cg.pending ? [] : [
+        h('button', { type: 'button', class: 'btn pri siwc', 'data-oai-siwc-button': '', text: 'Continue with ChatGPT', disabled: !ai.enabled, title: ai.enabled ? null : '需先打开上方「AI 辅助功能总开关」', onclick: onSignin }),
+      ];
+
+    return [
+      h('h3', { text: 'ChatGPT 账号' }),
+      h('div', { class: 'row' }, [
+        h('div', { class: 'info' }, [
+          h('div', { class: 'title', text: 'Use your ChatGPT plan' }),
+          h('div', { class: 'desc', text: 'Complete eligible AI requests in this app with usage included in your ChatGPT plan or credits balance.' }),
+          h('div', { class: 'desc' }, [
+            '用 ChatGPT 账号登录后，「分析价值」会用你 ChatGPT 套餐（或 credits 余额）包含的额度调用模型，不需要 API Key。OpenAI 说明 Go、Plus、Pro、Business 等套餐可用，以其规定为准。',
+            h('a', { href: cg.helpUrl || Plan.HELP_URL, target: '_blank', rel: 'noopener noreferrer', text: 'Learn more' }),
+          ]),
+        ]),
+      ]),
+      welcome,
+      h('table', { class: 'kv' }, rows.map(([k, v]) => h('tr', {}, [h('td', { text: k }), h('td', { text: v })]))),
+      pendingBlock,
+      authButtons.length ? h('div', { class: 'btns' }, authButtons) : null,
+      signedIn && cg.planUsage && !cg.planBlocked ? h('p', { class: 'plan-ind' }, [h('span', { class: 'pill ok', text: 'Using ChatGPT plan' }), h('span', { class: 'hint', text: '下方模型的调用使用你的 ChatGPT 套餐额度' }), h('a', { href: cg.usageUrl || Plan.USAGE_URL, target: '_blank', rel: 'noopener noreferrer', text: 'Manage usage' })]) : null,
+      h('div', { class: 'grid' }, [
+        field('模型', h('div', { class: 'stack' }, [
+          cModel,
+          cModelOptions,
+          h('div', { class: 'inline-row' }, [
+            cModelPick,
+            h('button', { type: 'button', class: 'btn', text: '获取可用模型', disabled: !signedIn, title: signedIn ? null : '需先登录', onclick: onFetchModels }),
+          ]),
+          cModelHint,
+        ]), { group: true, wide: true, hint: '模型列表由 OpenAI 按你的账号返回；插件不内置模型名。' }),
+        field('推理强度 reasoning', cEffort, { hint: '对应 Responses 接口的 reasoning.effort；订阅额度调用不接受时会明确报错，不会擅自改掉你的选择。' }),
+        field('单次超时（秒）', cTimeout),
+        field('失败重试次数（0–2）', cRetries, { hint: '额度用完（Usage limit reached）不会重试；服务暂时不可用时有限重试。' }),
+        field('并发上限（1–4）', cConc),
+        field('每日调用预算（次，含重试）', cBudget, { hint: '本机的调用次数上限，与 ChatGPT 套餐额度无关；ChatGPT 的额度与本应用上限请在 Manage usage 中查看。' }),
+        h('div', { class: 'field' }, [h('span', { text: 'JSON 输出格式' }), h('label', { class: 'inline' }, [cJson, ' 请求 text.format=json_object（被拒时自动回退为普通文本，仍做结构校验）'])]),
+      ]),
+      h('div', { class: 'btns' }, [
+        h('button', { type: 'button', class: 'btn pri', text: '保存 ChatGPT 设置', onclick: onSave }),
+        h('button', { type: 'button', class: 'btn', text: '测试连接（计 1 次）', disabled: !ai.enabled || !signedIn || !ai.chatgptModel, onclick: onTest }),
+      ]),
+      h('details', { class: 'adv' }, [
+        h('summary', { text: '实现说明与限制' }),
+        h('ul', {}, [
+          '登录走 OpenAI 官方的 Sign in with ChatGPT（OAuth 2.0 授权码 + PKCE），在 auth.openai.com 完成；扩展看不到你的密码。',
+          '官方要求回调地址为本机 http://127.0.0.1:端口/auth/callback。浏览器扩展不能在本机开端口，所以由本设置页读取登录标签页跳转到的网址来取得授权码（OpenAI 文档未覆盖这种做法），因此登录时要保持本设置页打开；读不到时可手动粘贴网址。',
+          '登录令牌只保存在浏览器内存（chrome.storage.session），x.com 页面脚本读不到，不写入硬盘、日志、备份或导出文件；关闭浏览器即清除，因此每次重启浏览器后需要重新登录。',
+          '本机只长期保存：随机生成的本机标识、OpenAI 签发给本应用的 client_id、账号 ID（sub）与邮箱，用于下次登录时核对是同一账号。',
+          '调用 POST https://api.openai.com/v1/responses，固定 store=false、stream=true；不发送温度与输出上限参数（订阅额度调用不支持）。',
+          '额度用完、账号不符合条件时会明确提示，不会自动改用 API Key 或其他计费方式。',
+          '尚未用真实 ChatGPT 账号验证；OpenAI 是否允许浏览器扩展使用这一能力，以其审核与条款为准。',
+        ].map((t) => h('li', { text: t }))),
+      ]),
+    ];
+  }
+
   function renderAi() {
     const ai = state.config.ai;
     const st = state.aiStatus || {};
@@ -563,7 +790,7 @@
     function fetchBlocker() {
       if (st.enabled === false) return '需先在「数据与隐私」打开「在 X 页面显示战略徽章与详情面板」';
       if (!ai.enabled) return '需先打开上方「AI 辅助功能总开关」';
-      if (ai.mode === 'manual') return '当前为手动转交模式，不调用 API';
+      if (ai.mode !== 'api') return '当前调用方式不是「API」';
       if (!st.baseOrigin) return '需先填写 Base URL 并点「保存并授权」';
       return '';
     }
@@ -696,10 +923,16 @@
 
     const usage = st.usage || {};
     const manual = ai.mode === 'manual';
+    const viaChatgpt = ai.mode === 'chatgpt';
+    const cg = st.chatgpt || {};
     const statusPills = [
       h('span', { class: `pill ${ai.enabled ? 'ok' : ''}`, text: ai.enabled ? 'AI 辅助已开启' : 'AI 辅助已关闭' }),
-      h('span', { class: 'pill ok', text: manual ? '手动转交模式' : 'API 模式' }),
-    ].concat(manual ? [] : [
+      h('span', { class: 'pill ok', text: { api: 'API 模式', chatgpt: 'ChatGPT 账号模式', manual: '手动转交模式' }[ai.mode] || ai.mode }),
+    ].concat(manual ? [] : viaChatgpt ? [
+      h('span', { class: `pill ${cg.signedIn ? 'ok' : 'warn'}`, text: cg.signedIn ? '已登录 ChatGPT' : (cg.pending ? '等待登录完成' : '未登录 ChatGPT') }),
+      h('span', { class: `pill ${cg.planUsage && !cg.planBlocked ? 'ok' : 'warn'}`, text: cg.planUsage && !cg.planBlocked ? 'Using ChatGPT plan' : '未启用订阅额度' }),
+      h('span', { class: `pill ${ai.chatgptModel ? 'ok' : 'warn'}`, text: ai.chatgptModel ? '已选模型' : '未选模型' }),
+    ] : [
       h('span', { class: `pill ${st.configured ? 'ok' : 'warn'}`, text: st.configured ? '已配置模型' : '未配置模型' }),
       h('span', { class: `pill ${state.hasKey ? 'ok' : 'warn'}`, text: state.hasKey ? '已保存 Key' : '未保存 Key' }),
       h('span', { class: `pill ${st.permissionGranted ? 'ok' : 'warn'}`, text: st.permissionGranted ? '已授权域名' : '未授权域名' }),
@@ -707,7 +940,8 @@
 
     const MODES = [
       ['api', 'API（自带 Key）', '在推文面板点「分析价值」后，由扩展后台调用你配置的 OpenAI 兼容 API；按服务商的 token 价格计费。'],
-      ['manual', '手动转交（用 ChatGPT 订阅）', '在推文面板复制提示词，你自己粘贴到 ChatGPT 等聊天工具，再把回复粘贴回来。扩展不发任何 AI 请求，不需要 API Key，也不占每日调用预算。'],
+      ['chatgpt', 'ChatGPT 账号（Sign in with ChatGPT）', '用 ChatGPT 账号登录（OpenAI 官方 OAuth），由扩展后台用你 ChatGPT 套餐包含的额度调用模型；不需要 API Key。可用套餐与额度以 OpenAI 的规定为准。'],
+      ['manual', '手动转交（复制粘贴）', '在推文面板复制提示词，你自己粘贴到 ChatGPT 等聊天工具，再把回复粘贴回来。扩展不发任何 AI 请求，不需要 API Key，也不占每日调用预算。'],
     ];
     const modeChoices = h('div', { class: 'stages' }, MODES.map(([v, title, desc]) => {
       const input = h('input', { type: 'radio', name: 'xcos-ai-mode', value: v, checked: ai.mode === v });
@@ -716,7 +950,7 @@
         try {
           state.config = await Safety.save({ ai: { mode: v } });
           await refreshAiStatus();
-          setStatus(v === 'manual' ? '已切换为手动转交：不会调用 API' : '已切换为 API 模式');
+          setStatus({ manual: '已切换为手动转交：不会调用 API', chatgpt: '已切换为 ChatGPT 账号：请登录后选择模型', api: '已切换为 API 模式' }[v]);
           render();
         } catch (e) {
           setStatus(`保存失败：${(e && e.message) || e}`, true);
@@ -751,10 +985,16 @@
 
     fillModelList();
 
+    /** ChatGPT 账号模式下，API 设置折叠起来（仍可编辑，切回「API」后生效） */
+    function apiSectionWrap(nodes) {
+      if (!viaChatgpt) return nodes;
+      return [h('details', { class: 'adv' }, [h('summary', { text: 'API 设置（当前未使用，切回「API」后生效）' })].concat(nodes))];
+    }
+
     return [
       h('section', { class: 'card' }, [
         h('h2', { text: 'AI 模型' }),
-        h('p', { class: 'hint', text: '两种调用方式：用你自己的 OpenAI 兼容 API（自带 Key），或手动转交到 ChatGPT 等聊天工具（不需要 Key）。本插件不内置任何模型、价格或可用性信息；X Creator OS 的新功能不使用 X Grok，也不连接 XGuru Pro。' }),
+        h('p', { class: 'hint', text: '三种调用方式：用你自己的 OpenAI 兼容 API（自带 Key）；用 ChatGPT 账号登录，使用 ChatGPT 套餐的额度；或手动转交到 ChatGPT 等聊天工具。本插件不内置任何模型、价格或可用性信息；X Creator OS 的新功能不使用 X Grok，也不连接 XGuru Pro。' }),
         h('div', { class: 'row' }, [
           h('div', { class: 'info' }, [
             h('div', { class: 'title', text: 'AI 辅助功能总开关' }),
@@ -776,6 +1016,8 @@
         h('h3', { text: '调用方式' }),
         modeChoices,
         ...relaySection,
+        ...(viaChatgpt ? renderChatgptSection(ai, cg, onTest) : []),
+        ...apiSectionWrap([
         h('h3', { text: 'API 设置' }),
         manual ? h('p', { class: 'notice', text: '当前为手动转交模式：以下 API 设置暂不使用，扩展后台会拒绝 API 请求；切回「API」后生效。' }) : null,
         h('div', { class: 'grid' }, [
@@ -813,8 +1055,9 @@
         ]),
         h('div', { class: 'btns' }, [
           h('button', { type: 'button', class: 'btn pri', text: '保存并授权', onclick: onSaveAndGrant }),
-          h('button', { type: 'button', class: 'btn', text: '测试连接（计 1 次）', disabled: !ai.enabled || manual, onclick: onTest }),
+          h('button', { type: 'button', class: 'btn', text: '测试连接（计 1 次）', disabled: !ai.enabled || ai.mode !== 'api', onclick: onTest }),
           h('button', { type: 'button', class: 'btn danger', text: '清除 Key', disabled: !state.hasKey, onclick: onClearKey }),
+        ]),
         ]),
         h('h3', { text: `今日用量（${usage.day || '—'}）` }),
         h('table', { class: 'kv' }, [
@@ -825,7 +1068,9 @@
         h('h3', { text: '数据发送范围' }),
         h('p', { class: 'hint', text: manual
           ? '手动转交模式下扩展不发送任何数据。复制的提示词只包含以下内容：'
-          : '只有你在推文详情面板点击「分析价值」时才会发送，且只发送：' }),
+          : (viaChatgpt
+            ? '只有你在推文详情面板点击「分析价值」时，才会经你的 ChatGPT 账号发送给 OpenAI（api.openai.com，请求带 store=false），且只发送：'
+            : '只有你在推文详情面板点击「分析价值」时才会发送，且只发送：') }),
         h('ul', {}, [
           '当前账号的战略摘要（账号名、Handle、背景、阶段、赛道、受众、目标、原则、风格）',
           '被分析推文的正文（最多 2000 字）及被引用推文正文（最多 600 字）',
@@ -874,7 +1119,7 @@
 
     async function onClear(scope) {
       const text = scope === 'all'
-        ? '清除全部 X Creator OS 数据（账号战略、评估缓存、决策记录、当日用量）？API Key 与开关设置保留。此操作不可撤销，建议先导出备份。'
+        ? '清除全部 X Creator OS 数据（账号战略、评估缓存、决策记录、当日用量）？API Key、ChatGPT 登录与开关设置保留。此操作不可撤销，建议先导出备份。'
         : '清除所有账号的评估缓存与决策记录？账号战略保留。此操作不可撤销，建议先导出备份。';
       if (!window.confirm(text)) return;
       const removed = await store.clear({ scope });
@@ -1024,6 +1269,45 @@
     for (const node of [].concat(out)) if (node) main.appendChild(node);
   }
 
+  /**
+   * 读取登录标签页的回调网址：标签页跳转到 http://127.0.0.1:<端口>/auth/callback 时（没有程序监听，页面显示无法访问），
+   * 把网址与标签页 id 交给后台完成登录。只有授权了 http://127.0.0.1/* 才读得到该地址；其他网站的网址读不到。
+   * 放在设置页而不是后台：Chrome 的 tabs.onUpdated 不支持网址过滤，放在后台会让它随用户的每次浏览被唤醒。
+   */
+  const sentCallbacks = new Set();
+  function watchLoginTab() {
+    if (typeof chrome === 'undefined' || !chrome.tabs || !chrome.tabs.onUpdated) return;
+    chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+      const url = (changeInfo && changeInfo.url) || (tab && (tab.pendingUrl || tab.url)) || '';
+      if (!/^http:\/\/127\.0\.0\.1:\d+\/auth\/callback\?/.test(url) || sentCallbacks.has(url)) return;
+      const cg = state.aiStatus && state.aiStatus.chatgpt;
+      if (cg && cg.pending === false && cg.signedIn) return;
+      sentCallbacks.add(url);
+      sendMessage({ type: 'xcos:chatgpt-finish', url, tabId }).then(async (res) => {
+        if (res && res.code === 'not_callback') return;
+        await refreshAiStatus();
+        if (res && res.ok) setStatus(res.planUsage ? '登录成功' : '已登录，但没有授权使用 ChatGPT 订阅额度', !res.planUsage);
+        else if (res && res.code !== 'no_pending' && res.code !== 'busy') setStatus(`登录未完成：${res.error || res.code}`, true);
+        if (state.section === 'ai') render();
+      });
+    });
+  }
+
+  /** 登录完成或状态变化后，刷新「AI 模型」页的登录状态（只比较状态标记，不读取令牌） */
+  function watchChatgptState() {
+    if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.onChanged) return;
+    const keys = ['xcos:chatgptTokens', 'xcos:chatgptPending', 'xcos:chatgptState', 'xcos:chatgpt'];
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'session' && area !== 'local') return;
+      if (!keys.some((k) => Object.prototype.hasOwnProperty.call(changes, k))) return;
+      if (state.section !== 'ai') return;
+      const before = JSON.stringify(state.aiStatus && state.aiStatus.chatgpt);
+      refreshAiStatus().then(() => {
+        if (JSON.stringify(state.aiStatus && state.aiStatus.chatgpt) !== before) render();
+      });
+    });
+  }
+
   async function boot() {
     if (!Safety || !ST || !CJ || !DL || !store) {
       setStatus('核心模块未加载', true);
@@ -1033,6 +1317,8 @@
     if (SECTIONS.some((s) => s.id === hash)) state.section = hash;
     state.config = await Safety.load();
     Safety.onChange((cfg) => { state.config = cfg; });
+    watchChatgptState();
+    watchLoginTab();
     await reloadStrategies();
     await refreshAiStatus();
     render();

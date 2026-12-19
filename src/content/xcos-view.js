@@ -108,6 +108,7 @@
   function sourceTag(kind) {
     if (kind === 'ai') return '<span class="src src-ai">AI 评估</span>';
     if (kind === 'ai-manual') return '<span class="src src-ai">AI 评估 · 手动转交</span>';
+    if (kind === 'ai-chatgpt') return '<span class="src src-ai">AI 评估 · ChatGPT 账号</span>';
     if (kind === 'relay') return '<span class="src src-ai">手动转交</span>';
     if (kind === 'local') return '<span class="src src-local">本地初筛 · 规则</span>';
     return '<span class="src src-data">X 公开数据</span>';
@@ -166,9 +167,9 @@
       ${renderDims(ev)}
       ${ev.evidence && ev.evidence.length ? `<div class="lbl">依据</div>${list(ev.evidence)}` : ''}
       ${ev.adjustments && ev.adjustments.length ? `<div class="lbl">本地校正（规则约束，非 AI）</div>${list(ev.adjustments, 'adj')}` : ''}
-      <p class="muted">AI 原始总分 ${esc(ev.rawScore)} · 原始建议 ${esc(ACTION_LABELS[ev.aiRecommendedAction] || ev.aiRecommendedAction)} · ${ev.channel === 'manual' ? `手动转交 · 模型 ${esc(ev.model || '未记录')}` : `模型 ${esc(ev.model || '未知')}`} · 战略 v${esc(ev.strategyVersion)} · ${esc(fmtTime(ev.evaluatedAt))}</p>` : '';
+      <p class="muted">AI 原始总分 ${esc(ev.rawScore)} · 原始建议 ${esc(ACTION_LABELS[ev.aiRecommendedAction] || ev.aiRecommendedAction)} · ${ev.channel === 'manual' ? `手动转交 · 模型 ${esc(ev.model || '未记录')}` : `${ev.channel === 'chatgpt' ? 'ChatGPT 订阅额度 · ' : ''}模型 ${esc(ev.model || '未知')}`} · 战略 v${esc(ev.strategyVersion)} · ${esc(fmtTime(ev.evaluatedAt))}</p>` : '';
     return `<section class="blk">
-      <div class="blk-h">${sourceTag(ev.channel === 'manual' ? 'ai-manual' : 'ai')}<span class="muted">置信度 ${esc(Math.round((ev.confidence || 0) * 100))}%</span></div>
+      <div class="blk-h">${sourceTag(ev.channel === 'manual' ? 'ai-manual' : (ev.channel === 'chatgpt' ? 'ai-chatgpt' : 'ai'))}<span class="muted">置信度 ${esc(Math.round((ev.confidence || 0) * 100))}%</span></div>
       <div class="concl ${colorForEvaluation(ev)}">
         <div class="score">${esc(ev.overallScore)}</div>
         <div><div class="tier">${esc(tier.label)} · ${esc(tier.hint)}</div>
@@ -188,6 +189,24 @@
   }
 
   const RELAY_OPEN_URL = 'https://chatgpt.com/';
+  /** 与 core/chatgpt-plan.js 的 USAGE_URL 一致（内容脚本不加载登录模块） */
+  const CHATGPT_USAGE_URL = 'https://chatgpt.com/settings/usage';
+
+  /** Sign in with ChatGPT：在模型调用入口旁说明正在使用 ChatGPT 订阅额度 */
+  function renderPlanIndicator() {
+    return `<p class="plan-ind"><span class="pill">Using ChatGPT plan</span><span class="muted">用你的 ChatGPT 订阅额度调用</span><a href="${CHATGPT_USAGE_URL}" target="_blank" rel="noopener noreferrer">Manage usage</a></p>`;
+  }
+
+  /** ChatGPT 订阅额度用完：不重试，也不改用其他计费方式 */
+  function renderUsageLimit(err) {
+    return `<div class="limit" role="alert">
+      <p class="limit-t">Usage limit reached</p>
+      <p>Review your plan or this app's limit in ChatGPT settings.</p>
+      <p class="muted">ChatGPT 订阅额度或本应用的用量上限已用完。插件不会自动改用 API Key 或其他计费方式；可等额度恢复，或在设置页手动改用 API / 手动转交。</p>
+      ${err && /请求 ID ([^）)]+)/.test(err.message || '') ? `<p class="muted">请求 ID ${esc(/请求 ID ([^）)]+)/.exec(err.message)[1])}</p>` : ''}
+      <div class="btns"><a class="btn pri" href="${CHATGPT_USAGE_URL}" target="_blank" rel="noopener noreferrer">Manage usage</a><button type="button" class="btn" data-act="open-options">打开设置页</button></div>
+    </div>`;
+  }
 
   /** 手动转交：尚未复制提示词时的说明与入口 */
   function renderRelayStart(s) {
@@ -298,13 +317,20 @@
       if (s.status === 'loading') {
         aiBlock.push('<p>AI 正在评估这条推文…</p><div class="btns"><button type="button" class="btn" data-act="cancel">取消</button></div>');
       } else {
-        if (s.status === 'error' && s.error) {
+        const viaPlan = !!(s.ai && s.ai.mode === 'chatgpt');
+        const limitHit = !!(s.status === 'error' && s.error && s.error.code === 'chatgpt_usage_limit');
+        if (limitHit) {
+          aiBlock.push(renderUsageLimit(s.error));
+        } else if (s.status === 'error' && s.error) {
           aiBlock.push(`<p class="err">AI 评估失败：${esc(s.error.message)}</p>${list(s.error.details, 'errs')}<p class="muted">本地初筛结果不受影响。</p>`);
         }
         if (s.ai && s.ai.ready) {
-          aiBlock.push(`<div class="btns"><button type="button" class="btn pri" data-act="analyze">${s.status === 'error' ? '重新分析' : '分析价值'}</button></div>`);
+          if (viaPlan && !limitHit) aiBlock.push(renderPlanIndicator());
+          aiBlock.push(`<div class="btns"><button type="button" class="btn${limitHit ? '' : ' pri'}" data-act="analyze">${s.status === 'error' ? '重新分析' : '分析价值'}</button></div>`);
           if (s.sentFields && s.sentFields.length) {
-            aiBlock.push(`<details class="scope"><summary>点击分析后会发送给你配置的 AI 服务的数据</summary>${list(s.sentFields)}<p class="muted">不会发送 Cookie、私信、你的创作者数据或 API Key 以外的任何凭证；API Key 只在扩展后台使用。</p></details>`);
+            aiBlock.push(viaPlan
+              ? `<details class="scope"><summary>点击分析后会经你的 ChatGPT 账号发送给 OpenAI 的数据</summary>${list(s.sentFields)}<p class="muted">请求发往 api.openai.com，使用你的 ChatGPT 订阅额度（不保存对话：store=false）。不会发送 Cookie、私信或你的创作者数据；登录令牌只在扩展后台使用。</p></details>`
+              : `<details class="scope"><summary>点击分析后会发送给你配置的 AI 服务的数据</summary>${list(s.sentFields)}<p class="muted">不会发送 Cookie、私信、你的创作者数据或 API Key 以外的任何凭证；API Key 只在扩展后台使用。</p></details>`);
           }
         } else {
           aiBlock.push(`<p class="muted">${esc((s.ai && s.ai.reason) || 'AI 评估未启用')}</p><div class="btns"><button type="button" class="btn" data-act="open-options">去设置 AI 模型</button></div>`);
@@ -384,6 +410,11 @@
     .muted { color: var(--muted); font-size: 12px; }
     .warn { color: var(--yellow); font-weight: 600; }
     .err { color: var(--red); font-weight: 600; }
+    .plan-ind { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 6px; }
+    .plan-ind .pill { padding: 1px 8px; border-radius: 999px; background: rgba(16,163,127,.14); color: #0f8a6c; font-weight: 600; font-size: 12px; }
+    .plan-ind a { color: var(--pri); }
+    .limit { border: 1px solid var(--red); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; }
+    .limit-t { font-weight: 700; margin: 0 0 4px; }
     .ok { color: var(--green); font-weight: 600; }
     .angles li { margin-bottom: 8px; }
     .a-t { font-weight: 700; } .a-g { color: var(--fg); }
@@ -422,6 +453,7 @@
     colorForScreen,
     CHOICE_BUTTONS,
     RELAY_OPEN_URL,
+    CHATGPT_USAGE_URL,
     BADGE_CSS,
     PANEL_CSS,
   };

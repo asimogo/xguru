@@ -426,6 +426,17 @@
     if (!st || !st.ok) return { ready: false, reason: `无法读取 AI 设置：${(st && st.error) || '未知错误'}` };
     if (!st.aiEnabled) return { ready: false, reason: 'AI 辅助功能已关闭。可在设置页「AI 模型」开启，选择用自己的 API 或手动转交到 ChatGPT。' };
     if (st.mode === 'manual') return { ready: true, reason: '', mode: 'manual' };
+    if (st.mode === 'chatgpt') {
+      const g = st.chatgpt || {};
+      const plan = { usageUrl: g.usageUrl || '' };
+      if (!g.available) return { ready: false, reason: 'ChatGPT 账号模式不可用，请在设置页改用 API 或手动转交。', mode: 'chatgpt' };
+      if (!g.signedIn) return { ready: false, reason: '尚未用 ChatGPT 账号登录（登录只保留到关闭浏览器）。请在设置页「AI 模型」点击「Continue with ChatGPT」。', mode: 'chatgpt' };
+      if (!g.planUsage) return { ready: false, reason: '登录时没有授权使用 ChatGPT 订阅额度，请在设置页重新登录并同意授权。', mode: 'chatgpt' };
+      if (g.planBlocked) return { ready: false, reason: '当前 ChatGPT 账号不能在本应用使用订阅额度。可在设置页改用 API 或手动转交。', mode: 'chatgpt' };
+      if (!g.model) return { ready: false, reason: '尚未选择 ChatGPT 模型，请在设置页「AI 模型」选择。', mode: 'chatgpt' };
+      if (!g.permissionGranted) return { ready: false, reason: '尚未授权访问 OpenAI 登录与 API 域名，请在设置页重新点击「Continue with ChatGPT」。', mode: 'chatgpt' };
+      return Object.assign({ ready: true, reason: '', mode: 'chatgpt' }, plan);
+    }
     if (!st.configured) return { ready: false, reason: '尚未配置 AI 模型（Base URL 与模型名）。' };
     if (!st.permissionGranted) return { ready: false, reason: '尚未授权访问你配置的 API 域名，请在设置页「AI 模型」点击「保存并授权」。' };
     const local = /\/\/(localhost|127\.0\.0\.1)(:|$)/.test(String(st.baseOrigin || ''));
@@ -557,7 +568,7 @@
       const { messages } = CJ.buildEvaluationMessages(facts, st, screen, { now });
       const res = await sendMessage({ type: 'xcos:ai-chat', requestId, messages, maxTokens: 1800 });
       if (!res || !res.ok) {
-        return { ok: false, error: { code: (res && res.code) || 'error', message: (res && res.error) || 'AI 请求失败', details: [] } };
+        return { ok: false, error: { code: (res && res.code) || 'error', message: (res && res.error) || 'AI 请求失败', details: [], manageUsageUrl: (res && res.manageUsageUrl) || '' } };
       }
       const parsed = CJ.parseAiOutput(res.text);
       if (!parsed.ok) {
@@ -566,7 +577,7 @@
         }
         return { ok: false, error: { code: 'invalid_output', message: 'AI 输出未通过结构校验，未采用该结果', details: parsed.errors.slice(0, 6) } };
       }
-      const final = CJ.finalizeEvaluation(parsed.value, { facts, strategy: st, screen, now: Date.now(), model: res.model, warnings: parsed.warnings, handle: h });
+      const final = CJ.finalizeEvaluation(parsed.value, { facts, strategy: st, screen, now: Date.now(), model: res.model, warnings: parsed.warnings, handle: h, channel: res.channel === 'chatgpt' ? 'chatgpt' : 'api' });
       await store.updateData(h, (d) => DL.putEvaluation(d, final));
       return { ok: true, final };
     })();

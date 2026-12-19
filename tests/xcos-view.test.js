@@ -234,3 +234,49 @@ test('页内控制器：手动转交只复制与解析，不发请求；回复�
   assert.ok(body.indexOf('parseRelayReply') < body.indexOf('DL.putEvaluation'), '先校验后保存');
   assert.match(body, /r\.strategyVersion !== st\.version/, '战略变化后不采用旧提示词的回复');
 });
+
+test('面板：ChatGPT 账号模式显示 Using ChatGPT plan 与 Manage usage；额度用完时显示 Usage limit reached，不自动改用其他计费', () => {
+  const Plan = require('../src/core/chatgpt-plan.js');
+  assert.equal(XV.CHATGPT_USAGE_URL, Plan.USAGE_URL, '内容脚本与登录模块的用量网址一致');
+  const base = { configured: true, strategy: { accountHandle: 'a', stageLabel: 'A', version: 1 }, facts: FACTS, screen: { level: 'none', matchedTracks: [], flags: [] } };
+  const ready = XV.renderPanel(Object.assign({}, base, { ai: { ready: true, mode: 'chatgpt' }, sentFields: ['推文正文'] }));
+  assert.ok(ready.includes('data-act="analyze"'));
+  assert.ok(ready.includes('Using ChatGPT plan'));
+  assert.ok(ready.includes(`href="${Plan.USAGE_URL}"`) && ready.includes('Manage usage'));
+  assert.ok(ready.includes('发送给 OpenAI') && ready.includes('store=false'));
+  const api = XV.renderPanel(Object.assign({}, base, { ai: { ready: true, mode: 'api' }, sentFields: ['推文正文'] }));
+  assert.ok(!api.includes('Using ChatGPT plan'), 'API 模式不显示订阅额度标识');
+
+  const limit = XV.renderPanel(Object.assign({}, base, { ai: { ready: true, mode: 'chatgpt' }, status: 'error', error: { code: 'chatgpt_usage_limit', message: 'Usage limit reached：额度用完（请求 ID req_<b>1</b>）', details: [] } }));
+  assert.ok(limit.includes('Usage limit reached'));
+  assert.ok(limit.includes("Review your plan or this app's limit in ChatGPT settings."));
+  assert.ok(limit.includes('class="btn pri"') && limit.indexOf('Manage usage') < limit.indexOf('data-act="analyze"'), 'Manage usage 是主要操作');
+  assert.ok(limit.includes('不会自动改用 API Key'));
+  assert.ok(limit.includes('请求 ID req_&lt;b&gt;1&lt;/b&gt;') && !limit.includes('<b>1</b>'), '保留请求 ID，且转义');
+  assert.equal(limit.split('Manage usage').length - 1, 1, '只出现一次 Manage usage');
+  assert.ok(!limit.includes('AI 评估失败'));
+
+  const done = XV.renderPanel(Object.assign({}, base, { ai: { ready: true, mode: 'chatgpt' }, evaluation: Object.assign({}, EV, { channel: 'chatgpt', model: 'plan-model' }), showDetails: true }));
+  assert.ok(done.includes('AI 评估 · ChatGPT 账号'));
+  assert.ok(done.includes('ChatGPT 订阅额度 · 模型 plan-model'));
+  assert.ok(done.includes('data-act="reanalyze"'));
+});
+
+test('设置页：ChatGPT 登录按钮在点击的同步阶段申请权限；令牌不经设置页', () => {
+  const html = read('src', 'options', 'options.html');
+  assert.ok(html.indexOf('../core/chatgpt-plan.js') > html.indexOf('../core/safety.js'));
+  const opts = read('src', 'options', 'options.js');
+  const body = opts.slice(opts.indexOf('function onSignin'), opts.indexOf('async function onFinish'));
+  assert.ok(body.indexOf('chrome.permissions.request') < body.indexOf('sendMessage'), '先同步申请权限，再请后台开始登录');
+  assert.match(opts, /'data-oai-siwc-button': ''/);
+  assert.match(opts, /Continue with ChatGPT/);
+  assert.match(opts, /You’re using your ChatGPT plan/);
+  assert.match(opts, /Eligible usage in this app uses your ChatGPT plan\. Manage usage in your ChatGPT settings\./);
+  assert.match(opts, /Use your ChatGPT plan/);
+  assert.ok(!/accessToken|refreshToken|chatgptTokens'\]\.newValue/.test(opts.replace(/\/\*[\s\S]*?\*\//g, '')), '设置页不读取令牌');
+  // 回调网址由设置页读取；后台不监听标签页事件（否则会随每次浏览被唤醒）
+  assert.match(opts, /chrome\.tabs\.onUpdated\.addListener/);
+  assert.match(opts, /\^http:\\\/\\\/127\\\.0\\\.0\\\.1:\\d\+\\\/auth\\\/callback\\\?/);
+  const bg = read('src', 'background.js').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.ok(!/tabs\.onUpdated\.addListener/.test(bg), '后台不注册 tabs.onUpdated');
+});

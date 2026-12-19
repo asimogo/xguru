@@ -67,8 +67,10 @@
 
   const DEFAULT_AI = Object.freeze({
     enabled: false,
-    // 调用方式：api = 用自己的 API Key 由扩展后台请求；manual = 手动转交（复制提示词到 ChatGPT 等聊天工具，再把回复粘贴回来，扩展不发任何请求）
+    // 调用方式：api = 用自己的 API Key 由扩展后台请求；chatgpt = 用 ChatGPT 账号登录（Sign in with ChatGPT），请求计入订阅额度；
+    // manual = 手动转交（复制提示词到 ChatGPT 等聊天工具，再把回复粘贴回来，扩展不发任何请求）
     mode: 'api',
+    chatgptModel: '', // ChatGPT 账号模式下使用的模型（从登录账号可用的模型列表中选择）
     relayModelLabel: '', // 手动转交时记录在评估里的模型名（可选，由用户填写，不做核实）
     provider: 'openai-compatible',
     baseUrl: '',
@@ -90,7 +92,7 @@
   const REASONING_EFFORTS = Object.freeze(['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
   const TOKEN_PARAMS = Object.freeze(['auto', 'max_completion_tokens', 'max_tokens']);
   const TEMPERATURE_MODES = Object.freeze(['auto', 'omit']);
-  const AI_MODES = Object.freeze(['api', 'manual']);
+  const AI_MODES = Object.freeze(['api', 'chatgpt', 'manual']);
 
   const DEFAULT_CONFIG = Object.freeze({
     schemaVersion: CONFIG_SCHEMA_VERSION,
@@ -132,6 +134,7 @@
     return {
       enabled: r.enabled === true,
       mode: AI_MODES.includes(r.mode) ? r.mode : DEFAULT_AI.mode,
+      chatgptModel: String(r.chatgptModel || '').trim().slice(0, 120),
       relayModelLabel: String(r.relayModelLabel || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 60),
       provider: 'openai-compatible',
       baseUrl: normalizeBaseUrl(r.baseUrl),

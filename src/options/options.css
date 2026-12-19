@@ -167,3 +167,9 @@ table.kv a { color: var(--accent); }
 details.adv { margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
 details.adv > summary { cursor: pointer; font-weight: 600; color: var(--text); font-size: 13px; }
 details.adv[open] > summary { margin-bottom: 10px; }
+
+/* Sign in with ChatGPT */
+.siwc-welcome .title { font-weight: 700; color: var(--text); margin-bottom: 2px; }
+.siwc-welcome p { margin: 4px 0; }
+.plan-ind { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12.5px; }
+.plan-ind a, .row .desc a { margin-left: 6px; }

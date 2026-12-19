@@ -746,7 +746,7 @@
       },
       textHash: screen.textHash || '',
       model: c.model || '',
-      channel: c.channel === 'manual' ? 'manual' : 'api',
+      channel: c.channel === 'manual' || c.channel === 'chatgpt' ? c.channel : 'api',
       evaluatedAt: now,
       cacheKey: cacheKeyFor(handle, st, facts.id, screen.textHash),
     };

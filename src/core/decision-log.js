@@ -155,7 +155,7 @@
       strategyVersion: ev ? ev.strategyVersion || null : (i.strategyVersion || null),
       evaluationKey: ev ? ev.cacheKey || null : null,
       evalSource: ev ? ev.source || 'ai' : (i.evalSource || null),
-      evalChannel: ev ? (ev.channel === 'manual' ? 'manual' : 'api') : null,
+      evalChannel: ev ? (ev.channel === 'manual' || ev.channel === 'chatgpt' ? ev.channel : 'api') : null,
       overallScore: ev && Number.isFinite(ev.overallScore) ? ev.overallScore : null,
       tier: ev ? ev.tier || null : null,
       recommendedAction: ev ? ev.recommendedAction || null : null,
@@ -300,7 +300,7 @@
     for (const d of decisions || []) {
       rows.push(CSV_COLUMNS.map(([k]) => {
         if (k === 'createdAt') return csvCell(d.createdAt ? new Date(d.createdAt).toISOString() : '');
-        if (k === 'evalChannel') return csvCell(d.evalChannel === 'manual' ? '手动转交' : (d.evalChannel === 'api' ? 'API' : ''));
+        if (k === 'evalChannel') return csvCell({ manual: '手动转交', chatgpt: 'ChatGPT 账号', api: 'API' }[d.evalChannel] || '');
         if (k === 'adopted') return csvCell(d.adopted === null || d.adopted === undefined ? '' : (d.adopted ? '是' : '否'));
         return csvCell(d[k]);
       }).join(','));

@@ -3,7 +3,7 @@
 > 扩展名称与工具栏图标已更换；上游源码继续遵循 AGPL-3.0，原作者的品牌与商店资产归原作者所有。
 > 二开说明见 [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md)、[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/STRATEGY_ENGINE.md](docs/STRATEGY_ENGINE.md)、[docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md)、[docs/ACCEPTANCE_TESTS.md](docs/ACCEPTANCE_TESTS.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 > 本版本默认关闭上游的定时重放、自动巡检、一键发布、X Grok 与 Pro 云服务，且不通过任何接口代发内容。
-> 新增的「战略徽章」在信息流中做本地初筛；只有点击「分析价值」时才会调用你自己配置的 OpenAI 兼容 API；也可以选择「手动转交」：复制提示词到 ChatGPT 等聊天工具，再把回复粘贴回来，扩展不发任何 AI 请求。配置入口：扩展详情 →「扩展程序选项」。所有互动和发布都由你本人完成。
+> 新增的「战略徽章」在信息流中做本地初筛；只有点击「分析价值」时才会调用你自己配置的 OpenAI 兼容 API，或用 ChatGPT 账号登录（Sign in with ChatGPT）使用 ChatGPT 套餐的额度；也可以选择「手动转交」：复制提示词到 ChatGPT 等聊天工具，再把回复粘贴回来，扩展不发任何 AI 请求。配置入口：扩展详情 →「扩展程序选项」。所有互动和发布都由你本人完成。
 
 <div align="center">
 

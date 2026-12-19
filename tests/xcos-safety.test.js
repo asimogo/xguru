@@ -60,6 +60,10 @@ test('AI 配置：Base URL 只接受 https 或本机 http，数值参数被限�
   // 调用方式：默认 API；手动转交的模型名去掉控制字符并截断
   assert.equal(ai.mode, 'api');
   assert.equal(Safety.normalizeAiConfig({ mode: 'manual' }).mode, 'manual');
+  assert.equal(Safety.normalizeAiConfig({ mode: 'chatgpt', chatgptModel: '  plan-model  ' }).mode, 'chatgpt');
+  assert.equal(Safety.normalizeAiConfig({ mode: 'chatgpt', chatgptModel: '  plan-model  ' }).chatgptModel, 'plan-model');
+  assert.equal(ai.chatgptModel, '', 'ChatGPT 模型默认不预设');
+  assert.deepEqual(Safety.AI_MODES, ['api', 'chatgpt', 'manual']);
   assert.equal(Safety.normalizeAiConfig({ mode: 'auto-post' }).mode, 'api');
   const lbl = Safety.normalizeAiConfig({ relayModelLabel: `  ChatGPT\u0000\n${'x'.repeat(100)}` }).relayModelLabel;
   assert.ok(lbl.startsWith('ChatGPT') && lbl.length === 60 && !/[\u0000-\u001f]/.test(lbl));
