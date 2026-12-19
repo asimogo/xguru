@@ -18,19 +18,20 @@
 - 扩展设置页：账号战略、内容评估（权重、阈值、时效、最低置信度、输出语言）、AI 模型、数据与隐私、决策记录。
 - `radar.extractTweetFacts / extractTimelineFacts`：缺失指标保留为未知。
 - `scripts/xcos-eval.js`：用自己的 API 在标注集上测量行动建议一致率。
-- 测试：`tests/xcos-*.test.js` 新增 68 条；`tests/fixtures/xcos-acceptance-set.json` 40 条合成标注样本（草稿，待账号主人复核）。
+- 测试：`tests/xcos-*.test.js` 新增 69 条；`tests/fixtures/xcos-acceptance-set.json` 40 条合成标注样本（草稿，待账号主人复核）。
 - 文档：`docs/STRATEGY_ENGINE.md`、`docs/ACCEPTANCE_TESTS.md`；更新架构、安全审计与开发计划。
 
 ### 变更
 - `manifest.json`：`version_name` 为 `0.1.12-xcos.1`；`optional_host_permissions` 新增 `https://*/*`（只在用户授权的 origin 上生效）；新增内容脚本。必需权限仍只有 `storage`。
 - `main.js`：新增 5 处挂钩（账号切换、时间线 JSON、推文详情 JSON、信息流装饰、路由切换），异常不影响上游功能。
+- 上游首次引导弹窗：关闭（「稍后再说」、✕、点击背景或 Esc）后记入 `xcos:onboardDismissed`，刷新和其他标签页都不再弹出。上游原来只记在内存中，每次刷新都会再弹出并挡住页面点击。上游「清空数据」会一并清除该记录。
 
 ### 未完成 / 已知问题
 - 标注集一致率（≥80% 目标）尚未在真实模型上测量；标签为开发者草稿。
 - 尚未在真实 x.com 上做手动验收；端到端检查是在模拟页面上完成的。
 - 关键词为初稿，英文短词可能误命中；简繁转换不处理词汇差异。
 - API Key 明文存放在扩展存储中。
-- 上游首次引导弹窗在同步数据分析之前会在每次刷新时出现，并挡住徽章点击。
+- 首次引导弹窗关闭后，上游会显示一次聚光引导（暗色遮罩，会挡住点击）；按 Esc 或点击遮罩关闭后，上游按账号记住，不再出现。
 
 ## [0.1.12-xcos.0] Phase 0 · 审计与安全基线
 

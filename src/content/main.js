@@ -44,6 +44,24 @@
     },
   });
 
+  /* X Creator OS：上游首次引导弹窗关闭后持久保持关闭（上游只记在内存，刷新后会再次弹出） */
+  const XCOS_ONBOARD_DISMISSED_KEY = 'xcos:onboardDismissed';
+  async function loadOnboardDismissed() {
+    try {
+      const got = await chrome.storage.local.get(XCOS_ONBOARD_DISMISSED_KEY);
+      return !!(got && got[XCOS_ONBOARD_DISMISSED_KEY]);
+    } catch (e) {
+      return false;
+    }
+  }
+  function persistOnboardDismissed() {
+    try {
+      Promise.resolve(chrome.storage.local.set({ [XCOS_ONBOARD_DISMISSED_KEY]: Date.now() })).catch(() => {});
+    } catch (e) {
+      /* 扩展上下文失效时忽略，下次关闭再写 */
+    }
+  }
+
   function currentTz() {
     const lang = V && typeof V.resolveLang === 'function' ? V.resolveLang(settings && settings.lang) : 'zh';
     if (TZ && typeof TZ.resolveTimezone === 'function') {
@@ -4676,6 +4694,7 @@
       if (ev.target.closest('[data-stop]') && !b.classList.contains('ob-close') && !b.classList.contains('ob-skip')) return;
       ui.dismissOnboard = true;
       ui.onboardModal = false;
+      persistOnboardDismissed();
       logEvent('info', 'onboard.modal_dismissed', {});
       syncMount();
     } else if (act === 'celebrate-next-spirit') {
@@ -5969,6 +5988,14 @@
       acct = changes['acct:' + handle.toLowerCase()].newValue || S.emptyAccount(handle);
       await syncOnboardingState();
     }
+    if (changes[XCOS_ONBOARD_DISMISSED_KEY] && changes[XCOS_ONBOARD_DISMISSED_KEY].newValue && !ui.dismissOnboard) {
+      // 其他标签页关闭了首次引导弹窗：本页同步关闭
+      ui.dismissOnboard = true;
+      if (ui.onboardModal) {
+        ui.onboardModal = false;
+        syncMount();
+      }
+    }
     renderSoon();
   });
 
@@ -6035,6 +6062,7 @@
     } else if (ev.key === 'Escape' && ui.onboardModal) {
       ui.dismissOnboard = true;
       ui.onboardModal = false;
+      persistOnboardDismissed();
       syncMount();
       renderSoon();
     } else if (ev.key === 'Escape' && activeSpotlightStep) {
@@ -6703,8 +6731,9 @@
 
   (async () => {
     logEvent('info', 'boot', { path: location.pathname });
-    const [s, cachedHandle] = await Promise.all([S.loadSettings(), S.loadLastHandle()]);
+    const [s, cachedHandle, onboardDismissed] = await Promise.all([S.loadSettings(), S.loadLastHandle(), loadOnboardDismissed()]);
     settings = s;
+    if (onboardDismissed) ui.dismissOnboard = true;
     ui.collapsed = !!settings.collapsed;
     if (settings.embedSidebar !== false) startMountObserver();
     const detected = detectHandle();

@@ -150,6 +150,23 @@ test('main.js 挂钩：账号切换、时间线 JSON、推文详情 JSON、信�
   assert.match(src, /xcosHost: \{/);
 });
 
+test('上游首次引导弹窗：点击关闭与 Esc 都持久记录，启动时在识别账号前读取', () => {
+  const src = read('src', 'content', 'main.js');
+  assert.match(src, /const XCOS_ONBOARD_DISMISSED_KEY = 'xcos:onboardDismissed';/);
+  const clickBranch = src.slice(src.indexOf("act === 'dismiss-onboard'"), src.indexOf("act === 'celebrate-next-spirit'"));
+  assert.match(clickBranch, /ui\.dismissOnboard = true;[\s\S]*persistOnboardDismissed\(\);/, '点击关闭（含「稍后再说」与背景）要持久记录');
+  const escIdx = src.indexOf("ev.key === 'Escape' && ui.onboardModal");
+  assert.ok(escIdx > 0);
+  assert.match(src.slice(escIdx, escIdx + 300), /persistOnboardDismissed\(\);/, 'Esc 关闭要持久记录');
+  const boot = src.slice(src.lastIndexOf("logEvent('info', 'boot'"));
+  const readIdx = boot.indexOf('if (onboardDismissed) ui.dismissOnboard = true;');
+  assert.ok(readIdx > 0 && boot.indexOf('loadOnboardDismissed()') < readIdx, '启动时读取关闭记录');
+  assert.ok(readIdx < boot.indexOf('await setHandle('), '必须在识别账号（可能弹出引导）之前读取');
+  assert.match(src, /changes\[XCOS_ONBOARD_DISMISSED_KEY\][\s\S]{0,200}ui\.dismissOnboard = true;/, '其他标签页关闭后本页同步');
+  // 上游「清空数据」用 storage.clear() 会一并清除该记录，并在内存中重置，行为一致
+  assert.match(src, /await S\.clearAll\(\);[\s\S]{0,400}ui\.dismissOnboard = false;/);
+});
+
 test('manifest 与设置页：脚本顺序、最小权限、设置页无内联脚本', () => {
   const manifest = JSON.parse(read('manifest.json'));
   const js = manifest.content_scripts[1].js;
