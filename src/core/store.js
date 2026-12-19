@@ -435,8 +435,22 @@
     if (h) await chrome.storage.local.set({ lastHandle: h });
   }
 
+  /** X Creator OS 的存储键前缀：账号战略、评估与决策记录、AI 设置与 Key、安全配置等 */
+  const XCOS_KEY_PREFIX = 'xcos:';
+
+  /**
+   * 清空上游（蓝V大神 / XGuru）数据。
+   * X Creator OS 的 `xcos:` 前缀数据保留，由它自己的设置页单独导出或清除。
+   * 返回被删除的键。
+   */
   async function clearAll() {
-    await chrome.storage.local.clear();
+    const area = chrome.storage.local;
+    const keys = typeof area.getKeys === 'function'
+      ? await area.getKeys()
+      : Object.keys((await area.get(null)) || {});
+    const upstreamKeys = keys.filter((k) => !String(k).startsWith(XCOS_KEY_PREFIX));
+    if (upstreamKeys.length) await area.remove(upstreamKeys);
+    return upstreamKeys;
   }
 
   function mergeRadarData(acct, incomingTweets, now) {

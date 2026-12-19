@@ -179,6 +179,8 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:aiKey` | 设置页（只写） | API Key；只有后台读取 |
 | `xcos:onboardDismissed` | 内容脚本（`main.js`） | 上游首次引导弹窗的关闭时间；存在时不再弹出（所有账号通用） |
 
+上游面板的「清空数据」（`store.clearAll`）只删除不以 `xcos:` 开头的键，上表中的数据全部保留；它们由扩展设置页「数据与隐私」单独导出或清除。
+
 ### 7.5 内容脚本加载顺序
 
 `manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。

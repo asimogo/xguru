@@ -5914,14 +5914,18 @@
       if (settings.copilotFeedBtn !== false || settings.feedVelocityBadge !== false) scheduleTimelineScan();
       scheduleTopFormulaCheck(600);
     } else if (act === 'clear') {
-      if (!confirm(V.L('清空 蓝V大神 在本机保存的所有数据？', 'Clear all XGuru data stored on this device?'))) return;
+      if (!confirm(V.L(
+        '清空 蓝V大神 在本机保存的数据？\n\nX Creator OS 的账号战略、评估与决策记录、AI 设置与 Key 会保留，可在扩展设置页单独导出或清除。',
+        'Clear XGuru data stored on this device?\n\nX Creator OS strategies, evaluations, decision log, AI settings and key are kept. Export or clear them in the extension options page.'
+      ))) return;
       await S.clearAll();
       if (Log && typeof Log.clearLogs === 'function') await Log.clearLogs();
       settings = await S.loadSettings();
       acct = await S.load(handle);
       ui.showSettings = false;
       ui.settingsTab = 'general';
-      ui.dismissOnboard = false;
+      // 首次引导弹窗的关闭记录属于 X Creator OS 数据（xcos:onboardDismissed），清空上游数据后仍然有效
+      ui.dismissOnboard = await loadOnboardDismissed();
       ui.dismissSpotlight = false;
       ui.celebrateModal = false;
       ui.exportNote = '';
