@@ -176,3 +176,40 @@ test('存储：备份不含 API Key；清除默认保留 Key 与配置', async (
   await store.clear({ scope: 'all', includeKey: true });
   assert.equal(area.data['xcos:aiKey'], undefined);
 });
+
+test('账号名保留原始大小写：存储键与 data.handle 用小写，displayHandle 保留 X 上的写法', () => {
+  const d = DL.emptyData('@ArchAsset');
+  assert.equal(d.handle, 'archasset');
+  assert.equal(d.displayHandle, 'ArchAsset');
+  // 只给出小写键时，沿用已保存的大小写
+  assert.equal(DL.normalizeData({ displayHandle: 'ArchAsset', decisions: [] }, 'archasset').displayHandle, 'ArchAsset');
+  // 调用方给出带大写的 Handle（来自 X 页面）时以它为准
+  assert.equal(DL.normalizeData({ displayHandle: 'ArchAsset' }, 'ARCHasset').displayHandle, 'ARCHasset');
+  // 已保存的值与账号不符时忽略
+  assert.equal(DL.normalizeData({ displayHandle: 'SomeoneElse' }, 'archasset').displayHandle, 'archasset');
+  // 本来就是全小写的 Handle 保持小写
+  assert.equal(DL.normalizeData({ displayHandle: 'lower_case' }, 'lower_case').displayHandle, 'lower_case');
+  // 旧数据没有 displayHandle：从决策或评估记录的 accountId 找回
+  assert.equal(DL.normalizeData({ decisions: [{ accountId: 'ArchAsset', kind: 'choice' }] }, 'archasset').displayHandle, 'ArchAsset');
+  assert.equal(DL.normalizeData({ evaluations: { k: { accountId: 'ArchAsset' } } }, 'archasset').displayHandle, 'ArchAsset');
+  assert.equal(DL.normalizeData({ decisions: [{ accountId: 'Other' }] }, 'archasset').displayHandle, 'archasset');
+  // 导出使用原始大小写
+  assert.equal(DL.exportData(DL.emptyData('ArchAsset'), null, NOW).account, 'ArchAsset');
+});
+
+test('存储：按原始大小写写入后，用小写键读取与列出账号仍得到原始大小写', async () => {
+  const area = fakeArea();
+  const store = XS.createStore(area);
+  await store.updateData('ArchAsset', (d) => d);
+  assert.deepEqual(Object.keys(area.data), ['xcos:data:archasset'], '存储键仍是小写');
+  assert.equal(area.data['xcos:data:archasset'].displayHandle, 'ArchAsset');
+  assert.equal((await store.loadData('archasset')).displayHandle, 'ArchAsset');
+  // 设置页以小写键更新时不会把大小写改丢
+  await store.updateData('archasset', (d) => d);
+  assert.equal(area.data['xcos:data:archasset'].displayHandle, 'ArchAsset');
+  assert.deepEqual(await store.listDataAccounts(), [{ key: 'archasset', displayHandle: 'ArchAsset' }]);
+  // 旧数据（无 displayHandle、也没有记录）只能显示小写键
+  area.data['xcos:data:old_acct'] = { schemaVersion: 'xcos.data.v1', handle: 'old_acct', decisions: [] };
+  const list = await store.listDataAccounts();
+  assert.deepEqual(list.find((a) => a.key === 'old_acct'), { key: 'old_acct', displayHandle: 'old_acct' });
+});

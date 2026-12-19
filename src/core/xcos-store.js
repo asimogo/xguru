@@ -80,7 +80,8 @@
 
     async function loadData(handle) {
       const k = hk(handle);
-      return DL.normalizeData(k ? await getKey(DATA_PREFIX + k) : null, k);
+      // 传入原始大小写，供 displayHandle 使用；存储键始终是小写
+      return DL.normalizeData(k ? await getKey(DATA_PREFIX + k) : null, handle);
     }
 
     /** 串行更新账号数据：fn(data) 可直接修改 data 或返回新对象 */
@@ -88,7 +89,7 @@
       const k = hk(handle);
       if (!k) return Promise.reject(new Error('handle_required'));
       return queued(DATA_PREFIX + k, async () => {
-        const data = DL.normalizeData(await getKey(DATA_PREFIX + k), k);
+        const data = DL.normalizeData(await getKey(DATA_PREFIX + k), handle);
         const out = await fn(data);
         const next = out && typeof out === 'object' ? out : data;
         await area.set({ [DATA_PREFIX + k]: next });
@@ -99,6 +100,18 @@
     async function listDataHandles() {
       const all = (await area.get(null)) || {};
       return Object.keys(all).filter((key) => key.startsWith(DATA_PREFIX)).map((key) => key.slice(DATA_PREFIX.length));
+    }
+
+    /** 有数据的账号：{ key: 小写键, displayHandle: 原始大小写（未知时为小写键） } */
+    async function listDataAccounts() {
+      const all = (await area.get(null)) || {};
+      return Object.keys(all)
+        .filter((key) => key.startsWith(DATA_PREFIX))
+        .map((key) => {
+          const k = key.slice(DATA_PREFIX.length);
+          const d = DL.normalizeData(all[key], k);
+          return { key: k, displayHandle: d.displayHandle || k };
+        });
     }
 
     /** 本地备份：战略、各账号数据、全局配置（不含 API Key、不含上游 XGuru 数据） */
@@ -144,6 +157,7 @@
       loadData,
       updateData,
       listDataHandles,
+      listDataAccounts,
       exportBackup,
       clear,
     };

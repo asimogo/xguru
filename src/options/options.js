@@ -752,9 +752,19 @@
   /* ---------- 决策记录 ---------- */
 
   async function renderDecisionsAsync(container) {
-    const handles = new Set(state.strategies.map((s) => ST.handleKey(s.accountHandle)));
-    for (const k of await store.listDataHandles()) handles.add(k);
-    const list = [...handles].sort();
+    // 账号名按原始大小写显示：优先 X 页面上记录的大小写，其次战略配置；都没有时才用小写的存储键
+    const names = new Map();
+    const offer = (key, name) => {
+      if (!key) return;
+      const n = DL.displayHandleOf(name);
+      const cur = names.get(key);
+      if (!cur) names.set(key, n && n.toLowerCase() === key ? n : key);
+      else if (n && n.toLowerCase() === key && cur === key && n !== key) names.set(key, n);
+    };
+    for (const a of await store.listDataAccounts()) offer(a.key, a.displayHandle);
+    for (const s of state.strategies) offer(ST.handleKey(s.accountHandle), s.accountHandle);
+    const display = (k) => names.get(k) || k;
+    const list = [...names.keys()].sort();
     if (!list.length) {
       container.appendChild(h('div', { class: 'notice', text: '还没有任何评估或决策记录。' }));
       return;
@@ -769,7 +779,7 @@
     const tagText = Object.keys(sum.tagCounts).map((k) => `${tagLabels[k] || k} ${sum.tagCounts[k]}`).join('，') || '—';
 
     container.appendChild(h('div', { class: 'grid' }, [
-      field('账号', accountSelect(state.logHandle, (v) => { state.logHandle = v; render(); }, list.map((k) => ({ accountHandle: k })))),
+      field('账号', accountSelect(state.logHandle, (v) => { state.logHandle = v; render(); }, list.map((k) => ({ accountHandle: display(k) })))),
     ]));
     container.appendChild(h('table', { class: 'kv' }, [
       h('tr', {}, [h('td', { text: 'AI 评估缓存' }), h('td', { text: `${sum.evaluations} 条（上限 ${DL.MAX_EVALUATIONS}）` })]),
@@ -780,8 +790,8 @@
     ]));
     container.appendChild(h('p', { class: 'hint', text: '采用比例与准确率只反映你的人工反馈，不代表实际运营效果；账号整体数据变化无法归因到单条回复或单次建议。' }));
     container.appendChild(h('div', { class: 'btns' }, [
-      h('button', { type: 'button', class: 'btn', text: '导出 JSON（含战略与评估）', onclick: () => download(`xcos-decisions-${state.logHandle}-${stamp()}.json`, JSON.stringify(DL.exportData(data, strategy), null, 2)) }),
-      h('button', { type: 'button', class: 'btn', text: '导出决策 CSV', disabled: !data.decisions.length, onclick: () => download(`xcos-decisions-${state.logHandle}-${stamp()}.csv`, DL.decisionsToCsv(data.decisions), 'text/csv;charset=utf-8') }),
+      h('button', { type: 'button', class: 'btn', text: '导出 JSON（含战略与评估）', onclick: () => download(`xcos-decisions-${display(state.logHandle)}-${stamp()}.json`, JSON.stringify(DL.exportData(data, strategy), null, 2)) }),
+      h('button', { type: 'button', class: 'btn', text: '导出决策 CSV', disabled: !data.decisions.length, onclick: () => download(`xcos-decisions-${display(state.logHandle)}-${stamp()}.csv`, DL.decisionsToCsv(data.decisions), 'text/csv;charset=utf-8') }),
     ]));
     const recent = data.decisions.slice(-30).reverse();
     if (recent.length) {

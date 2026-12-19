@@ -33,10 +33,19 @@
     return String(h || '').replace(/^@+/, '').trim().toLowerCase();
   }
 
+  /** 保留原始大小写的 Handle（X 页面上显示的样子）；不合法时返回空串 */
+  function displayHandleOf(h) {
+    const s = String(h || '').replace(/^@+/, '').trim();
+    return /^[A-Za-z0-9_]{1,15}$/.test(s) ? s : '';
+  }
+
+  const hasUpper = (s) => !!s && s !== s.toLowerCase();
+
   function emptyData(handle) {
     return {
       schemaVersion: DATA_SCHEMA,
       handle: handleKey(handle),
+      displayHandle: displayHandleOf(handle),
       evaluations: {},
       latestByTweet: {},
       decisions: [],
@@ -44,6 +53,25 @@
     };
   }
 
+  /** 旧数据没有 displayHandle 时，从评估与决策记录的 accountId 中找回原始大小写 */
+  function displayFromRecords(raw, key) {
+    const pools = [
+      Array.isArray(raw.decisions) ? raw.decisions.slice().reverse() : [],
+      raw.evaluations && typeof raw.evaluations === 'object' ? Object.values(raw.evaluations) : [],
+    ];
+    for (const pool of pools) {
+      for (const r of pool) {
+        const d = displayHandleOf(r && r.accountId);
+        if (d && d.toLowerCase() === key && hasUpper(d)) return d;
+      }
+    }
+    return '';
+  }
+
+  /**
+   * handle 可以是任意大小写：存储键与 data.handle 始终用小写；displayHandle 保留原始大小写。
+   * 调用方给出带大写的 Handle（来自 X 页面或战略配置）时以它为准，否则沿用已保存的记录。
+   */
   function normalizeData(raw, handle) {
     const base = emptyData(handle);
     if (!raw || typeof raw !== 'object') return base;
@@ -51,6 +79,11 @@
     if (raw.latestByTweet && typeof raw.latestByTweet === 'object') base.latestByTweet = raw.latestByTweet;
     if (Array.isArray(raw.decisions)) base.decisions = raw.decisions.filter((d) => d && typeof d === 'object');
     if (raw.handled && typeof raw.handled === 'object') base.handled = raw.handled;
+    if (!hasUpper(base.displayHandle)) {
+      const stored = displayHandleOf(raw.displayHandle);
+      const known = stored && stored.toLowerCase() === base.handle ? stored : displayFromRecords(raw, base.handle);
+      if (known) base.displayHandle = known;
+    }
     return base;
   }
 
@@ -225,7 +258,7 @@
     return stripSecrets({
       format: EXPORT_FORMAT,
       exportedAt: new Date(Number(now) || Date.now()).toISOString(),
-      account: data ? data.handle : '',
+      account: data ? (data.displayHandle || data.handle) : '',
       strategy: strategy || null,
       summary: summarize(data),
       evaluations: Object.values((data && data.evaluations) || {}),
@@ -280,6 +313,7 @@
     FEEDBACK_TAGS,
     emptyData,
     normalizeData,
+    displayHandleOf,
     putEvaluation,
     getEvaluation,
     latestEvaluationForTweet,
