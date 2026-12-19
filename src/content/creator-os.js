@@ -546,6 +546,9 @@
       }
       const parsed = CJ.parseAiOutput(res.text);
       if (!parsed.ok) {
+        if (res.finishReason === 'length') {
+          return { ok: false, error: { code: 'truncated', message: 'AI 输出被截断（finish_reason=length），未采用该结果', details: ['推理型模型可能把输出额度用在了内部推理上；可换用非推理型模型，或稍后重试'].concat(parsed.errors.slice(0, 3)) } };
+        }
         return { ok: false, error: { code: 'invalid_output', message: 'AI 输出未通过结构校验，未采用该结果', details: parsed.errors.slice(0, 6) } };
       }
       const final = CJ.finalizeEvaluation(parsed.value, { facts, strategy: st, screen, now: Date.now(), model: res.model, warnings: parsed.warnings, handle: h });

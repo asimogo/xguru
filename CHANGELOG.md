@@ -18,13 +18,14 @@
 - 扩展设置页：账号战略、内容评估（权重、阈值、时效、最低置信度、输出语言）、AI 模型、数据与隐私、决策记录。
 - `radar.extractTweetFacts / extractTimelineFacts`：缺失指标保留为未知。
 - `scripts/xcos-eval.js`：用自己的 API 在标注集上测量行动建议一致率。
-- 测试：`tests/xcos-*.test.js` 新增 75 条；`tests/fixtures/xcos-acceptance-set.json` 40 条合成标注样本（草稿，待账号主人复核）。
+- 测试：`tests/xcos-*.test.js` 新增 81 条；`tests/fixtures/xcos-acceptance-set.json` 40 条合成标注样本（草稿，待账号主人复核）。
 - 文档：`docs/STRATEGY_ENGINE.md`、`docs/ACCEPTANCE_TESTS.md`；更新架构、安全审计与开发计划。
 
 ### 变更
 - `manifest.json`：`version_name` 为 `0.1.12-xcos.1`；`optional_host_permissions` 新增 `https://*/*`（只在用户授权的 origin 上生效）；新增内容脚本。必需权限仍只有 `storage`。
 - `main.js`：新增 5 处挂钩（账号切换、时间线 JSON、推文详情 JSON、信息流装饰、路由切换），异常不影响上游功能。
 - 上游首次引导弹窗：关闭（「稍后再说」、✕、点击背景或 Esc）后记入 `xcos:onboardDismissed`，刷新和其他标签页都不再弹出。上游原来只记在内存中，每次刷新都会再弹出并挡住页面点击。
+- OpenAI 兼容：OpenAI 官方接口默认用 `max_completion_tokens`（并为推理预留 6000 token 上限）；模型不接受 `max_tokens`、温度或 JSON 模式，或输出上限过大时，各自动调整一次后重发，并按「API 源 + 模型」记在 `xcos:aiCompat`，之后直接成功。推理型模型（o 系列、GPT-5 系列）因此可以使用；推理用尽输出额度时显示明确原因。AI 默认超时由 30 秒改为 60 秒。
 - 决策记录页的账号名显示 X 上的原始大小写（如 `@ArchAsset`），导出文件名同样使用原始大小写。账号数据新增 `displayHandle` 字段记录原始写法，存储键仍为小写；旧数据从决策与评估记录的 `accountId` 找回，找不到时再用战略配置中的写法。
 - 上游「清空数据」（`store.clearAll`）：只删除上游数据（账号数据、设置、上游 Key 与 Pro Token、诊断日志等），保留所有 `xcos:` 前缀的 X Creator OS 数据（账号战略、评估与决策记录、AI 设置与 Key、安全配置、首次引导关闭记录）。原来调用 `chrome.storage.local.clear()` 会把它们一并删除。确认框写明保留范围；X Creator OS 数据在扩展设置页「数据与隐私」单独导出或清除。
 

@@ -634,10 +634,10 @@
         ]),
         h('div', {}, statusPills),
         h('div', { class: 'grid' }, [
-          field('API Base URL', baseUrl, { wide: true, hint: '请求地址为 {Base URL}/chat/completions。保存时会请求该域名的访问授权。' }),
-          field('模型名', model),
+          field('API Base URL', baseUrl, { wide: true, hint: '请求地址为 {Base URL}/chat/completions。OpenAI 官方填 https://api.openai.com/v1。保存时会请求该域名的访问授权。' }),
+          field('模型名', model, { hint: '推理型模型（如 OpenAI 的 o 系列、GPT-5 系列）更慢，建议把超时设为 60–90 秒。模型不接受的参数（max_tokens、温度、JSON 模式）会自动调整一次并记住。' }),
           field('API Key', key, { hint: '只保存在本机 chrome.storage.local，仅扩展后台读取；不会进入 x.com 页面、日志或导出文件。' }),
-          field('温度（0–1）', temp),
+          field('温度（0–1）', temp, { hint: '只接受默认温度的模型会自动省略该参数。' }),
           field('单次超时（秒）', timeout),
           field('失败重试次数（0–2）', retries),
           field('并发上限（1–4）', conc),

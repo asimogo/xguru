@@ -176,6 +176,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:strategy:<handle 小写>` | 设置页、面板「导入预设」 | 账号战略 |
 | `xcos:data:<handle 小写>` | 内容脚本、设置页 | 评估缓存（≤600）、决策记录（≤3000）、已处理状态；`displayHandle` 记录账号的原始大小写 |
 | `xcos:usage` | 后台 | 当日请求次数（含重试）、失败次数、token 用量；跨日自动归零 |
+| `xcos:aiCompat` | 后台 | 按「API 源 + 模型」记住的请求参数调整（`max_completion_tokens`、省略温度、关闭 JSON 模式、去掉推理预留额度），最多 20 条；不含 Key |
 | `xcos:aiKey` | 设置页（只写） | API Key；只有后台读取 |
 | `xcos:onboardDismissed` | 内容脚本（`main.js`） | 上游首次引导弹窗的关闭时间；存在时不再弹出（所有账号通用） |
 

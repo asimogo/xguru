@@ -219,6 +219,36 @@
 
   const XCOS_AI_KEY = 'xcos:aiKey';
   const XCOS_USAGE_KEY = 'xcos:usage';
+  /** 按「API 源 + 模型」记住请求参数的兼容调整（如推理模型不接受 max_tokens / temperature），避免每次先失败一次 */
+  const XCOS_AI_COMPAT_KEY = 'xcos:aiCompat';
+  const XCOS_AI_COMPAT_MAX = 20;
+
+  function compatKey(baseUrl, model) {
+    return `${originPattern(baseUrl).replace(/\/\*$/, '')}|${String(model || '')}`;
+  }
+
+  async function loadAiCompat(area, baseUrl, model) {
+    try {
+      const all = (await area.get(XCOS_AI_COMPAT_KEY))[XCOS_AI_COMPAT_KEY] || {};
+      const hit = all[compatKey(baseUrl, model)];
+      return hit && typeof hit === 'object' ? hit : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function saveAiCompat(area, baseUrl, model, compat) {
+    if (!AiBrain || typeof AiBrain.normalizeCompat !== 'function') return;
+    const next = AiBrain.normalizeCompat(compat);
+    const key = compatKey(baseUrl, model);
+    const all = Object.assign({}, (await area.get(XCOS_AI_COMPAT_KEY))[XCOS_AI_COMPAT_KEY] || {});
+    const prev = all[key] ? AiBrain.normalizeCompat(all[key]) : null;
+    if (prev && JSON.stringify(prev) === JSON.stringify(next)) return;
+    all[key] = Object.assign(next, { at: Date.now() });
+    const keys = Object.keys(all).sort((a, b) => (Number(all[b].at) || 0) - (Number(all[a].at) || 0));
+    for (const k of keys.slice(XCOS_AI_COMPAT_MAX)) delete all[k];
+    await area.set({ [XCOS_AI_COMPAT_KEY]: all });
+  }
   const XCOS_MAX_PROMPT_CHARS = 24000;
   const xcosControllers = new Map();
   const xcosLimiter = AiBrain ? AiBrain.createLimiter(2) : null;
@@ -305,8 +335,10 @@
     const controller = new AbortController();
     if (requestId) xcosControllers.set(requestId, controller);
     xcosLimiter.setMax(cfg.ai.maxConcurrent);
+    const compat = await loadAiCompat(area, cfg.ai.baseUrl, cfg.ai.model);
     try {
       const out = await xcosLimiter.run(() => AiBrain.runChatCompletion({
+        compat,
         fetchImpl: d.fetchImpl,
         sleep: d.sleep,
         baseUrl: cfg.ai.baseUrl,
@@ -322,6 +354,7 @@
         onAttempt: () => bumpXcosUsage(area, cfg.ai.dailyBudget, { calls: 1 }, true),
       }), controller.signal);
       const usage = await bumpXcosUsage(area, cfg.ai.dailyBudget, { promptTokens: out.promptTokens, completionTokens: out.completionTokens }, false);
+      if (out.compat) await saveAiCompat(area, cfg.ai.baseUrl, cfg.ai.model, out.compat).catch(() => {});
       return {
         ok: true,
         text: out.text,

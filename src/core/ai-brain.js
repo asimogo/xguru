@@ -291,15 +291,81 @@
     return u;
   }
 
+  /**
+   * 推理模型（如 OpenAI o 系列、GPT-5 系列）的 max_completion_tokens 同时计入内部推理 token；
+   * 使用该参数时额外预留推理额度，避免推理用尽额度后返回空内容。只是上限，实际按用量计费。
+   */
+  const REASONING_TOKEN_HEADROOM = 6000;
+
+  function hostOf(baseUrl) {
+    try {
+      return new URL(String(baseUrl || '')).hostname.toLowerCase();
+    } catch (e) {
+      return '';
+    }
+  }
+
+  /** 已知服务商的默认请求参数：OpenAI 官方接口统一用 max_completion_tokens（所有对话模型都支持，推理模型只接受它） */
+  function defaultCompat(baseUrl) {
+    return hostOf(baseUrl) === 'api.openai.com' ? { tokenParam: 'max_completion_tokens' } : {};
+  }
+
+  /** 规范化兼容参数：tokenParam、omitTemperature、noJsonMode、noHeadroom */
+  function normalizeCompat(c) {
+    const src = c && typeof c === 'object' ? c : {};
+    const out = {};
+    if (src.tokenParam === 'max_completion_tokens' || src.tokenParam === 'max_tokens') out.tokenParam = src.tokenParam;
+    if (src.omitTemperature === true) out.omitTemperature = true;
+    if (src.noJsonMode === true) out.noJsonMode = true;
+    if (src.noHeadroom === true) out.noHeadroom = true;
+    return out;
+  }
+
+  /**
+   * 从 HTTP 400 的错误体中识别「该模型不支持某个参数」，返回参数名（max_tokens / max_completion_tokens / temperature / response_format）；
+   * 输出上限超过模型允许值时返回 'token_limit'；无法识别时返回空串。
+   * 参数名优先取 OpenAI 风格错误中的 error.param，其次解析错误信息。
+   */
+  function unsupportedParamFrom(detail) {
+    const text = String(detail || '');
+    let param = '';
+    let message = text;
+    try {
+      const j = JSON.parse(text);
+      const e = j && typeof j === 'object' ? (j.error && typeof j.error === 'object' ? j.error : j) : null;
+      if (e) {
+        param = String(e.param || '').trim();
+        message = String(e.message || text);
+      }
+    } catch (e) {
+      /* 非 JSON 错误体，按文本解析 */
+    }
+    const known = ['max_tokens', 'max_completion_tokens', 'temperature', 'response_format'];
+    const tokenNamed = /max_(completion_)?tokens/i.test(param + ' ' + message);
+    if (tokenNamed && /too large|at most|maximum|exceed|less than or equal/i.test(message)) return 'token_limit';
+    const unsupported = /unsupported|not supported|does not support|only the default|unrecognized|unknown (?:parameter|field|argument)|not allowed|use ['"`]?max_completion_tokens/i.test(message);
+    if (known.includes(param) && (unsupported || param === 'response_format')) return param;
+    const m = message.match(/(?:unsupported (?:parameter|value)|unrecognized request argument supplied|unknown (?:parameter|field|argument)|invalid parameter)\s*:?\s*['"`]?([a-z_]+)/i)
+      || message.match(/['"`]([a-z_]+)['"`]\s+(?:is not supported|does not support|is not allowed|is unsupported)/i);
+    const named = m ? m[1].toLowerCase() : '';
+    if (known.includes(named)) return named;
+    if (/response_format|json_object|json mode/i.test(message)) return 'response_format';
+    return '';
+  }
+
   function buildChatBody(opts) {
     const o = opts || {};
     const body = {
       model: String(o.model || ''),
       messages: Array.isArray(o.messages) ? o.messages.map((m) => ({ role: m.role, content: String(m.content || '') })) : [],
-      temperature: Number.isFinite(Number(o.temperature)) ? Number(o.temperature) : 0.2,
     };
+    if (!o.omitTemperature) body.temperature = Number.isFinite(Number(o.temperature)) ? Number(o.temperature) : 0.2;
     if (o.jsonMode) body.response_format = { type: 'json_object' };
-    if (Number(o.maxTokens) > 0) body.max_tokens = Math.floor(Number(o.maxTokens));
+    if (Number(o.maxTokens) > 0) {
+      const n = Math.floor(Number(o.maxTokens));
+      if (o.tokenParam === 'max_completion_tokens') body.max_completion_tokens = o.noHeadroom ? n : n + REASONING_TOKEN_HEADROOM;
+      else body.max_tokens = n;
+    }
     return body;
   }
 
@@ -337,7 +403,8 @@
 
   /**
    * 调用 OpenAI 兼容的 /chat/completions。
-   * 处理：单次超时、外部取消、可重试错误的有限重试、JSON 模式不被支持时去掉 response_format 再试一次。
+   * 处理：单次超时、外部取消、可重试错误的有限重试；模型不支持某个参数（max_tokens、temperature、response_format）
+   * 或输出上限过大时，各调整一次后重发，调整结果在返回值 compat 中，供调用方记住。
    * onAttempt(info) 在每次真正发出请求前调用（用于计入预算）。错误对象带 code / status，不含 Key。
    */
   async function runChatCompletion(opts) {
@@ -349,8 +416,11 @@
     const maxRetries = Math.max(0, Math.min(2, Number(o.maxRetries) || 0));
     const timeoutMs = Math.max(1000, Number(o.timeoutMs) || 30000);
     const sleep = o.sleep || sleepMs;
-    let jsonMode = !!o.jsonMode;
+    // 兼容参数：已知服务商默认值 ← 之前学到的结果；遇到「参数不支持」的 400 时各调整一次并重发
+    const compat = Object.assign(defaultCompat(baseUrl), normalizeCompat(o.compat));
+    let jsonMode = !!o.jsonMode && !compat.noJsonMode;
     let jsonFallbackUsed = false;
+    const adjusted = new Set();
     let attempt = 0;
     let lastErr = null;
 
@@ -370,7 +440,12 @@
           method: 'POST',
           headers,
           signal: controller.signal,
-          body: JSON.stringify(buildChatBody(Object.assign({}, o, { jsonMode }))),
+          body: JSON.stringify(buildChatBody(Object.assign({}, o, {
+            jsonMode,
+            tokenParam: compat.tokenParam,
+            omitTemperature: !!compat.omitTemperature,
+            noHeadroom: !!compat.noHeadroom,
+          }))),
         });
       } catch (e) {
         clearTimeout(timer);
@@ -392,10 +467,32 @@
       if (!res.ok) {
         const detail = await res.text().catch(() => '');
         const status = Number(res.status) || 0;
-        if (jsonMode && !jsonFallbackUsed && status === 400 && /response_format|json_object|json mode/i.test(detail)) {
-          jsonMode = false;
-          jsonFallbackUsed = true;
-          continue;
+        if (status === 400) {
+          const p = unsupportedParamFrom(detail);
+          if (p === 'max_tokens' && !adjusted.has('tokens') && Number(o.maxTokens) > 0) {
+            adjusted.add('tokens');
+            compat.tokenParam = 'max_completion_tokens';
+            continue;
+          }
+          if (p === 'max_completion_tokens' && !adjusted.has('tokens') && Number(o.maxTokens) > 0) {
+            adjusted.add('tokens');
+            compat.tokenParam = 'max_tokens';
+            continue;
+          }
+          if (p === 'token_limit' && compat.tokenParam === 'max_completion_tokens' && !compat.noHeadroom) {
+            compat.noHeadroom = true;
+            continue;
+          }
+          if (p === 'temperature' && !compat.omitTemperature) {
+            compat.omitTemperature = true;
+            continue;
+          }
+          if (jsonMode && !jsonFallbackUsed && (p === 'response_format' || /response_format|json_object|json mode/i.test(detail))) {
+            jsonMode = false;
+            jsonFallbackUsed = true;
+            compat.noJsonMode = true;
+            continue;
+          }
         }
         let code = 'http_error';
         if (status === 401 || status === 403) code = 'auth';
@@ -419,8 +516,13 @@
         throw Object.assign(new Error('API 返回的不是 JSON'), { code: 'bad_response', status: res.status });
       }
       const parsed = parseChatResponse(data);
-      if (!parsed.text) throw Object.assign(new Error('API 返回内容为空'), { code: 'empty', status: res.status });
-      return Object.assign(parsed, { attempts: attempt + 1, jsonMode });
+      if (!parsed.text) {
+        if (parsed.finishReason === 'length') {
+          throw Object.assign(new Error('模型输出被截断（finish_reason=length）：推理型模型可能把输出额度用在了内部推理上，可换用非推理型模型后重试'), { code: 'truncated', status: res.status });
+        }
+        throw Object.assign(new Error('API 返回内容为空'), { code: 'empty', status: res.status });
+      }
+      return Object.assign(parsed, { attempts: attempt + 1, jsonMode, compat: normalizeCompat(compat) });
     }
     throw lastErr || Object.assign(new Error('API 请求失败'), { code: 'unknown' });
   }
@@ -435,6 +537,10 @@
     createBrain,
     extractJsonText,
     createLimiter,
+    defaultCompat,
+    normalizeCompat,
+    unsupportedParamFrom,
+    REASONING_TOKEN_HEADROOM,
     isRetryableStatus,
     backoffMs,
     dayKey,

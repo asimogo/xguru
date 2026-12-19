@@ -231,3 +231,119 @@ test('网关：可按 requestId 取消进行中的请求', async () => {
   const r = await p;
   assert.equal(r.code, 'aborted');
 });
+
+/* ---------- OpenAI 兼容：推理型模型不接受的参数 ---------- */
+
+// 与 OpenAI 实际返回的错误结构一致
+const ERR_MAX_TOKENS = { error: { message: "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.", type: 'invalid_request_error', param: 'max_tokens', code: 'unsupported_parameter' } };
+const ERR_TEMPERATURE = { error: { message: "Unsupported value: 'temperature' does not support 0.2 with this model. Only the default (1) value is supported.", type: 'invalid_request_error', param: 'temperature', code: 'unsupported_value' } };
+
+/** 模拟推理型模型：拒绝 max_tokens 与非默认 temperature；记录每次请求体 */
+function reasoningServer() {
+  const bodies = [];
+  const fetchImpl = async (url, init) => {
+    const b = JSON.parse(init.body);
+    bodies.push(b);
+    if ('max_tokens' in b) return res(400, ERR_MAX_TOKENS);
+    if ('temperature' in b && b.temperature !== 1) return res(400, ERR_TEMPERATURE);
+    return res(200, OK_BODY);
+  };
+  return { bodies, fetchImpl };
+}
+
+test('OpenAI 官方接口默认用 max_completion_tokens，并为推理预留额度', async () => {
+  const bodies = [];
+  const out = await AB.runChatCompletion({
+    fetchImpl: async (url, init) => { bodies.push(JSON.parse(init.body)); return res(200, OK_BODY); },
+    sleep: noSleep, baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', messages: MESSAGES, maxTokens: 1800, temperature: 0.2, jsonMode: true,
+  });
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].max_completion_tokens, 1800 + AB.REASONING_TOKEN_HEADROOM);
+  assert.ok(!('max_tokens' in bodies[0]));
+  assert.equal(bodies[0].temperature, 0.2, '非推理模型仍发送用户设置的温度');
+  assert.deepEqual(bodies[0].response_format, { type: 'json_object' });
+  assert.deepEqual(out.compat, { tokenParam: 'max_completion_tokens' });
+  // 其他服务商保持 max_tokens
+  const other = [];
+  await AB.runChatCompletion({ fetchImpl: async (u, i) => { other.push(JSON.parse(i.body)); return res(200, OK_BODY); }, sleep: noSleep, baseUrl: 'https://api.deepseek.com/v1', model: 'm', messages: MESSAGES, maxTokens: 1800 });
+  assert.equal(other[0].max_tokens, 1800);
+  assert.ok(!('max_completion_tokens' in other[0]));
+});
+
+test('推理型模型：自动改用 max_completion_tokens、省略温度，结果可记住；不占用失败重试次数', async () => {
+  const srv = reasoningServer();
+  let attempts = 0;
+  const out = await AB.runChatCompletion({
+    fetchImpl: srv.fetchImpl, sleep: noSleep, baseUrl: 'https://proxy.example/v1', model: 'o-reasoner', messages: MESSAGES,
+    maxTokens: 1800, temperature: 0.2, jsonMode: true, maxRetries: 0, onAttempt: () => { attempts++; },
+  });
+  assert.equal(out.text, '{"ok":true}');
+  assert.equal(srv.bodies.length, 3, '先后调整 max_tokens 与 temperature');
+  assert.equal(attempts, 3, '每次真实请求都计入预算');
+  const last = srv.bodies[2];
+  assert.equal(last.max_completion_tokens, 1800 + AB.REASONING_TOKEN_HEADROOM);
+  assert.ok(!('temperature' in last));
+  assert.deepEqual(last.response_format, { type: 'json_object' }, 'JSON 模式保留');
+  assert.deepEqual(out.compat, { tokenParam: 'max_completion_tokens', omitTemperature: true });
+
+  // 带上记住的结果：一次成功
+  const srv2 = reasoningServer();
+  await AB.runChatCompletion({ fetchImpl: srv2.fetchImpl, sleep: noSleep, baseUrl: 'https://proxy.example/v1', model: 'o-reasoner', messages: MESSAGES, maxTokens: 1800, temperature: 0.2, compat: out.compat });
+  assert.equal(srv2.bodies.length, 1);
+});
+
+test('参数调整各只做一次：同一错误反复出现时停止并报告', async () => {
+  let n = 0;
+  await assert.rejects(
+    AB.runChatCompletion({ fetchImpl: async () => { n++; return res(400, ERR_TEMPERATURE); }, sleep: noSleep, baseUrl: 'https://a.example', model: 'm', messages: MESSAGES, temperature: 0.2, maxRetries: 2 }),
+    (e) => e.code === 'http_error' && /temperature/.test(e.message),
+  );
+  assert.equal(n, 2);
+});
+
+test('输出上限超过模型允许值：去掉推理预留额度后重发', async () => {
+  const bodies = [];
+  const fetchImpl = async (url, init) => {
+    const b = JSON.parse(init.body);
+    bodies.push(b);
+    if (b.max_completion_tokens > 4096) {
+      return res(400, { error: { message: `max_tokens is too large: ${b.max_completion_tokens}. This model supports at most 4096 completion tokens, whereas you provided ${b.max_completion_tokens}.`, type: 'invalid_request_error', param: 'max_tokens', code: null } });
+    }
+    return res(200, OK_BODY);
+  };
+  const out = await AB.runChatCompletion({ fetchImpl, sleep: noSleep, baseUrl: 'https://api.openai.com/v1', model: 'old-model', messages: MESSAGES, maxTokens: 1800 });
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[1].max_completion_tokens, 1800);
+  assert.deepEqual(out.compat, { tokenParam: 'max_completion_tokens', noHeadroom: true });
+});
+
+test('推理用尽输出额度（finish_reason=length 且无内容）时给出明确原因', async () => {
+  const body = { model: 'o-reasoner', choices: [{ message: { content: '' }, finish_reason: 'length' }], usage: { prompt_tokens: 900, completion_tokens: 7800 } };
+  await assert.rejects(
+    AB.runChatCompletion({ fetchImpl: async () => res(200, body), sleep: noSleep, baseUrl: 'https://api.openai.com/v1', model: 'o-reasoner', messages: MESSAGES, maxTokens: 1800 }),
+    (e) => e.code === 'truncated' && /推理/.test(e.message),
+  );
+});
+
+test('网关：按 API 源 + 模型记住参数调整，下次直接成功；记录里没有 Key', async () => {
+  const area = fakeArea(readyConfig({ baseUrl: 'https://api.openai.com/v1', model: 'o-reasoner' }));
+  const srv = reasoningServer();
+  const deps = { storageArea: area, runtime: RUNTIME, permissions: granted, fetchImpl: srv.fetchImpl, sleep: noSleep };
+  const r1 = await call({ type: 'xcos:ai-chat', requestId: 'c1', messages: MESSAGES, maxTokens: 1800 }, X_SENDER, deps);
+  assert.equal(r1.ok, true, r1.error);
+  assert.equal(srv.bodies.length, 2, 'OpenAI 默认已用 max_completion_tokens，只需再省略温度');
+  const saved = area.data['xcos:aiCompat'];
+  assert.deepEqual(Object.keys(saved), ['https://api.openai.com|o-reasoner']);
+  assert.equal(saved['https://api.openai.com|o-reasoner'].omitTemperature, true);
+  assert.ok(!JSON.stringify(saved).includes('sk-test-secret'));
+  const r2 = await call({ type: 'xcos:ai-chat', requestId: 'c2', messages: MESSAGES, maxTokens: 1800 }, X_SENDER, deps);
+  assert.equal(r2.ok, true);
+  assert.equal(srv.bodies.length, 3, '第二次一次成功');
+  assert.equal(area.data['xcos:usage'].calls, 3);
+  // 换模型不沿用
+  area.data['xcos:config'].ai.model = 'gpt-4.1-mini';
+  const plain = [];
+  const r3 = await call({ type: 'xcos:ai-chat', requestId: 'c3', messages: MESSAGES, maxTokens: 1800 }, X_SENDER, Object.assign({}, deps, { fetchImpl: async (u, i) => { plain.push(JSON.parse(i.body)); return res(200, OK_BODY); } }));
+  assert.equal(r3.ok, true);
+  assert.equal(plain[0].temperature, 0.2);
+});

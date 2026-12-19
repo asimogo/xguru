@@ -72,7 +72,7 @@
     model: '',
     jsonMode: true,
     temperature: 0.2,
-    timeoutMs: 30000,
+    timeoutMs: 60000, // 推理型模型常需 20–60 秒；只是上限
     maxRetries: 1,
     maxConcurrent: 2,
     dailyBudget: 100,
