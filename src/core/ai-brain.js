@@ -292,7 +292,7 @@
   }
 
   /**
-   * 推理模型（如 OpenAI o 系列、GPT-5 系列）的 max_completion_tokens 同时计入内部推理 token；
+   * 推理型模型的 max_completion_tokens 同时计入内部推理 token；
    * 使用该参数时额外预留推理额度，避免推理用尽额度后返回空内容。只是上限，实际按用量计费。
    */
   const REASONING_TOKEN_HEADROOM = 6000;
@@ -340,7 +340,7 @@
     } catch (e) {
       /* 非 JSON 错误体，按文本解析 */
     }
-    const known = ['max_tokens', 'max_completion_tokens', 'temperature', 'response_format'];
+    const known = ['max_tokens', 'max_completion_tokens', 'temperature', 'response_format', 'reasoning_effort'];
     const tokenNamed = /max_(completion_)?tokens/i.test(param + ' ' + message);
     if (tokenNamed && /too large|at most|maximum|exceed|less than or equal/i.test(message)) return 'token_limit';
     const unsupported = /unsupported|not supported|does not support|only the default|unrecognized|unknown (?:parameter|field|argument)|not allowed|use ['"`]?max_completion_tokens/i.test(message);
@@ -361,9 +361,13 @@
     };
     if (!o.omitTemperature) body.temperature = Number.isFinite(Number(o.temperature)) ? Number(o.temperature) : 0.2;
     if (o.jsonMode) body.response_format = { type: 'json_object' };
+    if (o.reasoningEffort) body.reasoning_effort = String(o.reasoningEffort);
     if (Number(o.maxTokens) > 0) {
       const n = Math.floor(Number(o.maxTokens));
-      if (o.tokenParam === 'max_completion_tokens') body.max_completion_tokens = o.noHeadroom ? n : n + REASONING_TOKEN_HEADROOM;
+      const headroom = Number.isFinite(Number(o.reasoningHeadroom)) && o.reasoningHeadroom !== null && o.reasoningHeadroom !== ''
+        ? Math.max(0, Math.floor(Number(o.reasoningHeadroom)))
+        : REASONING_TOKEN_HEADROOM;
+      if (o.tokenParam === 'max_completion_tokens') body.max_completion_tokens = o.noHeadroom ? n : n + headroom;
       else body.max_tokens = n;
     }
     return body;
@@ -418,6 +422,11 @@
     const sleep = o.sleep || sleepMs;
     // 兼容参数：已知服务商默认值 ← 之前学到的结果；遇到「参数不支持」的 400 时各调整一次并重发
     const compat = Object.assign(defaultCompat(baseUrl), normalizeCompat(o.compat));
+    // 用户在设置页手动指定的参数优先，且不会被自动调整；其余按「自动」处理
+    const tokenFixed = o.tokenParamMode === 'max_completion_tokens' || o.tokenParamMode === 'max_tokens';
+    const tempFixed = o.temperatureMode === 'omit';
+    if (tokenFixed) compat.tokenParam = o.tokenParamMode;
+    if (tempFixed) compat.omitTemperature = true;
     let jsonMode = !!o.jsonMode && !compat.noJsonMode;
     let jsonFallbackUsed = false;
     const adjusted = new Set();
@@ -445,6 +454,8 @@
             tokenParam: compat.tokenParam,
             omitTemperature: !!compat.omitTemperature,
             noHeadroom: !!compat.noHeadroom,
+            reasoningHeadroom: o.reasoningHeadroom,
+            reasoningEffort: o.reasoningEffort,
           }))),
         });
       } catch (e) {
@@ -469,12 +480,15 @@
         const status = Number(res.status) || 0;
         if (status === 400) {
           const p = unsupportedParamFrom(detail);
-          if (p === 'max_tokens' && !adjusted.has('tokens') && Number(o.maxTokens) > 0) {
+          if (p === 'reasoning_effort' && o.reasoningEffort) {
+            throw Object.assign(new Error(`该模型不接受推理强度「${o.reasoningEffort}」：请在设置页「AI 模型 → 高级请求参数」改为其他取值或「模型默认」${detail ? `（${detail.replace(/\s+/g, ' ').slice(0, 120)}）` : ''}`), { code: 'unsupported_reasoning_effort', status });
+          }
+          if (p === 'max_tokens' && !tokenFixed && !adjusted.has('tokens') && Number(o.maxTokens) > 0) {
             adjusted.add('tokens');
             compat.tokenParam = 'max_completion_tokens';
             continue;
           }
-          if (p === 'max_completion_tokens' && !adjusted.has('tokens') && Number(o.maxTokens) > 0) {
+          if (p === 'max_completion_tokens' && !tokenFixed && !adjusted.has('tokens') && Number(o.maxTokens) > 0) {
             adjusted.add('tokens');
             compat.tokenParam = 'max_tokens';
             continue;
@@ -522,7 +536,11 @@
         }
         throw Object.assign(new Error('API 返回内容为空'), { code: 'empty', status: res.status });
       }
-      return Object.assign(parsed, { attempts: attempt + 1, jsonMode, compat: normalizeCompat(compat) });
+      // 只返回「自动」部分的调整，供调用方记住；手动指定的参数不写入记忆
+      const learned = normalizeCompat(compat);
+      if (tokenFixed) delete learned.tokenParam;
+      if (tempFixed) delete learned.omitTemperature;
+      return Object.assign(parsed, { attempts: attempt + 1, jsonMode, compat: learned });
     }
     throw lastErr || Object.assign(new Error('API 请求失败'), { code: 'unknown' });
   }

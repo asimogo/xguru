@@ -45,6 +45,18 @@ test('AI 配置：Base URL 只接受 https 或本机 http，数值参数被限�
   assert.equal(ai.dailyBudget, 1);
   assert.equal(ai.temperature, 1);
   assert.equal(Safety.DEFAULT_AI.enabled, false, '新增 AI 功能默认关闭');
+  // 高级请求参数：默认自动；非法值回到默认；预留额度限制在 0–32000
+  assert.equal(ai.tokenParam, 'auto');
+  assert.equal(ai.temperatureMode, 'auto');
+  assert.equal(ai.reasoningEffort, '');
+  assert.equal(ai.reasoningHeadroom, 6000);
+  const adv = Safety.normalizeAiConfig({ tokenParam: 'max_tokens', temperatureMode: 'omit', reasoningEffort: 'low', reasoningHeadroom: 99999 });
+  assert.equal(adv.tokenParam, 'max_tokens');
+  assert.equal(adv.temperatureMode, 'omit');
+  assert.equal(adv.reasoningEffort, 'low');
+  assert.equal(adv.reasoningHeadroom, 32000);
+  const bad = Safety.normalizeAiConfig({ tokenParam: 'foo', temperatureMode: 'x', reasoningEffort: 'turbo', reasoningHeadroom: -1 });
+  assert.deepEqual([bad.tokenParam, bad.temperatureMode, bad.reasoningEffort, bad.reasoningHeadroom], ['auto', 'auto', '', 0]);
   assert.equal(Safety.isAiConfigured({ ai: { enabled: true, baseUrl: 'https://a.b', model: 'm' } }), true);
   assert.equal(Safety.isAiConfigured({ ai: { enabled: false, baseUrl: 'https://a.b', model: 'm' } }), false);
 });

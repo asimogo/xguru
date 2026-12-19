@@ -66,7 +66,7 @@
 | `src/core/xcos-store.js` | 存储适配 | `xcos:strategy:<handle>`、`xcos:data:<handle>` 的读写与串行更新队列 |
 | `src/core/radar.js` | 扩展 | `extractTweetFacts / extractTimelineFacts`（保留 null） |
 | `src/core/ai-brain.js` | 扩展 | 并发闸门、可重试判断、退避、每日预算、JSON 文本提取 |
-| `src/background.js` | 扩展 | `xcos:ai-chat` / `xcos:ai-status` / `xcos:ai-abort` 网关；Key 只在这里读取 |
+| `src/background.js` | 扩展 | `xcos:ai-chat` / `xcos:ai-status` / `xcos:ai-abort` 网关，`xcos:ai-models` / `xcos:ai-compat-reset`（仅设置页）；Key 只在这里读取 |
 | `src/content/xcos-view.js` | 纯函数 | 徽章与详情面板 HTML（全部转义） |
 | `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、徽章注入、面板交互、评估流程、决策记录 |
 | `src/options/*` | 扩展页面 | 账号战略、内容评估、AI 模型、数据与隐私、决策记录 |
@@ -95,8 +95,8 @@
 
 | 项 | 状态 |
 |---|---|
-| 单元测试 | `npm test` 215/215 通过（上游 125 + Phase 0 9 + Phase 1 81） |
-| 浏览器端到端（模拟 x.com 页面 + 模拟 AI 服务） | 41/41 通过（模拟 OpenAI 推理型模型时 44/44）；首次引导弹窗关闭记录 17/17、上游「清空数据」保留 X Creator OS 数据 14/14、决策记录页账号名原始大小写 8/8 通过。见 `ACCEPTANCE_TESTS.md` §5 |
+| 单元测试 | `npm test` 220/220 通过（上游 125 + Phase 0 9 + Phase 1 86） |
+| 浏览器端到端（模拟 x.com 页面 + 模拟 AI 服务） | 48/48 通过（模拟 OpenAI 推理型模型时 53/53）；首次引导弹窗关闭记录 17/17、上游「清空数据」保留 X Creator OS 数据 14/14、决策记录页账号名原始大小写 8/8 通过。见 `ACCEPTANCE_TESTS.md` §5 |
 | 真实 x.com 手动验收 | 未做，步骤见 `ACCEPTANCE_TESTS.md` §6 |
 | 标注集一致率（≥80% 目标） | 未测量：40 条标注为开发者草稿，需账号主人复核后用 `scripts/xcos-eval.js` 运行 |
 

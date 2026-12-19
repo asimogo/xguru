@@ -158,3 +158,12 @@ table.kv a { color: var(--accent); }
   .layout { flex-direction: column; }
   .nav { flex-direction: row; flex-wrap: wrap; position: static; }
 }
+
+/* AI 模型：模型列表选择与高级请求参数 */
+.stack { display: flex; flex-direction: column; gap: 6px; }
+.inline-row { display: flex; gap: 8px; align-items: center; }
+.inline-row select { flex: 1; min-width: 0; }
+.inline-row .btn { white-space: nowrap; }
+details.adv { margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+details.adv > summary { cursor: pointer; font-weight: 600; color: var(--text); font-size: 13px; }
+details.adv[open] > summary { margin-bottom: 10px; }

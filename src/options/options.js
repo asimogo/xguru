@@ -24,6 +24,7 @@
     messages: null,
     aiStatus: null,
     hasKey: false,
+    modelList: null, // { origin, at, models: [{ id, created, ownedBy }] }，只在本页内存中保留
     logHandle: '',
   };
 
@@ -538,7 +539,82 @@
     const ai = state.config.ai;
     const st = state.aiStatus || {};
     const baseUrl = h('input', { type: 'url', value: ai.baseUrl, placeholder: 'https://你的服务商域名/v1' });
-    const model = h('input', { type: 'text', value: ai.model, placeholder: '填写服务商提供的模型名' });
+    const model = h('input', { type: 'text', value: ai.model, placeholder: '填写或从列表选择模型名', list: 'xcos-model-options' });
+    const modelOptions = h('datalist', { id: 'xcos-model-options' });
+    const modelPick = h('select', { onchange: () => { if (modelPick.value) model.value = modelPick.value; } });
+    const modelListHint = h('span', { class: 'hint' });
+    const tokenParam = h('select', {}, [
+      ['auto', '自动（推荐）'],
+      ['max_completion_tokens', '固定 max_completion_tokens'],
+      ['max_tokens', '固定 max_tokens'],
+    ].map(([v, t]) => h('option', { value: v, text: t, selected: ai.tokenParam === v })));
+    const headroom = h('input', { type: 'number', min: '0', max: '32000', step: '500', value: String(ai.reasoningHeadroom) });
+    const tempMode = h('select', {}, [
+      ['auto', '自动（推荐）'],
+      ['omit', '不发送（用模型默认温度）'],
+    ].map(([v, t]) => h('option', { value: v, text: t, selected: ai.temperatureMode === v })));
+    const effort = h('select', {}, Safety.REASONING_EFFORTS.map((v) => h('option', {
+      value: v,
+      text: v ? v : '模型默认（不发送该参数）',
+      selected: ai.reasoningEffort === v,
+    })));
+
+    /** 「获取模型列表」不可用的原因；可用时返回空串 */
+    function fetchBlocker() {
+      if (st.enabled === false) return '需先在「数据与隐私」打开「在 X 页面显示战略徽章与详情面板」';
+      if (!ai.enabled) return '需先打开上方「AI 辅助功能总开关」';
+      if (!st.baseOrigin) return '需先填写 Base URL 并点「保存并授权」';
+      return '';
+    }
+
+    /** 用已获取的列表填充下拉框；原地更新，不重绘整页，避免丢失未保存的输入 */
+    function fillModelList() {
+      const ml = state.modelList;
+      const current = st.baseOrigin || '';
+      modelPick.textContent = '';
+      modelOptions.textContent = '';
+      if (!ml || ml.origin !== current || !ml.models.length) {
+        modelPick.appendChild(h('option', { value: '', text: ml && ml.origin === current ? '（服务商未返回模型）' : '（尚未获取）' }));
+        modelPick.disabled = true;
+        const blocker = fetchBlocker();
+        modelListHint.textContent = `${blocker ? `${blocker}。` : ''}按「已保存」的 Base URL 与 Key 向服务商查询 GET {Base URL}/models；只发送 Key，不发送推文数据，不计入每日预算。列表为服务商返回的全部模型，请自行选择对话类模型。`;
+        return;
+      }
+      modelPick.disabled = false;
+      modelPick.appendChild(h('option', { value: '', text: `— 从列表选择（${ml.models.length} 个）—` }));
+      for (const m of ml.models) {
+        const label = m.ownedBy ? `${m.id}（${m.ownedBy}）` : m.id;
+        modelPick.appendChild(h('option', { value: m.id, text: label, selected: m.id === model.value }));
+        modelOptions.appendChild(h('option', { value: m.id }));
+      }
+      modelListHint.textContent = `已于 ${fmtTime(ml.at)} 从 ${ml.origin} 获取 ${ml.models.length} 个模型（按服务商返回的创建时间从新到旧）。选择后需点「保存并授权」才生效。`;
+    }
+
+    async function onFetchModels(ev) {
+      const btn = ev && ev.currentTarget;
+      if (btn) btn.disabled = true;
+      setStatus('正在获取模型列表…');
+      const res = await sendMessage({ type: 'xcos:ai-models' });
+      if (btn) btn.disabled = false;
+      if (!res.ok) {
+        setStatus(`获取模型列表失败：${res.error || res.code}`, true);
+        return;
+      }
+      state.modelList = { origin: res.baseOrigin || '', at: Date.now(), models: Array.isArray(res.models) ? res.models : [] };
+      fillModelList();
+      setStatus(`已获取 ${state.modelList.models.length} 个模型`);
+    }
+
+    async function onResetCompat() {
+      const res = await sendMessage({ type: 'xcos:ai-compat-reset' });
+      if (!res.ok) {
+        setStatus(`清除失败：${res.error || res.code}`, true);
+        return;
+      }
+      await refreshAiStatus();
+      setStatus(res.cleared ? '已清除自动记住的参数调整' : '当前没有自动记住的参数调整');
+      render();
+    }
     const key = h('input', { type: 'password', value: '', autocomplete: 'off', placeholder: state.hasKey ? '已保存（不显示）；留空则保持不变' : '粘贴 API Key' });
     const jsonMode = h('input', { type: 'checkbox', checked: ai.jsonMode });
     const temp = h('input', { type: 'number', min: '0', max: '1', step: '0.1', value: String(ai.temperature) });
@@ -565,6 +641,10 @@
             model: model.value,
             jsonMode: jsonMode.checked,
             temperature: Number(temp.value),
+            temperatureMode: tempMode.value,
+            tokenParam: tokenParam.value,
+            reasoningHeadroom: Number(headroom.value),
+            reasoningEffort: effort.value,
             timeoutMs: Number(timeout.value) * 1000,
             maxRetries: Number(retries.value),
             maxConcurrent: Number(conc.value),
@@ -603,6 +683,16 @@
       render();
     }
 
+    const COMPAT_LABELS = {
+      tokenParam: (v) => `输出上限参数改用 ${v}`,
+      omitTemperature: () => '不发送温度',
+      noJsonMode: () => '不使用 JSON 模式',
+      noHeadroom: () => '不额外加推理预留额度',
+    };
+    const learned = st.compat && typeof st.compat === 'object' ? st.compat : {};
+    const learnedItems = Object.keys(COMPAT_LABELS).filter((k) => learned[k] !== undefined).map((k) => COMPAT_LABELS[k](learned[k]));
+    const defaults = st.defaultCompat && st.defaultCompat.tokenParam ? `该服务商的默认：输出上限参数用 ${st.defaultCompat.tokenParam}。` : '';
+
     const usage = st.usage || {};
     const statusPills = [
       h('span', { class: `pill ${ai.enabled ? 'ok' : ''}`, text: ai.enabled ? 'AI 辅助已开启' : 'AI 辅助已关闭' }),
@@ -610,6 +700,8 @@
       h('span', { class: `pill ${state.hasKey ? 'ok' : 'warn'}`, text: state.hasKey ? '已保存 Key' : '未保存 Key' }),
       h('span', { class: `pill ${st.permissionGranted ? 'ok' : 'warn'}`, text: st.permissionGranted ? '已授权域名' : '未授权域名' }),
     ];
+
+    fillModelList();
 
     return [
       h('section', { class: 'card' }, [
@@ -635,14 +727,36 @@
         h('div', {}, statusPills),
         h('div', { class: 'grid' }, [
           field('API Base URL', baseUrl, { wide: true, hint: '请求地址为 {Base URL}/chat/completions。OpenAI 官方填 https://api.openai.com/v1。保存时会请求该域名的访问授权。' }),
-          field('模型名', model, { hint: '推理型模型（如 OpenAI 的 o 系列、GPT-5 系列）更慢，建议把超时设为 60–90 秒。模型不接受的参数（max_tokens、温度、JSON 模式）会自动调整一次并记住。' }),
+          field('模型名', h('div', { class: 'stack' }, [
+            model,
+            modelOptions,
+            h('div', { class: 'inline-row' }, [
+              modelPick,
+              h('button', { type: 'button', class: 'btn', text: '获取模型列表', disabled: !!fetchBlocker(), title: fetchBlocker() || null, onclick: onFetchModels }),
+            ]),
+            modelListHint,
+          ]), { group: true, wide: true, hint: '可手动填写，也可从服务商返回的列表中选择；插件不内置模型名。推理型模型更慢，建议把超时设为 60–90 秒。' }),
           field('API Key', key, { hint: '只保存在本机 chrome.storage.local，仅扩展后台读取；不会进入 x.com 页面、日志或导出文件。' }),
-          field('温度（0–1）', temp, { hint: '只接受默认温度的模型会自动省略该参数。' }),
+          field('温度（0–1）', temp, { hint: '只接受默认温度的模型会自动省略该参数；也可在「高级请求参数」中设为不发送。' }),
           field('单次超时（秒）', timeout),
           field('失败重试次数（0–2）', retries),
           field('并发上限（1–4）', conc),
           field('每日调用预算（次，含重试）', budget),
           h('div', { class: 'field' }, [h('span', { text: 'JSON 模式' }), h('label', { class: 'inline' }, [jsonMode, ' 请求 response_format=json_object（服务商不支持时自动回退）'])]),
+        ]),
+        h('details', { class: 'adv', open: ai.tokenParam !== 'auto' || ai.temperatureMode !== 'auto' || !!ai.reasoningEffort || learnedItems.length > 0 }, [
+          h('summary', { text: '高级请求参数（默认自动，一般不需要改）' }),
+          h('div', { class: 'grid' }, [
+            field('推理强度 reasoning_effort', effort, { hint: '只对支持推理强度的模型有效，且不是每个模型都支持全部取值；不支持时会明确报错，不会擅自改掉你的选择。较低强度通常更快、推理消耗的输出 token 更少。' }),
+            field('输出上限参数', tokenParam, { hint: '「自动」：OpenAI 官方用 max_completion_tokens，其他服务商先用 max_tokens；服务商返回「参数不支持」时切换一次并记住。固定后不再自动切换。' }),
+            field('推理预留额度（token）', headroom, { hint: '仅在使用 max_completion_tokens 时加到输出上限上，供模型内部推理使用；这只是上限，不是实际消耗。设为 0 表示不预留。' }),
+            field('温度参数', tempMode, { hint: '「自动」：发送上方的温度，被拒时省略并记住。' }),
+          ]),
+          h('h3', { text: '已自动记住的调整（当前 API 源 + 模型）' }),
+          h('p', { class: 'hint', text: `${st.baseOrigin && ai.model ? `${st.baseOrigin} · ${ai.model}：` : ''}${learnedItems.length ? learnedItems.join('；') : '暂无'}。${defaults}` }),
+          h('div', { class: 'btns' }, [
+            h('button', { type: 'button', class: 'btn', text: '清除记住的调整', disabled: !learnedItems.length, onclick: onResetCompat }),
+          ]),
         ]),
         h('div', { class: 'btns' }, [
           h('button', { type: 'button', class: 'btn pri', text: '保存并授权', onclick: onSaveAndGrant }),

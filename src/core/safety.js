@@ -76,7 +76,17 @@
     maxRetries: 1,
     maxConcurrent: 2,
     dailyBudget: 100,
+    // 高级请求参数：默认「自动」，由网关按服务商默认值与「参数不支持」的报错自动调整；用户可在设置页手动指定
+    tokenParam: 'auto', // auto | max_completion_tokens | max_tokens
+    reasoningHeadroom: 6000, // 使用 max_completion_tokens 时为内部推理预留的输出额度（只是上限）
+    temperatureMode: 'auto', // auto（被拒时省略）| omit（始终不发送）
+    reasoningEffort: '', // '' = 不发送，由模型决定
   });
+
+  /** reasoning_effort 的取值（来自 API 参数定义，不是模型列表）；并非每个模型都支持全部取值 */
+  const REASONING_EFFORTS = Object.freeze(['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+  const TOKEN_PARAMS = Object.freeze(['auto', 'max_completion_tokens', 'max_tokens']);
+  const TEMPERATURE_MODES = Object.freeze(['auto', 'omit']);
 
   const DEFAULT_CONFIG = Object.freeze({
     schemaVersion: CONFIG_SCHEMA_VERSION,
@@ -126,6 +136,10 @@
       maxRetries: clampInt(r.maxRetries, 0, 2, DEFAULT_AI.maxRetries),
       maxConcurrent: clampInt(r.maxConcurrent, 1, 4, DEFAULT_AI.maxConcurrent),
       dailyBudget: clampInt(r.dailyBudget, 1, 2000, DEFAULT_AI.dailyBudget),
+      tokenParam: TOKEN_PARAMS.includes(r.tokenParam) ? r.tokenParam : DEFAULT_AI.tokenParam,
+      reasoningHeadroom: clampInt(r.reasoningHeadroom, 0, 32000, DEFAULT_AI.reasoningHeadroom),
+      temperatureMode: TEMPERATURE_MODES.includes(r.temperatureMode) ? r.temperatureMode : DEFAULT_AI.temperatureMode,
+      reasoningEffort: REASONING_EFFORTS.includes(r.reasoningEffort) ? r.reasoningEffort : DEFAULT_AI.reasoningEffort,
     };
   }
 
@@ -230,6 +244,9 @@
     SAFETY_FEATURES,
     DEFAULT_SAFETY,
     DEFAULT_AI,
+    REASONING_EFFORTS,
+    TOKEN_PARAMS,
+    TEMPERATURE_MODES,
     DEFAULT_CONFIG,
     normalizeBaseUrl,
     normalizeAiConfig,

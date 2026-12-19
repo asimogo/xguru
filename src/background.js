@@ -346,6 +346,10 @@
         model: cfg.ai.model,
         messages: msg.messages,
         temperature: cfg.ai.temperature,
+        temperatureMode: cfg.ai.temperatureMode,
+        tokenParamMode: cfg.ai.tokenParam,
+        reasoningHeadroom: cfg.ai.reasoningHeadroom,
+        reasoningEffort: cfg.ai.reasoningEffort,
         jsonMode: cfg.ai.jsonMode && msg.json !== false,
         maxTokens: Number(msg.maxTokens) > 0 ? Math.min(4000, Number(msg.maxTokens)) : 0,
         timeoutMs: cfg.ai.timeoutMs,
@@ -397,8 +401,80 @@
       permissionGranted: cfg.ai.baseUrl ? await hasHostPermission(cfg.ai.baseUrl, d.permissions) : false,
       model: cfg.ai.model,
       baseOrigin: originPattern(cfg.ai.baseUrl).replace(/\/\*$/, ''),
+      compat: cfg.ai.baseUrl && cfg.ai.model ? AiBrain.normalizeCompat(await loadAiCompat(area, cfg.ai.baseUrl, cfg.ai.model)) : {},
+      defaultCompat: cfg.ai.baseUrl ? AiBrain.defaultCompat(cfg.ai.baseUrl) : {},
       usage: { day: budget.day, used: budget.used, limit: budget.limit, failures: usage.failures, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens },
     };
+  }
+
+  /** 只允许本扩展自己的页面（设置页）发起的请求 */
+  function isExtensionPageSender(sender, runtime) {
+    const rid = runtime && runtime.id;
+    if (!sender || !rid || sender.id !== rid) return false;
+    return String(sender.url || '').startsWith(`chrome-extension://${rid}/`);
+  }
+
+  /**
+   * 向服务商查询当前 Key 可用的模型列表（GET {Base URL}/models），供设置页选择；不在代码里写死模型名。
+   * 只发送 Key，不发送任何推文或运营数据；不是生成请求，不计入每日预算。
+   */
+  async function handleXcosAiModels(deps) {
+    const d = deps || {};
+    const area = d.storageArea || (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local);
+    if (!AiBrain || !Safety || !area) return { ok: false, code: 'unavailable', error: 'AI 网关不可用' };
+    const cfg = await readSafetyConfig(area);
+    if (!cfg || !cfg.enabled) return { ok: false, code: 'xcos_disabled', error: 'X Creator OS 已在设置页关闭' };
+    if (!cfg.ai.enabled) return { ok: false, code: 'ai_disabled', error: '请先打开 AI 辅助功能总开关' };
+    if (!cfg.ai.baseUrl) return { ok: false, code: 'ai_not_configured', error: '请先填写 Base URL 并保存' };
+    if (!(await hasHostPermission(cfg.ai.baseUrl, d.permissions))) {
+      return { ok: false, code: 'host_permission_missing', error: '尚未授权访问该 API 域名：请先点击「保存并授权」' };
+    }
+    const apiKey = String(((await area.get(XCOS_AI_KEY)) || {})[XCOS_AI_KEY] || '');
+    const fetchImpl = d.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, code: 'unavailable', error: 'fetch 不可用' };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(30000, cfg.ai.timeoutMs));
+    try {
+      const headers = {};
+      if (apiKey) headers.authorization = `Bearer ${apiKey}`;
+      const res = await fetchImpl(`${cfg.ai.baseUrl}/models`, { method: 'GET', headers, signal: controller.signal });
+      if (!res.ok) {
+        const detail = await res.text().catch(() => '');
+        const code = res.status === 401 || res.status === 403 ? 'auth' : (res.status === 404 ? 'not_found' : 'http_error');
+        return { ok: false, code, status: res.status, error: `获取模型列表失败（HTTP ${res.status}）${detail ? `：${detail.replace(/\s+/g, ' ').slice(0, 160)}` : ''}` };
+      }
+      const data = await res.json().catch(() => null);
+      const list = data && Array.isArray(data.data) ? data.data : (Array.isArray(data) ? data : []);
+      const seen = new Set();
+      const models = [];
+      for (const m of list) {
+        const id = String((m && (m.id || m.name)) || '').trim().slice(0, 120);
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        models.push({ id, created: Number(m.created) || 0, ownedBy: String(m.owned_by || m.ownedBy || '').slice(0, 60) });
+        if (models.length >= 500) break;
+      }
+      models.sort((a, b) => (b.created - a.created) || a.id.localeCompare(b.id));
+      return { ok: true, models, baseOrigin: originPattern(cfg.ai.baseUrl).replace(/\/\*$/, '') };
+    } catch (e) {
+      return { ok: false, code: controller.signal.aborted ? 'timeout' : 'network', error: controller.signal.aborted ? '获取模型列表超时' : '网络请求失败' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** 清除当前 API 源 + 模型已记住的参数调整 */
+  async function handleXcosAiCompatReset(deps) {
+    const d = deps || {};
+    const area = d.storageArea || (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local);
+    const cfg = await readSafetyConfig(area);
+    if (!cfg || !cfg.ai.baseUrl || !cfg.ai.model) return { ok: true, cleared: false };
+    const all = Object.assign({}, (await area.get(XCOS_AI_COMPAT_KEY))[XCOS_AI_COMPAT_KEY] || {});
+    const key = compatKey(cfg.ai.baseUrl, cfg.ai.model);
+    const had = key in all;
+    delete all[key];
+    await area.set({ [XCOS_AI_COMPAT_KEY]: all });
+    return { ok: true, cleared: had };
   }
 
   /** 统一处理运行时消息；返回 true 表示异步回复 */
@@ -434,6 +510,16 @@
         return false;
       }
       const job = msg.type === 'xcos:ai-chat' ? handleXcosAiChat(msg, d) : handleXcosAiStatus(d);
+      job.then(sendResponse, (err) => sendResponse({ ok: false, code: 'error', error: (err && err.message) || 'AI 网关异常' }));
+      return true;
+    }
+    if (msg.type === 'xcos:ai-models' || msg.type === 'xcos:ai-compat-reset') {
+      const rt = d.runtime || (typeof chrome !== 'undefined' && chrome.runtime);
+      if (!isExtensionPageSender(sender, rt)) {
+        sendResponse({ ok: false, code: 'untrusted_sender', error: '只允许在扩展设置页操作' });
+        return false;
+      }
+      const job = msg.type === 'xcos:ai-models' ? handleXcosAiModels(d) : handleXcosAiCompatReset(d);
       job.then(sendResponse, (err) => sendResponse({ ok: false, code: 'error', error: (err && err.message) || 'AI 网关异常' }));
       return true;
     }
@@ -474,7 +560,10 @@
     readSafetyConfig,
     isProCloudAllowed,
     isTrustedXcosSender,
+    isExtensionPageSender,
     handleXcosAiChat,
+    handleXcosAiModels,
+    handleXcosAiCompatReset,
     handleXcosAiStatus,
     handleRuntimeMessage,
   };

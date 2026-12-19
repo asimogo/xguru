@@ -255,7 +255,7 @@ test('OpenAI 官方接口默认用 max_completion_tokens，并为推理预留额
   const bodies = [];
   const out = await AB.runChatCompletion({
     fetchImpl: async (url, init) => { bodies.push(JSON.parse(init.body)); return res(200, OK_BODY); },
-    sleep: noSleep, baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', messages: MESSAGES, maxTokens: 1800, temperature: 0.2, jsonMode: true,
+    sleep: noSleep, baseUrl: 'https://api.openai.com/v1', model: 'plain-model', messages: MESSAGES, maxTokens: 1800, temperature: 0.2, jsonMode: true,
   });
   assert.equal(bodies.length, 1);
   assert.equal(bodies[0].max_completion_tokens, 1800 + AB.REASONING_TOKEN_HEADROOM);
@@ -341,9 +341,134 @@ test('网关：按 API 源 + 模型记住参数调整，下次直接成功；记
   assert.equal(srv.bodies.length, 3, '第二次一次成功');
   assert.equal(area.data['xcos:usage'].calls, 3);
   // 换模型不沿用
-  area.data['xcos:config'].ai.model = 'gpt-4.1-mini';
+  area.data['xcos:config'].ai.model = 'plain-model';
   const plain = [];
   const r3 = await call({ type: 'xcos:ai-chat', requestId: 'c3', messages: MESSAGES, maxTokens: 1800 }, X_SENDER, Object.assign({}, deps, { fetchImpl: async (u, i) => { plain.push(JSON.parse(i.body)); return res(200, OK_BODY); } }));
   assert.equal(r3.ok, true);
   assert.equal(plain[0].temperature, 0.2);
+});
+
+/* ---------- 用户可选的模型与请求参数（不在代码里写死） ---------- */
+
+const EXT_PAGE = { id: 'ext-test', url: 'chrome-extension://ext-test/src/options/options.html' };
+
+test('手动参数：固定输出上限参数后不自动切换；温度可设为不发送；推理预留额度可调；手动项不写入记忆', async () => {
+  // 固定 max_tokens：服务商拒绝时直接报错，不改成 max_completion_tokens
+  const srv = reasoningServer();
+  await assert.rejects(
+    AB.runChatCompletion({ fetchImpl: srv.fetchImpl, sleep: noSleep, baseUrl: 'https://proxy.example/v1', model: 'o-reasoner', messages: MESSAGES, maxTokens: 1800, temperatureMode: 'omit', tokenParamMode: 'max_tokens' }),
+    (e) => e.code === 'http_error' && /max_tokens/.test(e.message),
+  );
+  assert.equal(srv.bodies.length, 1);
+  assert.ok(!('temperature' in srv.bodies[0]), '温度设为不发送');
+
+  // 固定 max_completion_tokens + 自定义预留额度 + 不发送温度：一次成功，记忆里不含手动项
+  const srv2 = reasoningServer();
+  const out = await AB.runChatCompletion({
+    fetchImpl: srv2.fetchImpl, sleep: noSleep, baseUrl: 'https://proxy.example/v1', model: 'o-reasoner', messages: MESSAGES,
+    maxTokens: 1800, temperature: 0.2, temperatureMode: 'omit', tokenParamMode: 'max_completion_tokens', reasoningHeadroom: 2000,
+  });
+  assert.equal(srv2.bodies.length, 1);
+  assert.equal(srv2.bodies[0].max_completion_tokens, 3800);
+  assert.ok(!('temperature' in srv2.bodies[0]));
+  assert.deepEqual(out.compat, {}, '手动指定的参数不写入自动记忆');
+
+  // 预留额度为 0：只发送原始上限
+  const b0 = AB.buildChatBody({ model: 'm', messages: MESSAGES, maxTokens: 1800, tokenParam: 'max_completion_tokens', reasoningHeadroom: 0 });
+  assert.equal(b0.max_completion_tokens, 1800);
+  // 未提供时用默认值
+  const bd = AB.buildChatBody({ model: 'm', messages: MESSAGES, maxTokens: 1800, tokenParam: 'max_completion_tokens' });
+  assert.equal(bd.max_completion_tokens, 1800 + AB.REASONING_TOKEN_HEADROOM);
+});
+
+test('推理强度：选择后写入请求体；默认不发送；模型不接受时明确报错且不擅自改掉', async () => {
+  const bodies = [];
+  await AB.runChatCompletion({ fetchImpl: async (u, i) => { bodies.push(JSON.parse(i.body)); return res(200, OK_BODY); }, sleep: noSleep, baseUrl: 'https://api.openai.com/v1', model: 'm', messages: MESSAGES, maxTokens: 100, reasoningEffort: 'low' });
+  assert.equal(bodies[0].reasoning_effort, 'low');
+  const plain = AB.buildChatBody({ model: 'm', messages: MESSAGES, maxTokens: 100 });
+  assert.ok(!('reasoning_effort' in plain));
+
+  const ERR_EFFORT = { error: { message: "Unsupported value: 'reasoning_effort' does not support 'none' with this model. Supported values are: 'low', 'medium', and 'high'.", type: 'invalid_request_error', param: 'reasoning_effort', code: 'unsupported_value' } };
+  assert.equal(AB.unsupportedParamFrom(JSON.stringify(ERR_EFFORT)), 'reasoning_effort');
+  let n = 0;
+  await assert.rejects(
+    AB.runChatCompletion({ fetchImpl: async () => { n++; return res(400, ERR_EFFORT); }, sleep: noSleep, baseUrl: 'https://api.openai.com/v1', model: 'm', messages: MESSAGES, maxTokens: 100, reasoningEffort: 'none', maxRetries: 2 }),
+    (e) => e.code === 'unsupported_reasoning_effort' && /推理强度「none」/.test(e.message),
+  );
+  assert.equal(n, 1, '不重试、不自动改值');
+});
+
+test('网关：设置页的高级参数会传到请求里', async () => {
+  const area = fakeArea(readyConfig({ baseUrl: 'https://api.openai.com/v1', reasoningEffort: 'low', temperatureMode: 'omit', tokenParam: 'max_completion_tokens', reasoningHeadroom: 1000 }));
+  const bodies = [];
+  const r = await call({ type: 'xcos:ai-chat', requestId: 'adv', messages: MESSAGES, maxTokens: 500 }, X_SENDER, {
+    storageArea: area, runtime: RUNTIME, permissions: granted, sleep: noSleep,
+    fetchImpl: async (u, i) => { bodies.push(JSON.parse(i.body)); return res(200, OK_BODY); },
+  });
+  assert.equal(r.ok, true, r.error);
+  assert.equal(bodies[0].reasoning_effort, 'low');
+  assert.equal(bodies[0].max_completion_tokens, 1500);
+  assert.ok(!('temperature' in bodies[0]));
+});
+
+test('模型列表：只允许扩展设置页请求；解析、去重、按创建时间排序；不计入预算；不发送推文数据', async () => {
+  const area = fakeArea(readyConfig());
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init });
+    return res(200, { object: 'list', data: [
+      { id: 'model-old', created: 100, owned_by: 'system' },
+      { id: 'model-new', created: 300, owned_by: 'system' },
+      { id: 'model-new', created: 300, owned_by: 'system' },
+      { id: 'embed-x', created: 200, owned_by: 'system' },
+      { id: '' },
+    ] });
+  };
+  const deps = { storageArea: area, runtime: RUNTIME, permissions: granted, fetchImpl };
+  const denied = await call({ type: 'xcos:ai-models' }, X_SENDER, deps);
+  assert.equal(denied.code, 'untrusted_sender', 'x.com 页面不能触发');
+  assert.equal(calls.length, 0);
+  assert.equal(Bg.isExtensionPageSender(EXT_PAGE, RUNTIME), true);
+  assert.equal(Bg.isExtensionPageSender({ id: 'other', url: 'chrome-extension://other/x.html' }, RUNTIME), false);
+
+  const r = await call({ type: 'xcos:ai-models' }, EXT_PAGE, deps);
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(r.models.map((m) => m.id), ['model-new', 'embed-x', 'model-old']);
+  assert.equal(r.baseOrigin, 'https://api.example.com');
+  assert.equal(calls[0].url, 'https://api.example.com/v1/models');
+  assert.equal(calls[0].init.method, 'GET');
+  assert.equal(calls[0].init.headers.authorization, 'Bearer sk-test-secret');
+  assert.equal(calls[0].init.body, undefined, '不发送任何请求体');
+  assert.ok(!JSON.stringify(r).includes('sk-test-secret'));
+  assert.equal(area.data['xcos:usage'], undefined, '不计入每日预算');
+
+  // 开关、未授权域名、鉴权失败
+  const off = await call({ type: 'xcos:ai-models' }, EXT_PAGE, { storageArea: fakeArea(readyConfig({ enabled: false })), runtime: RUNTIME, permissions: granted, fetchImpl });
+  assert.equal(off.code, 'ai_disabled');
+  const noPerm = await call({ type: 'xcos:ai-models' }, EXT_PAGE, { storageArea: fakeArea(readyConfig()), runtime: RUNTIME, permissions: { contains: async () => false }, fetchImpl });
+  assert.equal(noPerm.code, 'host_permission_missing');
+  assert.equal(calls.length, 1);
+  const auth = await call({ type: 'xcos:ai-models' }, EXT_PAGE, { storageArea: fakeArea(readyConfig()), runtime: RUNTIME, permissions: granted, fetchImpl: async () => res(401, { error: { message: 'Incorrect API key provided' } }) });
+  assert.equal(auth.code, 'auth');
+  assert.ok(!auth.error.includes('sk-test-secret'));
+});
+
+test('已记住的参数调整：状态里可见，可在设置页清除', async () => {
+  const area = fakeArea(Object.assign(readyConfig({ baseUrl: 'https://api.openai.com/v1', model: 'o-reasoner' }), {
+    'xcos:aiCompat': {
+      'https://api.openai.com|o-reasoner': { omitTemperature: true, at: 1 },
+      'https://api.openai.com|other': { noJsonMode: true, at: 2 },
+    },
+  }));
+  const deps = { storageArea: area, runtime: RUNTIME, permissions: granted };
+  const st = await call({ type: 'xcos:ai-status' }, EXT_PAGE, deps);
+  assert.deepEqual(st.compat, { omitTemperature: true });
+  assert.deepEqual(st.defaultCompat, { tokenParam: 'max_completion_tokens' });
+  const denied = await call({ type: 'xcos:ai-compat-reset' }, X_SENDER, deps);
+  assert.equal(denied.code, 'untrusted_sender');
+  const r = await call({ type: 'xcos:ai-compat-reset' }, EXT_PAGE, deps);
+  assert.deepEqual(r, { ok: true, cleared: true });
+  assert.deepEqual(Object.keys(area.data['xcos:aiCompat']), ['https://api.openai.com|other'], '只清除当前 API 源 + 模型');
+  const again = await call({ type: 'xcos:ai-compat-reset' }, EXT_PAGE, deps);
+  assert.equal(again.cleared, false);
 });
