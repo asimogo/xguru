@@ -9,7 +9,7 @@
   if (window.__xguruMain) return;
   window.__xguruMain = true;
 
-  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, xcosDraft: XD } = window.XP;
+  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, xcosDraft: XD, xcosCoarse: XC } = window.XP;
 
   /* X Creator OS：插件不通过内部接口代发任何内容（与 net-tap.js 的 ALLOW_API_POSTING 一致） */
   const API_POSTING_ENABLED = false;
@@ -1302,6 +1302,7 @@
       personaOpen: false,
       personaDraft: null,
       muteMenuOpen: false,
+      coarse: XC ? XC.initialState() : null,
     };
     renderSoon();
     if (!isPanelAllowed() || !handle || !acct || !settings) {
@@ -1374,6 +1375,7 @@
       personaOpen: false,
       personaDraft: null,
       muteMenuOpen: false,
+      coarse: XC ? XC.initialState() : null,
     };
     renderSoon();
     if (!isPanelAllowed() || !handle || !acct || !settings) {
@@ -1589,6 +1591,8 @@
       generatedVoiceHandle: cp.generatedVoiceHandle || '',
       generatedIdea: cp.generatedIdea || '',
       generatedTopic: cp.generatedTopic || '',
+      coarseResult: XC && cp.generatedTemplateId === XC.STYLE_ID && cp.coarse ? cp.coarse.result : null,
+      coarseGenKey: XC && cp.generatedTemplateId === XC.STYLE_ID && cp.coarse ? cp.coarse.genKey : '',
     };
   }
 
@@ -1617,7 +1621,216 @@
     cp.error = '';
     cp.needWarmup = false;
     cp.userEdited = false;
+    if (XC && cp.coarse && hit.generatedTemplateId === XC.STYLE_ID) {
+      cp.coarse.result = hit.coarseResult || null;
+      cp.coarse.genKey = hit.coarseGenKey || '';
+    }
     return true;
+  }
+
+  /* ---------- X Creator OS · 粗鄙流（docs/COARSE_SATIRE_SPEC.md）：只经 X Creator OS 的 AI 设置，用户点击后才生成 ---------- */
+
+  function isCopilotReply(cp) {
+    return Boolean(cp && (cp.mode === 'reply' || (cp.source && cp.source.isReply)));
+  }
+
+  function ensureCoarseState(cp) {
+    if (!XC || !cp) return null;
+    if (!cp.coarse) cp.coarse = XC.initialState();
+    return cp.coarse;
+  }
+
+  /** 粗鄙流结果对应的输入（创作类型、选题、思路）；写作分身与粗鄙流无关，不计入 */
+  function coarseInputKey(cp) {
+    return C.buildDraftCacheKey({ mode: isCopilotReply(cp) ? 'reply' : 'post', voiceHandle: '', templateId: XC.STYLE_ID, idea: cp.idea || '', topic: cp.topic || '' });
+  }
+
+  function applyCoarseResult(cp, result) {
+    const co = ensureCoarseState(cp);
+    co.result = result || null;
+    const d = XC.draftsFromResult(result);
+    cp.drafts = d.drafts;
+    cp.angles = d.labels;
+    cp.draftIdx = 0;
+    cp.text = d.drafts[0] || '';
+    cp.reason = '';
+    cp.error = '';
+  }
+
+  /**
+   * 切换写稿风格后同步粗鄙流的显示（tryRestoreCachedDraft 没有命中时）：
+   * - 离开粗鄙流且当前没有草稿（分析角度、退回常规或失败）：回到生成前，避免显示空白卡片；
+   * - 回到粗鄙流且上次是同一输入下的分析角度 / 退回常规结果：恢复显示，不重新调用。
+   */
+  function syncCoarseAfterTplSwitch(cp) {
+    if (!XC || !cp) return;
+    const co = ensureCoarseState(cp);
+    const toCoarse = cp.templateId === XC.STYLE_ID;
+    const hasDrafts = Array.isArray(cp.drafts) && cp.drafts.length > 0;
+    if (!toCoarse && cp.generatedTemplateId === XC.STYLE_ID && !hasDrafts) {
+      cp.generatedTemplateId = '';
+      cp.error = '';
+      cp.fillNote = '';
+      return;
+    }
+    if (toCoarse && co.result && co.resultFor === coarseInputKey(cp) && !XC.draftsFromResult(co.result).drafts.length) {
+      applyCoarseResult(cp, co.result);
+      cp.generatedTemplateId = XC.STYLE_ID;
+      cp.generatedIdea = typeof C.normalizeIdea === 'function' ? C.normalizeIdea(cp.idea) : String(cp.idea || '').trim();
+      cp.generatedTopic = typeof C.normalizeTopic === 'function' ? C.normalizeTopic(cp.topic) : String(cp.topic || '').trim();
+      cp.generatedVoiceHandle = String(cp.voiceHandle || '').replace(/^@+/, '').trim();
+      cp.fillNote = '';
+    }
+  }
+
+  /** 粗鄙流退回常规时用的写稿风格：回复用默认回复风格，原创按写作分身 / 默认风格 */
+  function defaultNormalTemplate(cp) {
+    const isReply = isCopilotReply(cp);
+    if (!isReply && cp.voiceHandle) return 'voice_native';
+    const saved = isReply ? ((settings && settings.copilotReplyTemplate) || 'witty') : ((settings && settings.copilotTemplate) || 'contrarian');
+    return XC && saved === XC.STYLE_ID ? (isReply ? 'witty' : 'contrarian') : saved;
+  }
+
+  /** 填入编辑器时的风格记录（规范 §0.3 Analytics）：只记粗鄙流生成的草稿，拿不到的数据为 null */
+  function coarseAdoptMeta(textToFill) {
+    const cp = ui.copilot;
+    if (!XC || !cp || cp.generatedTemplateId !== XC.STYLE_ID || !cp.coarse || !cp.coarse.result) return null;
+    const res = cp.coarse.result;
+    const original = XC.draftsFromResult(res).drafts[Number(cp.draftIdx) || 0] || '';
+    return XC.adoptMeta(res, { draftIdx: cp.draftIdx, model: res.model, edited: String(original).trim() !== String(textToFill || '').trim() });
+  }
+
+  /**
+   * 粗鄙流生成：o.angleHint（换个角度）、o.selectedAngle（按选定角度直接写稿）、o.revision（在当前草稿上迭代）。
+   * 选定角度与迭代失败时恢复原来的结果，只提示错误。
+   */
+  async function generateCoarseDraft(o) {
+    if (!ui.copilot || !ui.copilot.open || !C || !XC) return;
+    const cp = ui.copilot;
+    const opt = o || {};
+    const co = ensureCoarseState(cp);
+    const ideaClean = typeof C.normalizeIdea === 'function' ? C.normalizeIdea(cp.idea) : String(cp.idea || '').replace(/\r\n?/g, '\n').trim();
+    const topicClean = typeof C.normalizeTopic === 'function' ? C.normalizeTopic(cp.topic) : String(cp.topic || '').replace(/\s+/g, ' ').trim();
+    const isReplyMode = isCopilotReply(cp);
+    if (!isReplyMode && (cp.fromBreakdown || cp.freeWrite) && !topicClean) {
+      cp.error = V.L('请先填写你要写的创作选题', 'Please enter your topic first');
+      renderCopilotUi();
+      const scope = copilotShadow || shadow;
+      const tInp = scope && scope.querySelector('.cp-topic-inp');
+      if (tInp && typeof tInp.focus === 'function') tInp.focus();
+      return;
+    }
+    const list = Array.isArray(cp.drafts) ? cp.drafts : [];
+    const currentText = String(list[Number(cp.draftIdx) || 0] || cp.text || '').trim();
+    const revision = String(opt.revision || '').trim();
+    const selectedAngle = String(opt.selectedAngle || '').trim();
+    if (revision && !currentText) return;
+    const snapshot = (revision || selectedAngle) && co.result ? {
+      result: co.result, opts: Object.assign({}, co.opts), genKey: co.genKey, resultFor: co.resultFor, anglesResult: co.anglesResult,
+      drafts: list.slice(), angles: Array.isArray(cp.angles) ? cp.angles.slice() : [], draftIdx: cp.draftIdx, text: cp.text,
+      generatedTemplateId: cp.generatedTemplateId, generatedIdea: cp.generatedIdea, generatedTopic: cp.generatedTopic, generatedVoiceHandle: cp.generatedVoiceHandle,
+    } : null;
+    if (revision || selectedAngle) co.opts = XC.setOption(co.opts, 'mode', 'draft');
+    const opts = XC.normalizeOptions(co.opts);
+    const avoidAngle = opt.angleHint && co.result ? String(co.result.selectedAngle || '') : '';
+
+    const reqId = ++copilotReqSeq;
+    cp.reqId = reqId;
+    cp.loading = true;
+    cp.error = '';
+    cp.needWarmup = false;
+    cp.fillNote = '';
+    cp.fillNoteKind = '';
+    cp.publishing = false;
+    cp.userEdited = false;
+    cp.text = '';
+    cp.drafts = [];
+    cp.angles = [];
+    cp.draftIdx = 0;
+    cp.reason = '';
+    renderCopilotUi();
+
+    if (isReplyMode) {
+      if (cp.contextPromise) {
+        try { await cp.contextPromise; } catch (e) { /* 忽略 */ }
+      } else if (cp.source && cp.source.id && !cp.contextAttempted && (!Array.isArray(cp.source.threadContext) || !cp.source.threadContext.length)) {
+        cp.contextPromise = ensureReplyThreadContext(cp);
+        try { await cp.contextPromise; } catch (e) { /* 忽略 */ }
+      }
+      if (!ui.copilot || ui.copilot.reqId !== reqId) return;
+    }
+    cp.generatedTemplateId = XC.STYLE_ID;
+    cp.generatedVoiceHandle = String(cp.voiceHandle || '').replace(/^@+/, '').trim();
+    cp.generatedIdea = ideaClean;
+    cp.generatedTopic = topicClean;
+    co.genKey = XC.optionsKey(opts);
+    co.resultFor = coarseInputKey(cp);
+
+    const src = cp.source || {};
+    const req = {
+      task: isReplyMode ? 'reply' : 'original',
+      style: opts.style,
+      intensity: opts.intensity,
+      mode: opts.mode,
+      lang: opts.lang,
+      source: { authorHandle: src.authorHandle || '', authorName: src.authorName || '', text: String(src.text || '') },
+      thread: isReplyMode && Array.isArray(src.threadContext)
+        ? src.threadContext.map((t) => ({ authorHandle: (t && t.authorHandle) || '', text: String((t && t.text) || '') }))
+        : [],
+      topic: topicClean,
+      idea: ideaClean,
+      selectedAngle,
+      previousDraft: revision ? currentText : '',
+      revisionInstruction: revision,
+      avoidAngle,
+    };
+    const res = await xcosCall('coarseGenerate', req);
+    if (!ui.copilot || ui.copilot.reqId !== reqId) return;
+    cp.loading = false;
+    if (!res || !res.ok) {
+      const err = (res && res.error) || V.L('X Creator OS 尚未就绪，请刷新页面后重试', 'X Creator OS is not ready; reload the page');
+      if (snapshot) {
+        co.opts = snapshot.opts;
+        co.genKey = snapshot.genKey;
+        co.resultFor = snapshot.resultFor;
+        co.anglesResult = snapshot.anglesResult;
+        co.result = snapshot.result;
+        cp.drafts = snapshot.drafts;
+        cp.angles = snapshot.angles;
+        cp.draftIdx = snapshot.draftIdx;
+        cp.text = snapshot.text;
+        cp.generatedTemplateId = snapshot.generatedTemplateId;
+        cp.generatedIdea = snapshot.generatedIdea;
+        cp.generatedTopic = snapshot.generatedTopic;
+        cp.generatedVoiceHandle = snapshot.generatedVoiceHandle;
+        cp.fillNote = err;
+        cp.fillNoteKind = 'err';
+      } else {
+        co.result = null;
+        cp.error = err;
+      }
+    } else {
+      if (selectedAngle) {
+        if (snapshot && snapshot.result && Array.isArray(snapshot.result.angles) && snapshot.result.angles.length) co.anglesResult = snapshot.result;
+      } else if (!revision) {
+        co.anglesResult = null;
+      }
+      if (revision) co.revInput = '';
+      applyCoarseResult(cp, res.result);
+      if (cp.drafts.length) {
+        cacheCurrentCopilotDraft();
+      } else if (cp.draftCache && typeof cp.draftCache === 'object') {
+        // 最新结果没有正文（分析角度 / 退回常规）：删掉同一输入下较早的草稿缓存，切回粗鄙流时显示最新结果
+        delete cp.draftCache[C.buildDraftCacheKey({
+          mode: isReplyMode ? 'reply' : 'post',
+          voiceHandle: cp.generatedVoiceHandle || '',
+          templateId: XC.STYLE_ID,
+          idea: cp.generatedIdea || '',
+          topic: cp.generatedTopic || '',
+        })];
+      }
+    }
+    renderCopilotUi();
   }
 
   async function switchCopilotVoice(rawHandle, opts) {
@@ -2036,6 +2249,7 @@
 
   async function generateCopilotDraft(angleHint) {
     if (!ui.copilot || !ui.copilot.open || !C) return;
+    if (XC && ui.copilot.templateId === XC.STYLE_ID) return generateCoarseDraft({ angleHint: !!angleHint });
     const cp = ui.copilot;
     const lang = V.resolveLang(settings && settings.lang);
     const dna = C.extractDna((acct && acct.posts) || [], Date.now());
@@ -3186,6 +3400,10 @@
       const cnt = rootShadow.querySelector('.cp-p-cnt');
       const maxLen = C && C.MAX_PERSONA_LEN ? C.MAX_PERSONA_LEN : 2000;
       if (cnt) cnt.textContent = `${t.value.length}/${maxLen}`;
+    } else if (t.classList.contains('cp-coarse-rev-inp')) {
+      if (ui.copilot.coarse) ui.copilot.coarse.revInput = t.value;
+      const revBtn = rootShadow.querySelector('[data-act="coarse-revise"][data-v="custom"]');
+      if (revBtn) revBtn.disabled = !t.value.trim() || ui.copilot.loading;
     } else if (t.classList.contains('cp-quick-voice-inp')) {
       ui.copilot.quickVoiceDraft = t.value;
       ui.copilot.quickVoiceError = '';
@@ -3345,6 +3563,10 @@
       } else if (t && t.classList && t.classList.contains('cp-idea-inp') && (ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
         ev.preventDefault();
         generateCopilotDraft(false);
+      } else if (t && t.classList && t.classList.contains('cp-coarse-rev-inp') && !ev.isComposing && ev.key === 'Enter') {
+        ev.preventDefault();
+        const btn = copilotShadow.querySelector('[data-act="coarse-revise"][data-v="custom"]');
+        if (btn && !btn.disabled) btn.click();
       } else if (t && t.classList && t.classList.contains('cp-quick-voice-inp') && ev.key === 'Enter') {
         ev.preventDefault();
         const btn = copilotShadow.querySelector('[data-act="copilot-quick-voice-submit"]');
@@ -3544,7 +3766,7 @@
       copilotLastPersona = parts.personaHtml;
       personaSlot.innerHTML = parts.personaHtml;
     }
-    if (mainSlot && parts.mainHtml !== copilotLastMain && !(activeEl && activeEl.classList && activeEl.classList.contains('cp-text'))) {
+    if (mainSlot && parts.mainHtml !== copilotLastMain && !(activeEl && activeEl.classList && (activeEl.classList.contains('cp-text') || activeEl.classList.contains('cp-coarse-rev-inp')))) {
       const prevCar = mainSlot.querySelector('.cp-carousel');
       const keepLeft = prevCar ? prevCar.scrollLeft : 0;
       const keepTop = prevCar ? prevCar.scrollTop : 0;
@@ -5361,9 +5583,10 @@
       if (!ui.copilot || !v || ui.copilot.templateId === v) return;
       cacheCurrentCopilotDraft();
       ui.copilot.templateId = v;
-      tryRestoreCachedDraft();
+      if (!tryRestoreCachedDraft()) syncCoarseAfterTplSwitch(ui.copilot);
       const isReply = ui.copilot.mode === 'reply' || Boolean(ui.copilot.source && ui.copilot.source.isReply);
-      if (v !== 'voice_native') {
+      // 粗鄙流不保存为默认写稿风格（规范：不设为强制默认）
+      if (v !== 'voice_native' && !(XC && v === XC.STYLE_ID)) {
         settings = await S.saveSettings(isReply ? { copilotReplyTemplate: v } : { copilotTemplate: v });
       }
       renderCopilotUi();
@@ -5400,6 +5623,65 @@
       if (rootScope === copilotShadow) return;
     } else if (act === 'xcos-open-options') {
       xcosCall('openOptions');
+      return;
+    } else if (act === 'coarse-opt') {
+      const cp = ui.copilot;
+      if (!cp || !XC || cp.loading) return;
+      const co = ensureCoarseState(cp);
+      co.opts = XC.setOption(co.opts, b.dataset.k, v);
+      renderCopilotUi();
+      return;
+    } else if (act === 'coarse-angle') {
+      const cp = ui.copilot;
+      if (!cp || !XC || !cp.coarse || cp.loading || !cp.coarse.result) return;
+      const a = (cp.coarse.result.angles || [])[Number(v)];
+      if (!a) return;
+      generateCoarseDraft({ selectedAngle: a.rationale ? `${a.title}：${a.rationale}` : a.title });
+      return;
+    } else if (act === 'coarse-angles-back') {
+      const cp = ui.copilot;
+      if (!cp || !XC || !cp.coarse || cp.loading || !cp.coarse.anglesResult) return;
+      cacheCurrentCopilotDraft();
+      const back = cp.coarse.anglesResult;
+      cp.coarse.anglesResult = null;
+      cp.coarse.opts = XC.setOption(cp.coarse.opts, 'mode', 'angles');
+      cp.coarse.genKey = XC.optionsKey(cp.coarse.opts);
+      applyCoarseResult(cp, back);
+      cp.fillNote = '';
+      cp.fillNoteKind = '';
+      renderCopilotUi();
+      return;
+    } else if (act === 'coarse-revise') {
+      const cp = ui.copilot;
+      if (!cp || !XC || !cp.coarse || cp.loading || cp.publishing) return;
+      const preset = XC.REVISIONS.find((r) => r.id === v);
+      const instr = v === 'custom' ? String(cp.coarse.revInput || '').trim() : (preset ? preset.instruction : '');
+      if (!instr) return;
+      generateCoarseDraft({ revision: instr });
+      return;
+    } else if (act === 'coarse-fallback') {
+      // 只切回常规风格：常规写稿的发送范围不同（含风格样本与小精灵设定），由用户看过说明后再点「开始写稿」
+      const cp = ui.copilot;
+      if (!cp || !XC || cp.loading) return;
+      cacheCurrentCopilotDraft();
+      cp.templateId = defaultNormalTemplate(cp);
+      if (!tryRestoreCachedDraft()) {
+        cp.generatedTemplateId = '';
+        cp.drafts = [];
+        cp.angles = [];
+        cp.text = '';
+        cp.error = '';
+        cp.fillNote = '';
+        cp.fillNoteKind = '';
+      }
+      renderCopilotUi();
+      return;
+    } else if (act === 'coarse-force') {
+      const cp = ui.copilot;
+      if (!cp || !XC || cp.loading) return;
+      const co = ensureCoarseState(cp);
+      co.opts = XC.setOption(co.opts, 'style', 'coarse_satire');
+      generateCoarseDraft({});
       return;
     } else if (act === 'copilot-regen') {
       const normIdea = C && typeof C.normalizeIdea === 'function'
@@ -5588,6 +5870,7 @@
             sourceHandle: src.authorHandle || '',
             sourceId: src.id || '',
             voiceHandle: ui.copilot.voiceHandle || '',
+            styleMeta: coarseAdoptMeta(textToFill),
           }, Date.now());
         });
       }

@@ -888,6 +888,17 @@
       impressions: null,
       impV: null,
     };
+    // X Creator OS：可选的写作风格记录（如粗鄙流的强度、适配分、角度、提示词版本），只保留简单值
+    const sm = meta && meta.styleMeta;
+    if (sm && typeof sm === 'object' && !Array.isArray(sm)) {
+      const clean = {};
+      for (const k of Object.keys(sm).slice(0, 16)) {
+        const val = sm[k];
+        if (val === null || typeof val === 'boolean' || (typeof val === 'number' && Number.isFinite(val))) clean[k] = val;
+        else if (typeof val === 'string') clean[k] = val.slice(0, 120);
+      }
+      entry.styleMeta = clean;
+    }
     cp.adopted.unshift(entry);
     if (cp.adopted.length > 50) cp.adopted = cp.adopted.slice(0, 50);
     return entry;

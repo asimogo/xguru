@@ -19,6 +19,7 @@
   const C = XP.copilot;
   const SAFE = XP.safety;
   const XD = XP.xcosDraft;
+  const XC = XP.xcosCoarse;
   if (!TM || !ST || !CJ || !DL || !XS || !XV || !SAFE || typeof chrome === 'undefined' || !chrome.storage) return;
 
   const store = XS.createStore(chrome.storage.local);
@@ -644,6 +645,33 @@
     return { ok: true, text, model: res.model || '', channel: res.channel === 'chatgpt' ? 'chatgpt' : 'api' };
   }
 
+  /**
+   * 粗鄙流（docs/COARSE_SATIRE_SPEC.md）：只经 X Creator OS 的 AI 设置生成，用户在写稿面板点击后才调用。
+   * req 见 xcos-coarse.js normalizeRequest；返回 { ok, result, model, channel } 或 { ok: false, code, error }。结果只是草稿，不触发任何 X 操作。
+   */
+  async function coarseGenerate(req) {
+    if (!extensionAlive()) return staleResult();
+    if (!XC) return { ok: false, code: 'unavailable', error: '粗鄙流模块未加载，请刷新页面后重试' };
+    if (!enabled()) return { ok: false, code: 'disabled', error: 'X Creator OS 已关闭，粗鄙流无法生成。可在扩展设置页打开总开关后刷新页面。' };
+    const task = req && req.task === 'reply' ? 'reply' : 'original';
+    const bad = XC.requestError(req);
+    if (bad) return { ok: false, code: 'bad_request', error: bad };
+    const ready = aiReadiness(await refreshAiStatus(true));
+    if (!ready.ready) return { ok: false, code: ready.stale ? 'context_invalidated' : 'not_ready', error: ready.reason };
+    if (ready.mode === 'manual') return { ok: false, code: 'manual_mode', error: XC.sendScopeText({ id: 'xcos', mode: 'manual', aiEnabled: true }, task) };
+    const messages = XC.buildMessages(req, { handle, strategy });
+    const res = await sendMessage({ type: 'xcos:ai-chat', requestId: makeRequestId(), messages, maxTokens: XC.MAX_TOKENS });
+    if (!res || !res.ok) return { ok: false, code: (res && res.code) || 'error', error: XD.errorText(res) };
+    const text = String(res.text || '');
+    if (!text.trim()) return { ok: false, code: 'empty', error: res.finishReason === 'length' ? 'AI 输出被截断，没有得到结果：推理型模型可能把输出额度用在了内部推理上，可调低推理强度或换用非推理型模型' : 'AI 没有返回内容，请重试' };
+    const parsed = XC.parseResult(text, req);
+    if (!parsed.ok) {
+      return { ok: false, code: 'invalid_result', error: res.finishReason === 'length' ? `${parsed.error}（输出被截断：可调低推理强度，或改用「最佳单稿」）` : parsed.error };
+    }
+    const model = String(res.model || '');
+    return { ok: true, result: Object.assign(parsed.result, { model }), model, channel: res.channel === 'chatgpt' ? 'chatgpt' : 'api' };
+  }
+
   function draftFromAngle(tweetId, idx) {
     const facts = currentFactsFor(tweetId) || (panel && panel.lastFacts);
     const ev2 = facts && strategy ? evaluationFor(facts, screenFor(facts, Date.now())) : null;
@@ -981,6 +1009,7 @@
     wantsTargets,
     onRouteChange,
     aiGenerate,
+    coarseGenerate,
     openOptions: () => sendMessage({ type: 'xcos:open-options' }),
   };
   root.XP = Object.assign(root.XP || {}, { creatorOs: api });

@@ -1717,6 +1717,158 @@
     return `<div class="cp-xcos-note${warn ? ' warn' : ''}" data-xcos-engine="${esc(eng.mode)}"><b>${esc(L('AI 引擎：', 'AI engine: '))}${esc(eng.label)}</b><span>${esc(XD.sendScopeText(eng, kind, extra))}</span></div>`;
   }
 
+  /* ---------- X Creator OS · 粗鄙流（docs/COARSE_SATIRE_SPEC.md）：写稿面板里的风格卡片、选项、结果与迭代 ---------- */
+
+  function coarseApi() {
+    return root.XP && root.XP.xcosCoarse;
+  }
+
+  function renderCoarseChip(on) {
+    const XC = coarseApi();
+    const t = XC.TEMPLATE;
+    const lb = LANG === 'en' ? t.en : t.zh;
+    const tip = LANG === 'en' ? t.descEn : t.descZh;
+    return `<button type="button" class="cp-tpl coarse${on ? ' on' : ''}" data-act="copilot-tpl" data-v="${esc(t.id)}" aria-pressed="${on ? 'true' : 'false'}" title="${esc(tip)}"><span class="cp-tpl-ic cp-tpl-coarse-ic" aria-hidden="true">粗</span><span class="cp-tpl-lb">${esc(lb)}</span></button>`;
+  }
+
+  /** 风格（粗鄙流 / 自动判断）、强度（自动 / L1–L5）、输出模式、语言；改动后出现「重新生成」提示，不自动调用 */
+  function renderCoarseOptions(opts, busy) {
+    const XC = coarseApi();
+    const dis = busy ? ' disabled' : '';
+    const seg = (key, label, items, cur) => `<div class="cp-co-seg" role="group" aria-label="${esc(label)}"><span class="cp-co-k">${esc(label)}</span>${items.map(([val, lb, tip]) => {
+      const on = String(cur) === String(val);
+      return `<button type="button" class="cp-co-opt${on ? ' on' : ''}" data-act="coarse-opt" data-k="${key}" data-v="${esc(String(val))}" aria-pressed="${on ? 'true' : 'false'}" title="${esc(tip)}"${dis}>${esc(lb)}</button>`;
+    }).join('')}</div>`;
+    return `<div class="cp-coarse-opts">
+      ${seg('style', L('风格', 'Style'), [
+        ['coarse_satire', L('粗鄙流', 'Coarse'), L('显式选择粗鄙流：灾难、伤亡、技术教程、商务公告等不适用场景仍会退回常规', 'Use Coarse Satire; unsuitable topics still fall back')],
+        ['auto', L('自动判断', 'Auto'), L('先按 0–6 分判定适配度：适合才用粗鄙流，不适合建议常规风格', 'Score topic fit 0–6 first; suggest a normal style if unsuitable')],
+      ], opts.style)}
+      ${seg('intensity', L('强度', 'Level'), [
+        ['auto', L('自动', 'Auto'), L('按题材决定：常规适配题材优先 L3，专业主题适度降低，不适合则退出', 'Decided by topic; L3 by default')],
+        ...XC.LEVELS.map((n) => [n, `L${n}`, `L${n} ${XC.LEVEL_LABELS[n]}：${XC.LEVEL_DESC[n]}`]),
+      ], opts.intensity)}
+      ${seg('mode', L('输出', 'Output'), [
+        ['draft', L('最佳单稿', 'Best draft'), L('只写一条最好的', 'One best draft')],
+        ['angles', L('分析角度', 'Angles'), L('只给 3–5 个角度和推荐理由，选定后再写稿', '3–5 angles first; draft after you pick one')],
+        ['variants', L('多版本', 'Variants'), L('2–4 个在角度或强度上不同的版本', '2–4 distinct versions')],
+      ], opts.mode)}
+      ${seg('lang', L('语言', 'Lang'), [
+        ['zh-Hant', '繁體', L('默认繁体中文；思路方向里写明其他语言时以你为准', 'Traditional Chinese (default)')],
+        ['zh-Hans', '简体', L('简体中文', 'Simplified Chinese')],
+      ], opts.lang)}
+    </div>`;
+  }
+
+  function coarseHeadline(o) {
+    const at = o.author ? ` @${String(o.author).replace(/^@+/, '')}` : '';
+    if (o.isPreGen) {
+      return o.isReplyMode
+        ? L(`用粗鄙流回复${at}：先判断题材是否适合，再按强度起草`, `Coarse Satire reply${at}: checks fit first, then drafts`)
+        : L('粗鄙流：先判断题材是否适合，再按强度起草；不适合会建议改用常规风格', 'Coarse Satire: checks topic fit first; suggests a normal style if unsuitable');
+    }
+    if (o.loading) return o.opts && o.opts.mode === 'angles' ? L('正在分析切入角度：', 'Finding angles:') : L('正在按粗鄙流规范起草：', 'Drafting in Coarse Satire:');
+    const res = o.res;
+    if (!res) return '';
+    if (res.appliedStyle === 'normal') return L('这条不建议用粗鄙流：', 'Coarse Satire not recommended here:');
+    if (!o.hasItems && Array.isArray(res.angles) && res.angles.length) return L('可以从这几个角度切入，选一个直接写稿：', 'Pick an angle to draft:');
+    if (Array.isArray(res.variants) && res.variants.length) return L(`粗鄙流 ${res.variants.length} 个版本，待你审核：`, `${res.variants.length} Coarse Satire versions for review:`);
+    return L(`粗鄙流草稿${res.intensity ? ` · L${res.intensity}` : ''}，待你审核：`, `Coarse Satire draft${res.intensity ? ` · L${res.intensity}` : ''} for review:`);
+  }
+
+  function coarseCardTag(i, total, label) {
+    const base = total > 1 ? L(`版本 ${i + 1}`, `Version ${i + 1}`) : L('粗鄙流', 'Coarse');
+    return label ? `${base} · ${label}` : base;
+  }
+
+  function coarsePills(res, withIntensity) {
+    const XC = coarseApi();
+    const fit = res.suitabilityScore != null ? `${res.suitabilityScore}/6` : '—';
+    const pills = [
+      `<span class="cp-co-pill" title="${esc(L('规范 §2.3 的 0–6 分适配判定，由模型给出，只是启发式', 'Fit score 0–6 by the model; heuristic'))}">${esc(L(`适配 ${fit} · ${XC.suitabilityText(res.suitabilityScore)}`, `Fit ${fit}`))}</span>`,
+    ];
+    if (res.recommendedStyle) pills.push(`<span class="cp-co-pill">${esc(L(`建议：${res.recommendedStyle === 'coarse_satire' ? '粗鄙流' : '常规表达'}`, `Suggests: ${res.recommendedStyle === 'coarse_satire' ? 'Coarse' : 'Normal'}`))}</span>`);
+    if (withIntensity && res.intensity) pills.push(`<span class="cp-co-pill">${esc(L(`实际强度 L${res.intensity}`, `Level L${res.intensity}`))}</span>`);
+    if (res.qualityScore != null) pills.push(`<span class="cp-co-pill" title="${esc(L('模型按规范 100 分量表的自评，只是启发式，不代表流量预测', 'Self-rated by the model; heuristic, not a traffic forecast'))}">${esc(L(`质量自评 ${res.qualityScore}/100`, `Self-rated ${res.qualityScore}/100`))}</span>`);
+    pills.push(`<span class="cp-co-pill ver" title="${esc(L('提示词版本', 'Prompt version'))}">${esc(res.promptVersion || XC.PROMPT_VERSION)}</span>`);
+    return pills.join('');
+  }
+
+  function coarseFacts(res) {
+    const notes = Array.isArray(res.factCheckNotes) ? res.factCheckNotes : [];
+    if (!notes.length) return '';
+    return `<div class="cp-co-facts"><b>${esc(L('待核实（发布前请自行核对）', 'Check before posting'))}</b><ul>${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div>`;
+  }
+
+  /** 草稿下方的分析元数据：与正文分开显示，不会填入 X */
+  function renderCoarseMeta(res) {
+    const single = !(Array.isArray(res.variants) && res.variants.length);
+    return `<div class="cp-co-meta" data-coarse-meta="1">
+      <div class="cp-co-pills">${coarsePills(res, single)}</div>
+      <div class="cp-co-sep">${esc(L('以上评分与说明只在这里显示，不会填入 X', 'Scores and notes stay here and are never filled into X'))}</div>
+      ${res.fallbackReason ? `<div class="cp-co-why">${esc(res.fallbackReason)}</div>` : ''}
+      ${coarseFacts(res)}
+    </div>`;
+  }
+
+  /** 在当前选中的草稿（含你的修改）上迭代：保留观点与场景，增强反差与幽默 */
+  function renderCoarseRevise(co, busy) {
+    const XC = coarseApi();
+    const dis = busy ? ' disabled' : '';
+    const revVal = String((co && co.revInput) || '');
+    return `<div class="cp-co-rev">
+      <div class="cp-co-rev-chips"><span class="cp-co-k">${esc(L('在当前稿上迭代', 'Iterate'))}</span>${XC.REVISIONS.map((r) => `<button type="button" class="cp-co-opt" data-act="coarse-revise" data-v="${esc(r.id)}" title="${esc(L('保留原稿观点与场景，增强意外联想、反差与讽刺精度，不只是加脏话', 'Keeps the point; sharpens contrast'))}"${dis}>${esc(r.zh)}</button>`).join('')}</div>
+      <div class="cp-co-rev-row">
+        <input type="text" class="cp-coarse-rev-inp" maxlength="${XC.LIMITS.revision}" value="${esc(revVal)}" placeholder="${esc(L('其他修改要求，如：换成职场视角、结尾再狠一点', 'Other edits, e.g. sharper ending'))}">
+        <button type="button" class="chip-xs" data-act="coarse-revise" data-v="custom"${busy || !revVal.trim() ? ' disabled' : ''}>${esc(L('按要求改', 'Revise'))}</button>
+      </div>
+      ${co && co.anglesResult ? `<button type="button" class="cp-mute-act cp-co-back" data-act="coarse-angles-back"${dis}>${esc(L('← 回到角度列表', '← Back to angles'))}</button>` : ''}
+    </div>`;
+  }
+
+  /** 不适合粗鄙流：说明原因；可改用常规风格生成，自动判断时也可显式选择粗鄙流（不适用场景仍会退回） */
+  function renderCoarseFallback(res, opts) {
+    return `<div class="cp-co-fallback" role="status">
+      <div class="cp-co-fb-t">${esc(L('不建议用粗鄙流', 'Coarse Satire not recommended'))}</div>
+      <div class="cp-co-fb-r">${esc(res.fallbackReason || '')}</div>
+      <div class="cp-co-pills">${coarsePills(res, false)}</div>
+      ${coarseFacts(res)}
+      <div class="cp-co-fb-acts">
+        ${opts && opts.style === 'auto' ? `<button type="button" class="chip-xs" data-act="coarse-force" title="${esc(L('灾难、伤亡、技术教程、商务公告等不适用场景仍会退回常规', 'Unsuitable topics still fall back'))}">${esc(L('仍按粗鄙流写', 'Use Coarse anyway'))}</button>` : ''}
+        <button type="button" class="chip-xs pri" data-act="coarse-fallback" title="${esc(L('切回常规写稿风格；常规写稿的发送范围见生成按钮旁的说明，点「开始写稿」才生成', 'Switch back to a normal style; nothing is sent until you start drafting'))}">${esc(L('改用常规风格', 'Use a normal style'))}</button>
+      </div>
+    </div>`;
+  }
+
+  function renderCoarseAngles(res, busy) {
+    const norm = (x) => String(x || '').replace(/\s+/g, '').toLowerCase();
+    const pick = norm(res.selectedAngle);
+    const dis = busy ? ' disabled' : '';
+    return `<div class="cp-co-angles">
+      ${res.angles.map((a, i) => {
+        const t = norm(a.title);
+        const rec = Boolean(pick && t && (t === pick || pick.includes(t) || t.includes(pick)));
+        return `<div class="cp-co-angle${rec ? ' rec' : ''}">
+          <div class="cp-co-a-h"><span class="cp-co-a-n">${i + 1}</span><span class="cp-co-a-t">${esc(a.title)}</span>${rec ? `<span class="cp-co-a-rec">${esc(L('推荐', 'Pick'))}</span>` : ''}</div>
+          ${a.rationale ? `<div class="cp-co-a-r">${esc(a.rationale)}</div>` : ''}
+          <div class="cp-co-a-act"><button type="button" class="chip-xs pri" data-act="coarse-angle" data-v="${i}"${dis}>${esc(L('用这个角度写', 'Draft this'))}</button></div>
+        </div>`;
+      }).join('')}
+    </div>
+    <div class="cp-co-meta"><div class="cp-co-pills">${coarsePills(res, false)}</div>${coarseFacts(res)}</div>`;
+  }
+
+  /** 粗鄙流只经 X Creator OS 的 AI 设置生成：在生成按钮旁写明引擎与发送范围 */
+  function renderCoarseEngineNote(isReply) {
+    const XC = coarseApi();
+    if (!XC) return '';
+    const eng = XC.currentEngine(root.XP.safety);
+    const on = eng.id === 'xcos';
+    const warn = !on || eng.mode === 'manual' || !eng.aiEnabled;
+    const label = on ? eng.label : L('X Creator OS（未开启）', 'X Creator OS (off)');
+    return `<div class="cp-xcos-note${warn ? ' warn' : ''}" data-xcos-engine="${esc(on ? eng.mode : 'off')}" data-xcos-coarse="1"><b>${esc(L('AI 引擎：', 'AI engine: '))}${esc(label)}</b><span>${esc(XC.sendScopeText(eng, isReply ? 'reply' : 'original'))}</span></div>`;
+  }
+
   function renderCopilotGrokQuotaNotice(m) {
     if (!m || !m.settings) return '';
     const provider = m.settings.aiProvider === 'openai-compatible'
@@ -3159,7 +3311,16 @@
     const activeTplObj = (C && typeof C.getTemplate === 'function')
       ? C.getTemplate(activeTpl, modeKey)
       : tpls.find((t) => t.id === activeTpl);
-    const activeTplLabel = activeTplObj ? (LANG === 'en' ? activeTplObj.en : activeTplObj.zh) : activeTpl;
+    const XC = root.XP && root.XP.xcosCoarse;
+    const isCoarse = Boolean(XC && activeTpl === XC.STYLE_ID);
+    const coarseChipShown = Boolean(XC && (isCoarse || XC.isAvailable(root.XP.safety)));
+    const co = isCoarse ? (cp.coarse || XC.initialState()) : null;
+    const coOpts = co ? XC.normalizeOptions(co.opts) : null;
+    const coarseGen = Boolean(isCoarse && cp.generatedTemplateId === XC.STYLE_ID);
+    const coRes = coarseGen && co ? co.result : null;
+    const activeTplLabel = isCoarse
+      ? (LANG === 'en' ? XC.TEMPLATE.en : XC.TEMPLATE.zh)
+      : (activeTplObj ? (LANG === 'en' ? activeTplObj.en : activeTplObj.zh) : activeTpl);
     const drafts = Array.isArray(cp.drafts) ? cp.drafts : [];
     const items = drafts.length ? drafts : (cp.text ? [cp.text] : []);
     const angles = Array.isArray(cp.angles) ? cp.angles : [];
@@ -3184,13 +3345,14 @@
       if (parts.length >= 2) cachedVoiceSet.add(parts[1]);
     }
     const pendingVoiceSwitch = Boolean(
-      cp.generatedTemplateId &&
+      cp.generatedTemplateId && !coarseGen &&
       String(cp.generatedVoiceHandle || '').toLowerCase() !== String(activeVoiceHandle || '').toLowerCase()
     );
     const pendingTplSwitch = Boolean(cp.generatedTemplateId && cp.generatedTemplateId !== activeTpl);
     const pendingTopicChange = Boolean(needTopic && cp.generatedTemplateId && normalizeTopicFn(topicVal) !== normalizeTopicFn(cp.generatedTopic));
     const pendingIdeaChange = Boolean(cp.generatedTemplateId && normalizeIdeaFn(ideaVal) !== normalizeIdeaFn(cp.generatedIdea));
-    const pendingParamsChange = pendingVoiceSwitch || pendingTplSwitch || pendingTopicChange || pendingIdeaChange;
+    const pendingCoarseOpts = Boolean(coarseGen && co && co.genKey && co.genKey !== XC.optionsKey(coOpts));
+    const pendingParamsChange = pendingVoiceSwitch || pendingTplSwitch || pendingTopicChange || pendingIdeaChange || pendingCoarseOpts;
 
     let headline;
     if (isPreGen) {
@@ -3265,6 +3427,11 @@
           : L(`结合你的历史爆款风格，基于 @${src.authorHandle || ''} 这条草拟好了：`, `Drafted in your voice based on @${src.authorHandle || ''}'s post:`));
     }
 
+    if (isCoarse && (isPreGen || cp.loading || coarseGen)) {
+      const coHead = coarseHeadline({ isPreGen, loading: cp.loading, res: coRes, opts: coOpts, isReplyMode, author: src.authorHandle || '', hasItems: items.length > 0 });
+      if (coHead) headline = coHead;
+    }
+
     const threadCtxList = isReplyMode && Array.isArray(src.threadContext) ? src.threadContext : [];
     const parentCtx = threadCtxList.length ? threadCtxList[0] : null;
     const parentText = parentCtx
@@ -3332,10 +3499,10 @@
         : `<span class="cp-tpl-ic cp-tpl-native-ic fb" aria-hidden="true">${ICONS.sparkle}</span>`;
       const nativeCard = `<button type="button" class="cp-tpl native${nativeOn ? ' on' : ''}" data-act="copilot-tpl" data-v="${nativeTpl.id}" aria-pressed="${nativeOn ? 'true' : 'false'}" title="${esc(nativeTip)}">${nativeAva}<span class="cp-tpl-lb">${esc(nativeLb)}</span></button>`;
       const otherCards = tpls.map(buildTplCard).join('');
-      tplRowHtml = `<div class="cp-tpl-voice-row" role="group" aria-label="${esc(L('选择写作风格', 'Choose writing style'))}">${nativeCard}${otherCards}</div>`;
+      tplRowHtml = `<div class="cp-tpl-voice-row" role="group" aria-label="${esc(L('选择写作风格', 'Choose writing style'))}">${nativeCard}${otherCards}${coarseChipShown ? renderCoarseChip(isCoarse) : ''}</div>`;
     } else {
       const tplCards = tpls.map(buildTplCard).join('');
-      tplRowHtml = `<div class="cp-tpl-row" role="group" aria-label="${esc(isReplyMode ? L('选择回复风格', 'Choose reply style') : L('选择写作风格', 'Choose writing style'))}">${tplCards}</div>`;
+      tplRowHtml = `<div class="cp-tpl-row${coarseChipShown ? ' has-coarse' : ''}" role="group" aria-label="${esc(isReplyMode ? L('选择回复风格', 'Choose reply style') : L('选择写作风格', 'Choose writing style'))}">${tplCards}${coarseChipShown ? renderCoarseChip(isCoarse) : ''}</div>`;
     }
 
     let pendingBarText = '';
@@ -3346,6 +3513,8 @@
       pendingBarText = L(`已选「${activeTplLabel}」，点击重新生成`, `"${activeTplLabel}" selected — regenerate`);
     } else if (pendingTopicChange) {
       pendingBarText = L('创作选题已更新，点击重新生成', 'Topic updated — regenerate');
+    } else if (pendingCoarseOpts && !pendingIdeaChange) {
+      pendingBarText = L('粗鄙流设置已更新，点击重新生成', 'Coarse Satire options changed — regenerate');
     } else {
       pendingBarText = isReplyMode
         ? L('回复思路已更新，点击重新生成', 'Reply angle updated — regenerate')
@@ -3362,7 +3531,11 @@
     if (isPreGen) {
       bodyHtml = '';
     } else if (cp.loading) {
-      const loadingCopy = cp.voiceSyncing && activeVoiceBm
+      const loadingCopy = isCoarse
+        ? (isReplyMode && cp.contextLoading
+          ? L('正在读取原帖上下文…', 'Fetching original post context…')
+          : (coOpts.mode === 'angles' ? L('正在分析切入角度…', 'Finding angles…') : L('正在按粗鄙流规范判断题材并起草…', 'Checking fit & drafting…')))
+        : cp.voiceSyncing && activeVoiceBm
         ? L(`正在拉取 ${activeVoiceName} 近期推文…`, `Fetching ${activeVoiceName}'s posts…`)
         : (isReplyMode && cp.contextLoading
           ? L('正在读取原帖上下文…', 'Fetching original post context…')
@@ -3381,20 +3554,25 @@
         <div>${esc(cp.error)}</div>
         <div class="cp-err-acts">
           ${cp.needWarmup ? `<a class="chip-xs pri" href="https://x.com/i/grok" target="_blank" rel="noopener">${L('打开一次 Grok', 'Open Grok once')}</a>` : ''}
-          ${activeVoiceBm ? `<button type="button" class="chip-xs" data-act="copilot-voice" data-v="">${L('切回我的风格', 'Switch to My Voice')}</button>` : ''}
-          ${xcosEngineFor(m.settings) && xcosEngineFor(m.settings).id === 'xcos'
+          ${activeVoiceBm && !isCoarse ? `<button type="button" class="chip-xs" data-act="copilot-voice" data-v="">${L('切回我的风格', 'Switch to My Voice')}</button>` : ''}
+          ${isCoarse || (xcosEngineFor(m.settings) && xcosEngineFor(m.settings).id === 'xcos')
             ? `<button type="button" class="chip-xs" data-act="xcos-open-options">${L('打开扩展设置', 'Open settings')}</button>`
             : `<button type="button" class="chip-xs" data-act="settings">${L('切到自定义 API', 'Use Custom API')}</button>`}
           <button type="button" class="chip-xs" data-act="copilot-regen">${L('重试', 'Retry')}</button>
         </div>
       </div>`;
+    } else if (coRes && !items.length && (coRes.appliedStyle === 'normal' || (Array.isArray(coRes.angles) && coRes.angles.length))) {
+      bodyHtml = `${coRes.appliedStyle === 'normal' ? renderCoarseFallback(coRes, coOpts) : renderCoarseAngles(coRes, cp.loading)}
+        ${cp.fillNote ? `<div class="cp-note${cp.fillNoteKind === 'err' ? ' err' : ''}">${esc(cp.fillNote)}</div>` : ''}`;
     } else {
       const cardsHtml = items.map((txt, i) => {
         const on = i === draftIdx;
         const angleText = String(angles[i] || '').trim();
-        const tag = angleText
-          ? L(`方向 ${i + 1} · ${angleText}`, `Angle ${i + 1} · ${angleText}`)
-          : L(`方向 ${i + 1}`, `Angle ${i + 1}`);
+        const tag = coRes
+          ? coarseCardTag(i, items.length, angleText)
+          : (angleText
+            ? L(`方向 ${i + 1} · ${angleText}`, `Angle ${i + 1} · ${angleText}`)
+            : L(`方向 ${i + 1}`, `Angle ${i + 1}`));
         const cardRows = isReplyMode ? estimateReplyRows(txt) : 9;
         const cardPh = isReplyMode
           ? L('可在这里直接微调回复…', 'Edit reply before sending…')
@@ -3426,7 +3604,8 @@
       const carouselCls = isReplyMode ? 'cp-carousel stack' : `cp-carousel${items.length > 1 ? ' multi' : ''}`;
       bodyHtml = `<div class="${carouselCls}">${cardsHtml}</div>
         ${metaHtml}
-        ${cp.fillNote ? `<div class="cp-note${cp.fillNoteKind === 'err' ? ' err' : ''}">${esc(cp.fillNote)}</div>` : ''}`;
+        ${cp.fillNote ? `<div class="cp-note${cp.fillNoteKind === 'err' ? ' err' : ''}">${esc(cp.fillNote)}</div>` : ''}
+        ${coRes && items.length ? `${renderCoarseMeta(coRes)}${renderCoarseRevise(co, Boolean(cp.loading || cp.publishing))}` : ''}`;
     }
 
     const maxLen = C && C.MAX_PERSONA_LEN ? C.MAX_PERSONA_LEN : 2000;
@@ -3467,7 +3646,11 @@
     const maxIdeaLen = C && C.MAX_IDEA_LEN ? C.MAX_IDEA_LEN : 500;
     const ideaLbl = isReplyMode ? L('回复思路方向', 'Reply direction') : L('创作思路方向', 'Your direction');
     const ideaBadge = `<span class="cp-idea-opt">${L('选填', 'Optional')}</span>`;
-    const ideaPh = isReplyMode
+    const ideaPh = isCoarse
+      ? (isReplyMode
+        ? L('想从什么角度回、要不要简体或其他语言？留空则先判断题材，再写一条', 'Angle or language for your reply; leave blank to check fit and draft one')
+        : L('写一句你的观点、切入角度或语言要求；留空则先判断题材，再写一条', 'Your take, angle or language; leave blank to check fit and draft one'))
+      : isReplyMode
       ? L('想幽默接梗、补充细节还是引导互动？写一句话或留空直接生成 3 条…', 'Share the point or vibe for your reply, or leave blank for 3 options…')
       : (isFreeWrite
         ? L('补充切入角度、亲身经历或重点观点；留空则按默认直接生成 3 个版本…', 'Optional angle, story, or key points; leave blank to auto-draft 3 angles…')
@@ -3488,9 +3671,13 @@
       ${srcPreviewHtml}
       ${voiceSectionHtml}
       ${tplRowHtml}
+      ${isCoarse ? renderCoarseOptions(coOpts, Boolean(cp.loading)) : ''}
       ${pendingBar}`;
-    const personaHtml = `${personaBar}${personaDrawer}`;
-    const startBtnLabel = isReplyMode ? L('✨ 生成回复', '✨ Draft replies') : L('✨ 开始写稿', '✨ Start drafting');
+    // 粗鄙流不发送「小精灵设定」，选中时不显示设定入口
+    const personaHtml = isCoarse ? '' : `${personaBar}${personaDrawer}`;
+    const startBtnLabel = isCoarse && coOpts.mode === 'angles'
+      ? L('✨ 分析角度', '✨ Find angles')
+      : (isReplyMode ? L('✨ 生成回复', '✨ Draft replies') : L('✨ 开始写稿', '✨ Start drafting'));
     const startDisabled = needTopic && !normalizeTopicFn(topicVal) ? ' disabled' : '';
     const fillBtnLabel = isReplyMode ? L('填入回复', 'Fill reply') : L('填入到 X', 'Fill in X');
     const pubBtnLabel = cp.publishing
@@ -3546,7 +3733,8 @@
           <span class="cp-cc-foil" aria-hidden="true"></span>
         </div>`
       : '';
-    const mainHtml = `${bodyHtml}${renderCopilotGrokQuotaNotice(m)}${renderCopilotXcosEngineNote(m, isReplyMode ? 'reply' : 'post')}${footHtml}`;
+    const engineNoteHtml = isCoarse ? renderCoarseEngineNote(isReplyMode) : `${renderCopilotGrokQuotaNotice(m)}${renderCopilotXcosEngineNote(m, isReplyMode ? 'reply' : 'post')}`;
+    const mainHtml = `${bodyHtml}${engineNoteHtml}${footHtml}`;
     return { headHtml, ideaHtml, personaHtml, mainHtml, isCasting: Boolean(cp.loading), castCardHtml, hasVoiceCard: Boolean(activeVoiceBm) };
   }
 

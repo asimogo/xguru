@@ -322,7 +322,7 @@ test('扩展重新加载后：面板只提示刷新页面；页内控制器停�
 
 test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式：上游引擎被关闭时改走 X Creator OS 网关，只在用户点击时调用，不自动填入或发布', () => {
   const main = read('src', 'content', 'main.js');
-  assert.match(main, /xcosDraft: XD \} = window\.XP;/);
+  assert.match(main, /xcosDraft: XD, xcosCoarse: XC \} = window\.XP;/);
   assert.match(main, /sharedAiBrain\.registerProvider\('xcos', \{[\s\S]*?xcosCall\('aiGenerate', prompt, o\)/);
   const route = main.slice(main.indexOf('function callCopilotAi('), main.indexOf('function cacheCurrentCopilotDraft('));
   assert.match(route, /XD\.currentEngine\(settings, SAFE\)/);
@@ -395,10 +395,10 @@ test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式�
   const dfa = cos.slice(cos.indexOf('function draftFromAngle('), cos.indexOf('function cancel('));
   assert.match(dfa, /h\.openDraft\(src, o\)/);
   assert.match(cos, /act === 'draft-angle'\) draftFromAngle\(id, Number\(btn\.dataset\.idx\)\)/);
-  assert.match(cos, /aiGenerate,\n\s+openOptions: \(\) => sendMessage\(\{ type: 'xcos:open-options' \}\)/);
+  assert.match(cos, /aiGenerate,\n\s+coarseGenerate,\n\s+openOptions: \(\) => sendMessage\(\{ type: 'xcos:open-options' \}\)/);
 
   const view = read('src', 'content', 'view.js');
-  assert.match(view, /\$\{renderCopilotXcosEngineNote\(m, isReplyMode \? 'reply' : 'post'\)\}\$\{footHtml\}/, '引擎与发送范围显示在生成按钮旁');
+  assert.match(view, /const engineNoteHtml = isCoarse \? renderCoarseEngineNote\(isReplyMode\) : `\$\{renderCopilotGrokQuotaNotice\(m\)\}\$\{renderCopilotXcosEngineNote\(m, isReplyMode \? 'reply' : 'post'\)\}`;\n\s+const mainHtml = `\$\{bodyHtml\}\$\{engineNoteHtml\}\$\{footHtml\}`;/, '引擎与发送范围显示在生成按钮旁（粗鄙流显示自己的发送范围）');
   assert.match(view, /XD\.sendScopeText\(eng, kind, extra\)/);
   assert.match(view, /cp\.awaitStart && !bdItems\.length && !cp\.error\) \{\n\s+mainHtml = `\$\{renderCopilotXcosEngineNote\(m, 'breakdown'\)\}/, '拆解开始前显示引擎与发送范围');
   assert.match(view, /data-act="copilot-breakdown-start"/);

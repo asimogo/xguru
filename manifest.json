@@ -104,6 +104,7 @@
         "src/core/decision-log.js",
         "src/core/xcos-store.js",
         "src/core/xcos-draft.js",
+        "src/core/xcos-coarse.js",
         "src/core/reply-guard.js",
         "src/core/store.js",
         "src/core/log.js",
