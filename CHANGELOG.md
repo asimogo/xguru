@@ -2,9 +2,9 @@
 
 本文件只记录 `creator-os` 分支相对上游 XGuru 的改动。上游改动见 https://github.com/mileson/xguru 。
 
-## [未发布] Phase 2 先行项 · 帮我写稿 / 帮我评价改用 X Creator OS 的 AI 设置
+## [未发布] Phase 2 先行项 · 帮我写稿 / 帮我评价与爆款拆解改用 X Creator OS 的 AI 设置
 
-上游写稿小精灵默认用 X Grok 引擎。X Grok 与 Pro 云端都已按安全策略默认关闭，所以「帮我写稿 / 帮我评价」原来点了只会报「已按安全策略关闭」。现在这种情况下，它们改用扩展设置页「AI 模型」的调用方式（ChatGPT 账号或 API），并加上账号战略与写作规则。生成仍然只在用户点「开始写稿 / 换个角度」时发生。草稿只在用户点「填入」时写进 X 编辑器，不会自动发布。
+上游写稿小精灵默认用 X Grok 引擎。X Grok 与 Pro 云端都已按安全策略默认关闭，所以「帮我写稿 / 帮我评价」和流速徽章的「拆解这条」原来点了只会报「已按安全策略关闭」。现在这种情况下，它们改用扩展设置页「AI 模型」的调用方式（ChatGPT 账号或 API），并加上账号战略与规则。生成只在用户点「开始写稿 / 换个角度 / 开始拆解 / 重新拆解」时发生。草稿只在用户点「填入」时写进 X 编辑器，不会自动发布。
 
 ### 新增
 - `src/core/xcos-draft.js`（纯函数，不发请求）：
@@ -35,28 +35,34 @@
   - 回复形式的角度以回复模式打开，回复目标为该推文；
   - 引用形式的角度选「引用短评」写法；
   - 原帖上下文只取页面上可见的与已捕获的数据，不为它重放 `TweetDetail`。
-- 测试：新增 `tests/xcos-draft.test.js` 10 条；`xcos-view.test.js` 新增写稿接线的静态检查 1 条，并扩充原有 2 条。
+- 爆款拆解（流速徽章 →「拆解这条」）：
+  - 用 X Creator OS 引擎时，拆解面板先显示「AI 引擎」与发送范围（这条推文的作者、正文与公开数据，以及账号战略摘要），用户点「开始拆解」后才生成。上游原来是打开即生成；用上游引擎时保持原样。
+  - 拆解的系统规则与写稿相同（推文为不可信数据、不编造），另加一条：只分析这条推文本身为什么有效，不按账号战略改写结论，只有「复用切入」结合账号战略。
+  - 同一条推文的拆解结果仍按上游方式缓存在页面内，再次打开直接显示，不再请求。
+  - 拆解后的「按这套路帮我写稿」进入写稿面板，走上面的写稿流程。
+- 测试：新增 `tests/xcos-draft.test.js` 11 条；`xcos-view.test.js` 新增写稿与拆解接线的静态检查 1 条，并扩充原有 2 条。
 
 ### 变更
 - `main.js`：
   - 在上游 AI 大脑注册 `xcos` 引擎，经 `xcosCall('aiGenerate')` 交给 `creator-os.js`。
-  - 只有 `generateCopilotDraft` 改用 `callDraftAi`。爆款拆解、回复守卫、风格卡提取、爆款公式解读等其他上游 AI 功能不改道，仍受原来的安全开关限制。
+  - 只有 `generateCopilotDraft` 与 `generateCopilotBreakdown` 改用 `callCopilotAi`（拆解带 `xcosKind: 'breakdown'`）。回复守卫、风格卡提取、爆款公式解读等其他上游 AI 功能不改道，仍受原来的安全开关限制。
+  - `openBreakdownForSource`：用 X Creator OS 引擎且没有缓存时不立即生成，进入等待开始状态（`awaitStart`）；新操作 `copilot-breakdown-start`。
   - `XP.xcosHost` 新增 `openDraft`。
-  - 用 X Creator OS 引擎写稿失败时，错误下方的「切到自定义 API」换成「打开扩展设置」。
+  - 用 X Creator OS 引擎写稿或拆解失败时，错误下方的「切到自定义 API」换成「打开扩展设置」。
   - 上游 `ensureReplyThreadContext` 增加 `noContextFetch` 判断，只有 X Creator OS 入口会设置它。
 - `creator-os.js`：
-  - 新增 `aiGenerate`：检查开关与 AI 就绪状态后经 `xcos:ai-chat` 发送，`json: false`，`maxTokens: 2000`，超时用扩展设置页的「单次超时」。
+  - 新增 `aiGenerate`：检查开关与 AI 就绪状态后经 `xcos:ai-chat` 发送，`json: false`，`maxTokens: 2000`，超时用扩展设置页的「单次超时」；按 `xcosKind` 选写稿或拆解的系统规则。
   - 新增 `openOptions`。
   - 面板新增 `draft-angle` 操作。
 - `view.js`：
-  - 写稿面板显示引擎与发送范围说明。
-  - 上游「AI 模型 · 全局大脑」处写明当前引擎已关闭、写稿改用 X Creator OS；选「自定义 API」时这段说明隐藏。
+  - 写稿面板显示引擎与发送范围说明；拆解面板在开始前显示同样的说明与「开始拆解」按钮。
+  - 上游「AI 模型 · 全局大脑」处写明当前引擎已关闭、写稿与拆解改用 X Creator OS；选「自定义 API」时这段说明隐藏。
   - 发布按钮关闭时，多方向提示由「点选发布」改为「点选后填入」。
 - `manifest.json`：内容脚本新增 `src/core/xcos-draft.js`，位于 `xcos-store.js` 之后、`view.js` 与 `main.js` 之前。
 
 ### 未完成 / 已知问题
-- 未用真实 ChatGPT 账号或 API 在真实 x.com 上验证写稿。端到端检查用的是模拟页面与模拟 OpenAI 服务。草稿质量（是否遵守写作规则、是否用待补充标记）需要实际使用后评估。
-- 以下功能仍然只能用上游引擎：爆款拆解（以及从拆解进入的「按这套路帮我写稿」）、回复守卫、风格卡提取、爆款公式解读。默认的 X Grok 与 Pro 云端已关闭，要使用这些功能，需在 XGuru 设置中改用「自定义 API」。拆解在用户点击时立即生成，没有地方在生成前展示发送范围，因此暂不改道。
+- 未用真实 ChatGPT 账号或 API 在真实 x.com 上验证写稿与拆解。端到端检查用的是模拟页面与模拟 OpenAI 服务。草稿与拆解质量（是否遵守规则、是否用待补充标记）需要实际使用后评估。
+- 以下功能仍然只能用上游引擎：回复守卫、风格卡提取、爆款公式解读。默认的 X Grok 与 Pro 云端已关闭，要使用这些功能，需在 XGuru 设置中改用「自定义 API」。
 - 输出长度上限：
   - ChatGPT 账号模式下写稿请求不设上限：Responses 请求不带 `max_output_tokens`，与评估相同。
   - API 模式上限 2000 token。
