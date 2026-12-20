@@ -2024,6 +2024,20 @@ b { font-weight: 700; }
 .wrap.dark .cp-draft-card.on .cp-dc-pick {
   background: rgba(0,186,124,.18); border-color: rgba(0,186,124,.38); color: #34d399;
 }
+/* X Creator OS：推荐标记、推荐理由与「适合什么情况」（各最多两行，悬停看全文） */
+.cp-dc-rec {
+  flex: none; margin-left: auto; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 700;
+  background: rgba(255,173,31,.14); color: #b86e00; border: 1px solid rgba(255,173,31,.4); cursor: help;
+}
+.wrap.dark .cp-dc-rec { background: rgba(255,173,31,.18); color: #ffc457; border-color: rgba(255,173,31,.45); }
+.cp-dc-notes { display: flex; flex-direction: column; gap: 2px; margin: 0 0 4px; }
+.cp-dc-why, .cp-dc-fit {
+  font-size: 10.5px; line-height: 1.4; color: var(--mute);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.cp-dc-why { color: #b86e00; }
+.wrap.dark .cp-dc-why { color: #ffc457; }
+.cp-dc-why b, .cp-dc-fit b { font-weight: 700; margin-right: 4px; }
 .cp-text {
   width: 100%; height: 188px; box-sizing: border-box; padding: 2px 10px 2px 2px; border-radius: 6px;
   border: 0; background: transparent; color: var(--fg);

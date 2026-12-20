@@ -176,7 +176,7 @@ test('粗鄙流：语言默认「跟随原推」，按 X Creator OS 判断的语
   const meta = XC.adoptMeta(r.result, {});
   assert.equal(meta.lang, 'auto');
   assert.equal(meta.outputLang, 'en');
-  assert.equal(meta.promptVersion, 'coarse_satire@3.0.2');
+  assert.equal(meta.promptVersion, 'coarse_satire@3.0.3');
 });
 
 test('写稿面板：思路方向旁显示输出语言（转义）；粗鄙流的语言选项有「跟随原推」', () => {
@@ -204,7 +204,7 @@ test('接线：只在 X Creator OS 开启时按原推语言写；巡检单条重
   const cop = read('src/core/copilot.js');
   assert.match(main, /function xcosWritingOn\(\) \{\n\s+return Boolean\(XD && typeof XD\.outputLanguage === 'function' && SAFE && typeof SAFE\.isLoaded === 'function' && SAFE\.isLoaded\(\) && SAFE\.getConfig\(\)\.enabled\);/);
   assert.match(main, /function writingLanguageFor\(source, isReply\) \{\n\s+if \(!xcosWritingOn\(\)\) return null;/);
-  assert.match(main, /const outLang = copilotWritingLanguage\(cp\);\n\s+const prompt = C\.buildDraftPrompt\(\{[\s\S]*?outputLang: outLang \? XD\.promptLanguage\(outLang, lang\) : null,\n\s+\}\);/);
+  assert.match(main, /const outLang = copilotWritingLanguage\(cp\);\n[\s\S]{0,200}?const prompt = C\.buildDraftPrompt\(\{[\s\S]*?outputLang: outLang \? XD\.promptLanguage\(outLang, lang\) : null,\n[\s\S]{0,40}?\}\);/);
   assert.match(main, /followCommentLanguage: xcosWritingOn\(\),/);
   assert.match(main, /outputLang: opts\.lang === 'auto' \? copilotWritingLanguage\(cp\) : null,/);
   assert.match(main, /if \(showCopilot\) ui\.copilot\.outLang = copilotOutLangView\(ui\.copilot\);/);

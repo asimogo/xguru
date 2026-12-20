@@ -1599,6 +1599,46 @@
     return out ? XD.outputLanguageLabel(out, V.resolveLang(settings && settings.lang)) : null;
   }
 
+  /* ---------- X Creator OS · 写稿方向推荐：每个方向一句「适合什么情况」，推荐一条并附理由；只是建议，不预测流量 ---------- */
+
+  /** parseDraftResponse / draftsFromResult 的推荐 → 面板状态 { pick, reason, fits }；没有任何推荐信息时为 null */
+  function copilotRecFrom(parsed, n) {
+    if (!parsed) return null;
+    const count = Number(n) || 0;
+    const pick = Number.isInteger(parsed.pick) && parsed.pick >= 0 && parsed.pick < count ? parsed.pick : -1;
+    const fits = Array.isArray(parsed.fits) ? parsed.fits.slice(0, count).map((f) => String(f || '').trim()) : [];
+    const reason = pick >= 0 ? String(parsed.pickReason || '').trim() : '';
+    if (pick < 0 && !fits.some(Boolean)) return null;
+    return { pick, reason, fits };
+  }
+
+  /** 生成完成后切到推荐的那条；用户在生成过程中点选或修改过就不切 */
+  function applyCopilotPick(cp) {
+    if (!cp || !cp.rec || cp.rec.pick < 0 || cp.userEdited || cp.userPicked) return;
+    const list = Array.isArray(cp.drafts) ? cp.drafts : [];
+    if (!list[cp.rec.pick]) return;
+    cp.draftIdx = cp.rec.pick;
+    cp.text = list[cp.rec.pick];
+    cp.revealPick = true;
+  }
+
+  /** 自动切到推荐的那条后，把它滚进可见范围（只滚卡片列表，不滚页面） */
+  function revealCopilotPick(cw) {
+    const cp = ui.copilot;
+    if (!cp || !cp.revealPick) return;
+    cp.revealPick = false;
+    const car = cw && cw.querySelector('.cp-bubble .cp-carousel');
+    const card = car && car.querySelectorAll('.cp-draft-card')[Number(cp.draftIdx) || 0];
+    if (!card || typeof card.getBoundingClientRect !== 'function') return;
+    const cr = car.getBoundingClientRect();
+    const kr = card.getBoundingClientRect();
+    if (car.classList.contains('stack')) {
+      if (kr.top < cr.top || kr.bottom > cr.bottom) car.scrollTop += kr.top - cr.top - 2;
+    } else {
+      car.scrollLeft += kr.left - cr.left - 2;
+    }
+  }
+
   function cacheCurrentCopilotDraft() {
     const cp = ui.copilot;
     if (!cp || !C || !cp.generatedTemplateId) return;
@@ -1617,6 +1657,7 @@
       drafts: list.slice(),
       angles: Array.isArray(cp.angles) ? cp.angles.slice() : [],
       reason: cp.reason || '',
+      rec: cp.rec ? { pick: cp.rec.pick, reason: cp.rec.reason, fits: cp.rec.fits.slice() } : null,
       draftIdx: Number(cp.draftIdx) || 0,
       text: String(list[Number(cp.draftIdx) || 0] || cp.text || ''),
       generatedTemplateId: cp.generatedTemplateId,
@@ -1646,6 +1687,7 @@
     cp.draftIdx = Math.max(0, Math.min(hit.drafts.length - 1, Number(hit.draftIdx) || 0));
     cp.text = hit.drafts[cp.draftIdx] || hit.text || hit.drafts[0];
     cp.reason = hit.reason || '';
+    cp.rec = hit.rec ? { pick: hit.rec.pick, reason: hit.rec.reason, fits: hit.rec.fits.slice() } : null;
     cp.generatedTemplateId = hit.generatedTemplateId;
     cp.generatedVoiceHandle = hit.generatedVoiceHandle || '';
     cp.generatedIdea = hit.generatedIdea || '';
@@ -1687,6 +1729,9 @@
     cp.text = d.drafts[0] || '';
     cp.reason = '';
     cp.error = '';
+    /* 多版本：模型推荐的那版标「推荐」，并切过去（粗鄙流一次给全，生成中没有可点选的卡片） */
+    cp.rec = copilotRecFrom(d, d.drafts.length);
+    applyCopilotPick(cp);
   }
 
   /**
@@ -1759,7 +1804,7 @@
     if (revision && !currentText) return;
     const snapshot = (revision || selectedAngle) && co.result ? {
       result: co.result, opts: Object.assign({}, co.opts), genKey: co.genKey, resultFor: co.resultFor, anglesResult: co.anglesResult,
-      drafts: list.slice(), angles: Array.isArray(cp.angles) ? cp.angles.slice() : [], draftIdx: cp.draftIdx, text: cp.text,
+      drafts: list.slice(), angles: Array.isArray(cp.angles) ? cp.angles.slice() : [], rec: cp.rec || null, draftIdx: cp.draftIdx, text: cp.text,
       generatedTemplateId: cp.generatedTemplateId, generatedIdea: cp.generatedIdea, generatedTopic: cp.generatedTopic, generatedVoiceHandle: cp.generatedVoiceHandle,
     } : null;
     if (revision || selectedAngle) co.opts = XC.setOption(co.opts, 'mode', 'draft');
@@ -1775,9 +1820,11 @@
     cp.fillNoteKind = '';
     cp.publishing = false;
     cp.userEdited = false;
+    cp.userPicked = false;
     cp.text = '';
     cp.drafts = [];
     cp.angles = [];
+    cp.rec = null;
     cp.draftIdx = 0;
     cp.reason = '';
     renderCopilotUi();
@@ -1831,6 +1878,7 @@
         co.result = snapshot.result;
         cp.drafts = snapshot.drafts;
         cp.angles = snapshot.angles;
+        cp.rec = snapshot.rec;
         cp.draftIdx = snapshot.draftIdx;
         cp.text = snapshot.text;
         cp.generatedTemplateId = snapshot.generatedTemplateId;
@@ -2312,9 +2360,11 @@
     cp.fillNoteKind = '';
     cp.publishing = false;
     cp.userEdited = false;
+    cp.userPicked = false;
     cp.text = '';
     cp.drafts = [];
     cp.angles = [];
+    cp.rec = null;
     cp.draftIdx = 0;
     cp.reason = '';
     renderCopilotUi();
@@ -2374,6 +2424,8 @@
     cp.generatedTopic = topicClean;
 
     const outLang = copilotWritingLanguage(cp);
+    /* X Creator OS 开启时：每个方向附「适合什么情况」，并推荐一条（关闭时与上游相同，不要求、不显示） */
+    const recOn = xcosWritingOn();
     const prompt = C.buildDraftPrompt({
       sourceTweet: cp.source,
       dna,
@@ -2387,6 +2439,7 @@
       topic: topicClean,
       customPrompt: (settings && settings.copilotPersona) || '',
       outputLang: outLang ? XD.promptLanguage(outLang, lang) : null,
+      recommend: recOn,
     });
 
     const res = await callCopilotAi(prompt, {
@@ -2398,6 +2451,7 @@
         if (parsed.drafts.length) {
           ui.copilot.drafts = parsed.drafts;
           ui.copilot.angles = parsed.angles || [];
+          ui.copilot.rec = recOn ? copilotRecFrom(parsed, parsed.drafts.length) : null;
           const keepIdx = Math.max(0, Math.min(parsed.drafts.length - 1, Number(ui.copilot.draftIdx) || 0));
           ui.copilot.draftIdx = keepIdx;
           ui.copilot.text = parsed.drafts[keepIdx] || parsed.drafts[0];
@@ -2420,9 +2474,11 @@
         if (parsed.reason) ui.copilot.reason = parsed.reason;
         ui.copilot.drafts = parsed.drafts;
         ui.copilot.angles = parsed.angles || [];
+        ui.copilot.rec = recOn ? copilotRecFrom(parsed, parsed.drafts.length) : null;
         const keepIdx = Math.max(0, Math.min(parsed.drafts.length - 1, Number(ui.copilot.draftIdx) || 0));
         ui.copilot.draftIdx = keepIdx;
         if (!ui.copilot.userEdited) ui.copilot.text = parsed.drafts[keepIdx] || parsed.drafts[0];
+        applyCopilotPick(ui.copilot);
         cacheCurrentCopilotDraft();
       }
     }
@@ -3624,6 +3680,8 @@
       const t = ev.target;
       if (t && t.classList && t.classList.contains('cp-text') && t.dataset && t.dataset.draftIdx != null) {
         const idx = Number(t.dataset.draftIdx);
+        /* 点进某条草稿也算用户自己选过：生成完成时不再自动切到推荐的那条 */
+        if (Number.isFinite(idx) && ui.copilot) ui.copilot.userPicked = true;
         if (Number.isFinite(idx) && ui.copilot && ui.copilot.draftIdx !== idx) {
           selectCopilotDraft(copilotShadow, idx, false);
         }
@@ -3764,6 +3822,7 @@
       positionCopilotPortal();
       syncCopilotWaves();
       syncCopilotMascot();
+      revealCopilotPick(cw);
       requestAnimationFrame(() => {
         const b = cw.querySelector('.cp-bubble');
         if (b) b.classList.add('positioned');
@@ -3816,6 +3875,7 @@
           if (keepTop > 0) nextCar.scrollTop = keepTop;
         }
       }
+      revealCopilotPick(cw);
     }
     const cardSlot = existingBubble.querySelector('.cp-cast-card');
     if (cardSlot) {
@@ -5661,6 +5721,7 @@
       if (!ui.copilot) return;
       const rootScope = copilotWrap && copilotWrap.contains(b) ? copilotShadow : shadow;
       ui.copilot.userEdited = false;
+      ui.copilot.userPicked = true;
       selectCopilotDraft(rootScope, Number(v), act === 'copilot-pick');
       if (rootScope === copilotShadow) return;
     } else if (act === 'xcos-note-toggle') {

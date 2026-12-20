@@ -252,7 +252,89 @@
     return lines;
   }
 
+  /**
+   * X Creator OS：生成的几个方向各附一句「适合什么情况」，并在最后推荐最建议用的一条（opts.recommend 为真时）。
+   * 推荐依据是本次请求里实际有的条件（原推 / 评论、选题、思路方向、写法模板、小精灵设定、写作分身），只是建议，不预测流量。
+   * 放在提示词最后、输出格式之后，不影响正文内容与小精灵设定的优先级。
+   */
+  function buildRecommendLines(o, ctx) {
+    const c = ctx || {};
+    const isReply = Boolean(c.isReply);
+    const tpl = c.tpl || {};
+    const voice = c.voice;
+    const zh = [];
+    const en = [];
+    if (isReply) {
+      zh.push('要回复的评论与原帖上下文');
+      en.push('the comment and its original post');
+    } else if (!c.isFreeWrite) {
+      zh.push('参考原推');
+      en.push('the source post');
+    }
+    if (c.userTopic || (c.isFreeWrite && c.userIdea)) {
+      zh.push('创作选题');
+      en.push("the creator's topic");
+    }
+    if (c.userIdea && !(c.isFreeWrite && !c.userTopic)) {
+      zh.push(isReply ? '创作者给出的回复思路' : '创作者给出的思路方向');
+      en.push(isReply ? "the creator's reply direction" : "the creator's direction");
+    }
+    if (tpl.zh) {
+      zh.push(`所选${isReply ? '回复风格' : '写法模板'}「${tpl.zh}」`);
+      en.push(`the chosen ${isReply ? 'reply style' : 'template'} "${tpl.en || tpl.zh}"`);
+    }
+    if (c.customPrompt) {
+      zh.push('小精灵设定');
+      en.push("the creator's spirit instructions");
+    }
+    if (voice && voice.handle) {
+      zh.push(`写作分身 @${voice.handle} 的风格`);
+      en.push(`@${voice.handle}'s voice`);
+    }
+    const what = isReply ? { zh: '回复', en: 'reply' } : { zh: '草稿', en: 'draft' };
+    if (c.lang === 'en') {
+      return [
+        '[Per-angle notes and pick (for the creator to choose; do not change the content or style of the ' + what.en + 's)]',
+        `1. Under each \`ANGLE:\` line add one line \`FIT: <one sentence: in what situation or for what intent this ${what.en} works best>\`, then the code block.`,
+        `2. After all 3, end with a single line \`PICK: <1-3> | <one-sentence reason>\`: the ${what.en} that best fits ${en.join(', ') || 'the brief above'}.`,
+        '3. The reason only says why it fits those best. Do not predict or invent reach, impressions or engagement, and do not give scores or stars.',
+        `4. Write the FIT and PICK notes in English: they are for the creator, not part of the ${what.en} (the ${what.en} language follows the rules above).`,
+      ];
+    }
+    return [
+      `【每个方向的适用说明与推荐（给创作者挑选时参考，不影响${what.zh}正文的内容与风格）】`,
+      `1. 每条的 \`ANGLE:\` 行下面再加一行 \`FIT: <一句话：这条${what.zh}适合什么情况、什么意图时用>\`，然后才是代码块。`,
+      `2. 3 条都写完后，最后单独一行输出 \`PICK: <序号 1-3> | <一句话推荐理由>\`：结合本次的${zh.join('、') || '上述要求'}，选出最建议用的一条。`,
+      '3. 理由只说为什么这条最贴合上述条件；不要预测或编造流量、曝光、互动，不要打分或打星。',
+      `4. FIT 与 PICK 的说明用中文写：这是给创作者看的，不是${what.zh}正文（正文用什么语言按上面的要求）。`,
+    ];
+  }
+
   function buildDraftPrompt(opts) {
+    const base = buildDraftPromptBody(opts);
+    const o = opts || {};
+    if (!o.recommend) return base;
+    const src = o.sourceTweet || {};
+    const isReply = o.mode === 'reply' || Boolean(src.isReply);
+    const lang = o.lang === 'en' ? 'en' : 'zh';
+    const out = o.outputLang && o.outputLang.id && o.outputLang.rule ? o.outputLang : null;
+    const userIdea = normalizeIdea(o.idea != null ? o.idea : o.userIdea);
+    const userTopic = normalizeTopic(o.topic);
+    const isFreeWrite = !isReply && (Boolean(o.freeWrite) || !String(pickSourceText(src, lang, Boolean(out)) || '').trim());
+    const lines = buildRecommendLines(o, {
+      lang,
+      isReply,
+      isFreeWrite,
+      userIdea,
+      userTopic,
+      tpl: getTemplate(o.templateId, isReply ? 'reply' : 'post'),
+      customPrompt: normalizePersona(o.customPrompt != null ? o.customPrompt : o.personaPrompt),
+      voice: o.voice && o.voice.mode === 'benchmark' && o.voice.handle ? o.voice : null,
+    });
+    return `${base}\n\n${lines.join('\n')}`;
+  }
+
+  function buildDraftPromptBody(opts) {
     const o = opts || {};
     const src = o.sourceTweet || {};
     const isReply = o.mode === 'reply' || Boolean(src.isReply);
@@ -572,10 +654,37 @@
     return '';
   }
 
-  /** 解析流式或完整 AI 返回，提取 WHY 理由、方向标签与草稿列表 */
+  /** X Creator OS 推荐：代码块前的 `FIT:` 行（这条适合什么情况），与 extractAngleLabel 一样只看紧挨代码块的前缀 */
+  function extractFitNote(prefixText) {
+    const lines = String(prefixText || '').split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      const m = line.match(/^(?:[-*#>\s]*)(?:FIT|适合|適合)\s*[:：]\s*(.+)$/i);
+      if (m) return m[1].replace(/^[*`"“「【]+|[*`"”」】]+$/g, '').trim().slice(0, 120);
+      if (/^```/.test(line)) break;
+    }
+    return '';
+  }
+
+  /** X Creator OS 推荐：代码块之外的 `PICK: <序号> | <理由>`；序号按模型输出的第几条计（从 1 开始），找不到时为 0 */
+  function extractPick(text) {
+    const outside = String(text || '').replace(/```[\s\S]*?(?:```|$)/g, '\n');
+    const m = outside.match(/^[ \t>*#-]*PICK\s*[:：]\s*[#第]?\s*(\d+)\s*(?:条|條|号|號)?\s*(?:[|｜:：,，、;；—–-]+\s*(.*))?$/mi);
+    if (!m) return { no: 0, reason: '' };
+    const no = Number(m[1]);
+    const reason = String(m[2] || '').replace(/^[*`"“「【]+|[*`"”」】]+$/g, '').trim().slice(0, 200);
+    return { no: Number.isInteger(no) && no >= 1 ? no : 0, reason };
+  }
+
+  /**
+   * 解析流式或完整 AI 返回，提取 WHY 理由、方向标签与草稿列表。
+   * X Creator OS 推荐（提示词带 FIT / PICK 时）另返回 fits（每条的适用说明）、pick（推荐的下标，没有为 -1）与 pickReason；
+   * PICK 的序号按模型输出的第几条换算成去重、过滤后的下标，对不上就不推荐。
+   */
   function parseDraftResponse(rawText) {
     const text = String(rawText || '').trim();
-    if (!text) return { reason: '', drafts: [], angles: [] };
+    if (!text) return { reason: '', drafts: [], angles: [], fits: [], pick: -1, pickReason: '' };
 
     let reason = '';
     const whyMatch = text.match(/^\s*WHY[:：]\s*(.+)$/m);
@@ -583,13 +692,19 @@
 
     const drafts = [];
     const angles = [];
+    const fits = [];
+    const nos = [];
     const seen = new Set();
-    const pushDraft = (val, angle) => {
+    let no = 0;
+    const pushDraft = (val, angle, fit) => {
+      no += 1;
       const clean = String(val || '').replace(/^\s*WHY[:：].*\n?/i, '').trim();
       if (clean.length < 8 || clean.length > 2000 || seen.has(clean)) return;
       seen.add(clean);
       drafts.push(clean);
       angles.push(String(angle || '').trim());
+      fits.push(String(fit || '').trim());
+      nos.push(no);
     };
 
     const blockRe = /```(?:[\w-]+)?\s*([\s\S]*?)```/g;
@@ -597,7 +712,7 @@
     let m;
     while ((m = blockRe.exec(text))) {
       const prefix = text.slice(lastEnd, m.index);
-      pushDraft(m[1], extractAngleLabel(prefix));
+      pushDraft(m[1], extractAngleLabel(prefix), extractFitNote(prefix));
       lastEnd = blockRe.lastIndex;
     }
 
@@ -609,13 +724,13 @@
         const prefix = rest.slice(0, openIdx);
         const tail = rest.slice(openIdx).replace(/^```(?:[\w-]+)?\s*/, '').trim();
         if (!tail.includes('```') && tail.length >= (drafts.length ? 12 : 16)) {
-          pushDraft(tail, extractAngleLabel(prefix));
+          pushDraft(tail, extractAngleLabel(prefix), extractFitNote(prefix));
         }
       }
     }
 
     if (!drafts.length) {
-      const stripped = text.replace(/^\s*WHY[:：].*$/gm, '').trim();
+      const stripped = text.replace(/^\s*WHY[:：].*$/gm, '').replace(/^[ \t>*#-]*(?:PICK|FIT)\s*[:：].*$/gim, '').trim();
       const numbered = stripped.split(/\n+(?=\s*(?:\d+[.)]|[-*])\s+)/)
         .map((s) => s.replace(/^\s*(?:\d+[.)]|[-*])\s+/, '').trim())
         .filter((s) => s.length >= 12);
@@ -623,7 +738,16 @@
       else if (stripped.length >= 12) pushDraft(stripped, '');
     }
 
-    return { reason, drafts: drafts.slice(0, 3), angles: angles.slice(0, 3) };
+    const picked = extractPick(text);
+    const pick = picked.no ? nos.slice(0, 3).indexOf(picked.no) : -1;
+    return {
+      reason,
+      drafts: drafts.slice(0, 3),
+      angles: angles.slice(0, 3),
+      fits: fits.slice(0, 3),
+      pick,
+      pickReason: pick >= 0 ? picked.reason : '',
+    };
   }
 
   function todayKey(now, tz) {

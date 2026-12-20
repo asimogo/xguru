@@ -15,10 +15,10 @@
   const STYLE_ID = 'coarse_satire';
   const SPEC_VERSION = '3.0';
   /**
-   * 提示词版本：3.0 规范 + 按账号改写身份（ROLE_SWAPS，.1）+ 语言默认跟随原推（.2）；
+   * 提示词版本：3.0 规范 + 按账号改写身份（ROLE_SWAPS，.1）+ 语言默认跟随原推（.2）+ 多版本附适用说明与推荐（.3）；
    * 提示词文字变化时递增末位，便于按版本对照效果
    */
-  const PROMPT_VERSION = `${STYLE_ID}@${SPEC_VERSION}.2`;
+  const PROMPT_VERSION = `${STYLE_ID}@${SPEC_VERSION}.3`;
   /** 多版本模式最多 4 条、每条可到 400 字，JSON 外壳另占一些；网关上限 4000 */
   const MAX_TOKENS = 3000;
 
@@ -79,6 +79,7 @@
   const LIMITS = Object.freeze({
     source: 1500, thread: 600, threadItems: 3, topic: 120, idea: 500, angle: 300, draft: 1500, revision: 200,
     draftOut: 2000, angleTitle: 120, angleWhy: 400, notes: 5, note: 300, reason: 400, variantsMax: 5, anglesMin: 3, anglesMax: 5,
+    fit: 120, recommendReason: 200,
   });
 
   /** 本地关键词初筛：只作为提示交给模型判断（可能误报），不替代模型对不适用场景的判断 */
@@ -309,7 +310,9 @@
     ' "selectedAngle": "本稿所用的角度（分析角度模式下填推荐的角度标题）",',
     ' "draft": "可直接发布的正文（只在最佳单稿模式）",',
     ' "angles": [{"title": "角度", "rationale": "简要理由"}]（只在分析角度模式）,',
-    ' "variants": [{"text": "正文", "intensity": 1 到 5 的整数, "angle": "角度"}]（只在多版本模式）,',
+    ' "variants": [{"text": "正文", "intensity": 1 到 5 的整数, "angle": "角度", "fit": "一句话：这版适合什么情况用"}]（只在多版本模式）,',
+    ' "recommendedVariant": 最建议用的那版的序号，从 1 开始的整数（只在多版本模式）,',
+    ' "recommendReason": "一句话推荐理由（只在多版本模式；不是流量预测）",',
     ' "qualityScore": 0 到 100 的整数（按内部 100 分量表自评，只是启发式，不是流量预测）,',
     ' "factCheckNotes": ["需要核实的说法或传言；没有就给空数组"],',
     ' "fallbackReason": "退回常规风格或降低强度的原因；没有就给空字符串"}',
@@ -354,6 +357,8 @@
       lines.push(`【输出模式】分析角度：只列 3–5 个${isReply ? '回复' : '切入'}角度和简要理由，在 selectedAngle 填推荐的那个角度的标题；不要写成稿（不给 draft，不给 variants），等创作者选定角度。`);
     } else if (r.mode === 'variants') {
       lines.push('【输出模式】多版本：给 2–4 个在角度或强度上真正不同的版本（variants），不是换几个同义词；不给 draft。');
+      const basis = [isReply ? '要回复的推文' : (r.source.text ? '参考原推' : ''), r.topic ? '创作选题' : '', r.idea ? '创作者的思路方向' : '', '所选的风格与强度'].filter(Boolean).join('、');
+      lines.push(`【版本说明与推荐】每个版本在 fit 里用一句话写这版适合什么情况、什么意图时用；在 recommendedVariant 填最建议用的那版的序号（从 1 开始），recommendReason 用一句话说明为什么：结合${basis}。只是建议，不要预测流量、曝光或互动，不要打分或打星。fit 与 recommendReason 是给创作者看的说明，用中文写。`);
     } else {
       lines.push(`【输出模式】最佳单稿：只写一条最好的${isReply ? '回复' : '推文'}（draft）。`);
     }
@@ -478,7 +483,11 @@
             vi = n;
           }
           const angle = v.angle == null ? '' : (typeof v.angle === 'string' ? clip(v.angle, LIMITS.angleTitle) : '');
-          variants.push(vi === undefined ? { text: vText, angle } : { text: vText, intensity: vi, angle });
+          const item = vi === undefined ? { text: vText, angle } : { text: vText, intensity: vi, angle };
+          /* 适用说明是辅助信息：不是字符串就不显示，不因此拒绝整个结果 */
+          const fit = typeof v.fit === 'string' ? clip(v.fit, LIMITS.fit) : '';
+          if (fit) item.fit = fit;
+          variants.push(item);
         });
       }
     }
@@ -508,6 +517,8 @@
       draft: '',
       angles: [],
       variants: [],
+      recommendedVariant: null,
+      recommendReason: '',
       qualityScore: qualityScore === undefined ? null : qualityScore,
       factCheckNotes,
       fallbackReason: fallbackReasonRaw,
@@ -528,6 +539,12 @@
         return fail('没有给出任何版本');
       }
       base.variants = variants.slice(0, LIMITS.variantsMax);
+      /* 推荐是辅助信息：序号缺失、不是整数或超出版本数时不推荐，不拒绝整个结果 */
+      const recRaw = typeof obj.recommendedVariant === 'string' && obj.recommendedVariant.trim() !== '' ? Number(obj.recommendedVariant) : obj.recommendedVariant;
+      if (typeof recRaw === 'number' && Number.isInteger(recRaw) && recRaw >= 1 && recRaw <= base.variants.length) {
+        base.recommendedVariant = recRaw;
+        base.recommendReason = typeof obj.recommendReason === 'string' ? clip(obj.recommendReason, LIMITS.recommendReason) : '';
+      }
       return { ok: true, result: base };
     }
     const draft = draftRaw || (variants[0] && variants[0].text) || '';
@@ -536,14 +553,22 @@
     return { ok: true, result: base };
   }
 
-  /** 结果 → 写稿面板的草稿卡片（正文）与卡片标签；退回常规与分析角度模式没有正文 */
+  /**
+   * 结果 → 写稿面板的草稿卡片（正文）与卡片标签；退回常规与分析角度模式没有正文。
+   * 多版本另给 fits（每版的适用说明）、pick（推荐那版的下标，没有为 -1）与 pickReason，与常规写稿的 parseDraftResponse 同名
+   */
   function draftsFromResult(result) {
     const res = result || {};
     if (res.appliedStyle !== 'coarse_satire') return { drafts: [], labels: [] };
     if (Array.isArray(res.variants) && res.variants.length) {
+      const no = Number(res.recommendedVariant);
+      const pick = Number.isInteger(no) && no >= 1 && no <= res.variants.length ? no - 1 : -1;
       return {
         drafts: res.variants.map((v) => v.text),
         labels: res.variants.map((v) => [v.intensity ? `L${v.intensity}` : '', v.angle || ''].filter(Boolean).join(' · ')),
+        fits: res.variants.map((v) => String(v.fit || '')),
+        pick,
+        pickReason: pick >= 0 ? String(res.recommendReason || '') : '',
       };
     }
     if (res.draft) {

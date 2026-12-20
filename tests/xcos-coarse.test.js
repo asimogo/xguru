@@ -37,7 +37,7 @@ test('粗鄙流提示词：原创版与回复版逐字取自规范文档，示�
   assert.equal(XC.PROMPT_ORIGINAL, block('ORIGINAL'));
   assert.equal(XC.PROMPT_REPLY, block('REPLY'));
   assert.equal(XC.STYLE_ID, 'coarse_satire');
-  assert.equal(XC.PROMPT_VERSION, 'coarse_satire@3.0.2');
+  assert.equal(XC.PROMPT_VERSION, 'coarse_satire@3.0.3');
   assert.match(SPEC, /# X Creator OS — 粗鄙流爆款创作规范 V3\.0/);
   const sec5 = SPEC.slice(SPEC.indexOf('## 5.'), SPEC.indexOf('## 6.'));
   assert.equal(XC.EXAMPLES.length, 10);
@@ -242,7 +242,7 @@ test('粗鄙流结果校验：按输出模式检查内容；退回常规时丢�
 
 test('粗鄙流：结果转成写稿卡片、采用记录（拿不到的数据为 null）、适配分说明', () => {
   assert.deepEqual(XC.draftsFromResult({ appliedStyle: 'coarse_satire', draft: 'D', intensity: 3, selectedAngle: '账本' }), { drafts: ['D'], labels: ['L3 · 账本'] });
-  assert.deepEqual(XC.draftsFromResult({ appliedStyle: 'coarse_satire', variants: [{ text: 'A', intensity: 2 }, { text: 'B', angle: '双标' }] }), { drafts: ['A', 'B'], labels: ['L2', '双标'] });
+  assert.deepEqual(XC.draftsFromResult({ appliedStyle: 'coarse_satire', variants: [{ text: 'A', intensity: 2 }, { text: 'B', angle: '双标' }] }), { drafts: ['A', 'B'], labels: ['L2', '双标'], fits: ['', ''], pick: -1, pickReason: '' });
   assert.deepEqual(XC.draftsFromResult({ appliedStyle: 'normal', draft: 'x' }), { drafts: [], labels: [] });
   assert.deepEqual(XC.draftsFromResult({ appliedStyle: 'coarse_satire', angles: [{ title: 'a' }] }), { drafts: [], labels: [] });
   assert.deepEqual(XC.draftsFromResult(null), { drafts: [], labels: [] });

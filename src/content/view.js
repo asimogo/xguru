@@ -3592,9 +3592,18 @@
       bodyHtml = `${coRes.appliedStyle === 'normal' ? renderCoarseFallback(coRes, coOpts) : renderCoarseAngles(coRes, cp.loading)}
         ${cp.fillNote ? `<div class="cp-note${cp.fillNoteKind === 'err' ? ' err' : ''}">${esc(cp.fillNote)}</div>` : ''}`;
     } else {
+      /* X Creator OS：推荐的那条标「推荐」并附理由，每条附「适合什么情况」（模型给的建议，不是流量预测） */
+      const rec = cp.rec && Array.isArray(cp.rec.fits) ? cp.rec : null;
+      const recTip = L('AI 结合选题、原推、你的思路方向和所选风格给出的建议，只供参考，不是流量预测', 'AI suggestion based on the topic, source post, your direction and chosen style; not a reach prediction');
       const cardsHtml = items.map((txt, i) => {
         const on = i === draftIdx;
         const angleText = String(angles[i] || '').trim();
+        const isPick = Boolean(rec && rec.pick === i);
+        const fitText = rec ? String(rec.fits[i] || '').replace(/^(?:适合|適合|best for|good for)\s*[:：]?\s*/i, '').trim() : '';
+        const whyText = isPick ? String(rec.reason || '').trim() : '';
+        const notesHtml = fitText || whyText
+          ? `<div class="cp-dc-notes">${whyText ? `<div class="cp-dc-why" data-xcos-rec-why="1" title="${esc(whyText)}"><b>${L('推荐理由', 'Why')}</b>${esc(whyText)}</div>` : ''}${fitText ? `<div class="cp-dc-fit" data-xcos-fit="1" title="${esc(fitText)}"><b>${L('适合', 'Best for')}</b>${esc(fitText)}</div>` : ''}</div>`
+          : '';
         const tag = coRes
           ? coarseCardTag(i, items.length, angleText)
           : (angleText
@@ -3607,8 +3616,10 @@
         return `<div class="cp-draft-card${on ? ' on' : ''}" data-act="copilot-pick" data-v="${i}">
           <div class="cp-dc-head">
             <span class="cp-dc-tag">${esc(tag)}</span>
+            ${isPick ? `<span class="cp-dc-rec" data-xcos-rec="1" title="${esc(recTip)}">${L('推荐', 'Pick')}</span>` : ''}
             <span class="cp-dc-pick">${on ? L('✓ 已选中', '✓ Selected') : L('点击选中', 'Select')}</span>
           </div>
+          ${notesHtml}
           <textarea class="cp-text" data-draft-idx="${i}" rows="${cardRows}" placeholder="${cardPh}">${esc(txt || '')}</textarea>
         </div>`;
       }).join('');
