@@ -538,6 +538,15 @@
     }
   }
 
+  /** 「登录有效期」一栏：区分内存中的登录、本机记住的登录与未登录 */
+  function loginLifetimeText(cg) {
+    if (cg.signedIn && cg.restorable) return '已记住登录：下次调用时用本机保存的续期令牌自动换取访问令牌';
+    if (cg.signedIn) {
+      return `访问令牌 ${fmtTime(cg.expiresAt)} 到期，到期前自动续期；${cg.remember ? '已记住登录，浏览器重启或扩展重载后自动续期' : '关闭浏览器、重新加载或更新扩展后需要重新登录'}`;
+    }
+    return cg.remember ? '已打开「记住登录」：登录后浏览器重启或扩展重载不必重新登录' : '关闭浏览器、重新加载或更新扩展后需要重新登录';
+  }
+
   /** ChatGPT 账号（Sign in with ChatGPT）：登录状态、登录 / 退出、模型与请求设置 */
   function renderChatgptSection(ai, cg, onTest) {
     if (!Plan) return [h('p', { class: 'notice err-notice', text: 'ChatGPT 登录模块未加载' })];
@@ -583,13 +592,34 @@
     }
 
     async function onSignout(forget) {
-      if (forget && !window.confirm('退出并忘记这个 ChatGPT 账号？下次登录可以选择其他账号（需重新同意授权）。')) return;
+      if (forget && !window.confirm('退出并忘记这个 ChatGPT 账号？下次登录可以选择其他账号（需重新同意授权）。\n\n这会丢掉本应用在 OpenAI 的注册：下次登录会生成新的注册，ChatGPT 设置的「已连接应用」里会多出一条记录（旧的一条可在那里断开）。只想重新登录同一账号时，请用「退出登录」。')) return;
       const res = await sendMessage({ type: 'xcos:chatgpt-signout', forget: !!forget });
       state.chatgptModels = null;
       await refreshAiStatus();
       if (!res.ok) setStatus(`退出失败：${res.error || res.code}`, true);
       else if (res.hadSession && !res.revoked) setStatus(`已在本机退出，但未能确认 OpenAI 已吊销登录（${res.revokeError || '未知原因'}）；可在 ChatGPT 设置中管理已授权的应用`, true);
       else setStatus(forget ? '已退出并忘记该账号' : '已退出登录');
+      render();
+    }
+
+    async function onRemember(ev) {
+      const box = ev.currentTarget;
+      const on = !!box.checked;
+      if (on && !window.confirm('打开「记住登录」？\n\n打开后，ChatGPT 的续期令牌会保存在本机硬盘（chrome.storage.local，与 API Key 同一存储区；扩展在 x.com 上的内容脚本也能读到，网页自身的脚本读不到），浏览器重启或扩展重载后自动续期，不必重新登录。\n\n不进入备份与导出；关闭开关、退出登录或换用其他账号时立即删除。OpenAI 建议不要把令牌放在浏览器存储中，这个选项偏离了该建议。')) {
+        box.checked = false;
+        return;
+      }
+      box.disabled = true;
+      try {
+        state.config = await Safety.save({ ai: { chatgptRemember: on } });
+        const res = await sendMessage({ type: 'xcos:chatgpt-remember' });
+        await refreshAiStatus();
+        if (!res.ok) setStatus(`已保存开关，但同步登录状态失败：${res.error || res.code}`, true);
+        else if (!on) setStatus('已关闭「记住登录」，并已删除本机保存的续期令牌；本次浏览器会话内仍保持登录');
+        else setStatus(res.saved ? '已打开「记住登录」：浏览器重启或扩展重载后不必重新登录' : '已打开「记住登录」：下次登录后生效');
+      } catch (e) {
+        setStatus(`保存失败：${(e && e.message) || e}`, true);
+      }
       render();
     }
 
@@ -674,7 +704,7 @@
     const rows = [
       ['账号', account],
       ['订阅额度', signedIn ? (cg.planUsage ? (cg.planBlocked ? '此账号不能在本应用使用订阅额度（本次浏览器会话内不再尝试）' : 'Using ChatGPT plan：可用额度以 ChatGPT 为准') : '登录时没有授权 chatgpt.tokens.use.direct，不能使用订阅额度') : '—'],
-      ['登录有效期', signedIn ? `访问令牌 ${fmtTime(cg.expiresAt)} 到期，到期前自动续期；关闭浏览器、重新加载或更新扩展后需要重新登录` : '关闭浏览器、重新加载或更新扩展后需要重新登录'],
+      ['登录有效期', loginLifetimeText(cg)],
       ['访问授权', cg.permissionGranted ? '已授权 auth.openai.com、api.openai.com、127.0.0.1' : '未授权（点「Continue with ChatGPT」时会请求）'],
     ];
     if (cg.lastError) rows.push(['最近错误', cg.lastError]);
@@ -704,6 +734,7 @@
       ? [
         h('button', { type: 'button', class: 'btn', text: '退出登录', onclick: () => onSignout(false) }),
         h('button', { type: 'button', class: 'btn', text: '换用其他账号', onclick: () => onSignout(true) }),
+        h('span', { class: 'hint', text: '「退出登录」会通知 OpenAI 吊销本次授权；「换用其他账号」还会丢掉本应用在 OpenAI 的注册，下次登录时 ChatGPT 设置的「已连接应用」里会多出一条记录（旧的一条可在那里断开）。' }),
       ]
       : cg.pending ? [] : [
         h('button', { type: 'button', class: 'btn pri siwc', 'data-oai-siwc-button': '', text: 'Continue with ChatGPT', disabled: !ai.enabled, title: ai.enabled ? null : '需先打开上方「AI 辅助功能总开关」', onclick: onSignin }),
@@ -725,6 +756,15 @@
       h('table', { class: 'kv' }, rows.map(([k, v]) => h('tr', {}, [h('td', { text: k }), h('td', { text: v })]))),
       pendingBlock,
       authButtons.length ? h('div', { class: 'btns' }, authButtons) : null,
+      h('div', { class: 'field remember' }, [
+        h('label', { class: 'inline' }, [
+          h('input', { type: 'checkbox', checked: !!ai.chatgptRemember, 'data-act': 'chatgpt-remember', onchange: onRemember }),
+          ' 记住登录（默认关闭）',
+        ]),
+        h('span', { class: 'hint', text: ai.chatgptRemember
+          ? '已打开：续期令牌保存在本机硬盘（与 API Key 同一存储区，不进入备份与导出），浏览器重启或扩展重载后自动续期。关闭开关会立即删除它。'
+          : '关闭时登录只保存在内存，关闭浏览器、重新加载或更新扩展后要重新登录，每次登录 OpenAI 都会发通知邮件，「已连接应用」里也可能多出一条。打开后改为在本机硬盘保存续期令牌（偏离 OpenAI「不要把令牌放在浏览器存储」的建议）。' }),
+      ]),
       signedIn && cg.planUsage && !cg.planBlocked ? h('p', { class: 'plan-ind' }, [h('span', { class: 'pill ok', text: 'Using ChatGPT plan' }), h('span', { class: 'hint', text: '下方模型的调用使用你的 ChatGPT 套餐额度' }), h('a', { href: cg.usageUrl || Plan.USAGE_URL, target: '_blank', rel: 'noopener noreferrer', text: 'Manage usage' })]) : null,
       h('div', { class: 'grid' }, [
         field('模型', h('div', { class: 'stack' }, [
@@ -752,8 +792,9 @@
         h('ul', {}, [
           '登录走 OpenAI 官方的 Sign in with ChatGPT（OAuth 2.0 授权码 + PKCE），在 auth.openai.com 完成；扩展看不到你的密码。',
           '官方要求回调地址为本机 http://127.0.0.1:端口/auth/callback。浏览器扩展不能在本机开端口，所以由本设置页读取登录标签页跳转到的网址来取得授权码（OpenAI 文档未覆盖这种做法），因此登录时要保持本设置页打开；读不到时可手动粘贴网址。',
-          '登录令牌只保存在浏览器内存（chrome.storage.session），x.com 页面脚本读不到，不写入硬盘、日志、备份或导出文件；关闭浏览器、重新加载或更新扩展时清除，因此之后需要重新登录。每次登录 OpenAI 都会发一封「某个应用对你账户的访问权限已更新」的通知邮件。',
-          '本机只长期保存：随机生成的本机标识、OpenAI 签发给本应用的 client_id、账号 ID（sub）与邮箱，用于下次登录时核对是同一账号。',
+          '默认情况下登录令牌只保存在浏览器内存（chrome.storage.session），x.com 上的脚本都读不到，不写入硬盘、日志、备份或导出文件；关闭浏览器、重新加载或更新扩展时清除，之后需要重新登录。每次登录 OpenAI 都会发一封「某个应用对你账户的访问权限已更新」的通知邮件，ChatGPT 设置的「已连接应用」里也可能多出一条记录；扩展丢失内存中的令牌时来不及通知 OpenAI 吊销，旧记录需要在那里手动断开。',
+          '打开「记住登录」后，续期令牌（refresh token）与 client_id、账号 ID、授权范围另存到本机存储（chrome.storage.local，与 API Key 同一存储区；扩展在 x.com 上的内容脚本也能读到，网页自身的脚本读不到），访问令牌仍只在内存；不进入备份与导出。续期令牌轮换时同步更新；关闭开关、退出登录、换用其他账号或续期被 OpenAI 拒绝时立即删除。OpenAI 建议不要把令牌放在浏览器存储中，这一选项偏离了该建议。',
+          '本机长期保存：随机生成的本机标识、OpenAI 签发给本应用的 client_id、账号 ID（sub）与邮箱，用于下次登录时沿用同一个应用注册并核对是同一账号。client_id 在授权页跳回时就先记下（即使随后换取令牌失败），避免下次登录生成新的注册。',
           '调用 POST https://api.openai.com/v1/responses，固定 store=false、stream=true；不发送温度与输出上限参数（订阅额度调用不支持）。',
           '额度用完、账号不符合条件时会明确提示，不会自动改用 API Key 或其他计费方式。',
           '已用真实 ChatGPT 账号验证登录、模型列表与调用；OpenAI 的这套文档面向开源本机应用，今后是否继续允许浏览器扩展这样使用，以其条款为准。',
@@ -1296,7 +1337,7 @@
   /** 登录完成或状态变化后，刷新「AI 模型」页的登录状态（只比较状态标记，不读取令牌） */
   function watchChatgptState() {
     if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.onChanged) return;
-    const keys = ['xcos:chatgptTokens', 'xcos:chatgptPending', 'xcos:chatgptState', 'xcos:chatgpt'];
+    const keys = ['xcos:chatgptTokens', 'xcos:chatgptPending', 'xcos:chatgptState', 'xcos:chatgpt', 'xcos:chatgptSaved'];
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'session' && area !== 'local') return;
       if (!keys.some((k) => Object.prototype.hasOwnProperty.call(changes, k))) return;

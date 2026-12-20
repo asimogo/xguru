@@ -173,3 +173,6 @@ details.adv[open] > summary { margin-bottom: 10px; }
 .siwc-welcome p { margin: 4px 0; }
 .plan-ind { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12.5px; }
 .plan-ind a, .row .desc a { margin-left: 6px; }
+.btns .hint { flex-basis: 100%; margin: 0; }
+.field.remember { margin: 12px 0 4px; }
+.field.remember .hint { margin: 0; }

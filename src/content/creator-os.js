@@ -451,7 +451,7 @@
       const g = st.chatgpt || {};
       const plan = { usageUrl: g.usageUrl || '' };
       if (!g.available) return { ready: false, reason: 'ChatGPT 账号模式不可用，请在设置页改用 API 或手动转交。', mode: 'chatgpt' };
-      if (!g.signedIn) return { ready: false, reason: '尚未用 ChatGPT 账号登录（关闭浏览器或重新加载扩展后需要重新登录）。请在设置页「AI 模型」点击「Continue with ChatGPT」。', mode: 'chatgpt' };
+      if (!g.signedIn) return { ready: false, reason: '尚未用 ChatGPT 账号登录（关闭浏览器或重新加载扩展后需要重新登录；设置页可打开「记住登录」）。请在设置页「AI 模型」点击「Continue with ChatGPT」。', mode: 'chatgpt' };
       if (!g.planUsage) return { ready: false, reason: '登录时没有授权使用 ChatGPT 订阅额度，请在设置页重新登录并同意授权。', mode: 'chatgpt' };
       if (g.planBlocked) return { ready: false, reason: '当前 ChatGPT 账号不能在本应用使用订阅额度。可在设置页改用 API 或手动转交。', mode: 'chatgpt' };
       if (!g.model) return { ready: false, reason: '尚未选择 ChatGPT 模型，请在设置页「AI 模型」选择。', mode: 'chatgpt' };

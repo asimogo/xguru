@@ -71,6 +71,8 @@
     // manual = 手动转交（复制提示词到 ChatGPT 等聊天工具，再把回复粘贴回来，扩展不发任何请求）
     mode: 'api',
     chatgptModel: '', // ChatGPT 账号模式下使用的模型（从登录账号可用的模型列表中选择）
+    // 记住 ChatGPT 登录：默认关闭（令牌只在内存）；打开后续期令牌另存本机，浏览器重启或扩展重载后不必重新登录
+    chatgptRemember: false,
     relayModelLabel: '', // 手动转交时记录在评估里的模型名（可选，由用户填写，不做核实）
     provider: 'openai-compatible',
     baseUrl: '',
@@ -135,6 +137,7 @@
       enabled: r.enabled === true,
       mode: AI_MODES.includes(r.mode) ? r.mode : DEFAULT_AI.mode,
       chatgptModel: String(r.chatgptModel || '').trim().slice(0, 120),
+      chatgptRemember: r.chatgptRemember === true,
       relayModelLabel: String(r.relayModelLabel || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 60),
       provider: 'openai-compatible',
       baseUrl: normalizeBaseUrl(r.baseUrl),

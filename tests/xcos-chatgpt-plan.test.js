@@ -457,7 +457,7 @@ test('登录：只允许设置页发起；令牌只进会话存储，本机只�
   const deps = makeDeps(server);
   const denied = await call({ type: 'xcos:chatgpt-signin' }, X_SENDER, deps);
   assert.equal(denied.code, 'untrusted_sender', 'x.com 页面不能发起登录');
-  for (const type of ['xcos:chatgpt-finish', 'xcos:chatgpt-signout', 'xcos:chatgpt-cancel', 'xcos:chatgpt-ack-welcome']) {
+  for (const type of ['xcos:chatgpt-finish', 'xcos:chatgpt-signout', 'xcos:chatgpt-remember', 'xcos:chatgpt-cancel', 'xcos:chatgpt-ack-welcome']) {
     assert.equal((await call({ type }, X_SENDER, deps)).code, 'untrusted_sender', type);
   }
   const wrongMode = await call({ type: 'xcos:chatgpt-signin' }, EXT_PAGE, makeDeps(server, { storageArea: fakeArea(cfg({ mode: 'api' })) }));
@@ -488,6 +488,7 @@ test('登录：只允许设置页发起；令牌只进会话存储，本机只�
   assert.ok(!(Bg.XCOS_CHATGPT_PENDING in deps.sessionArea.data), '完成后清除 PKCE verifier 等');
   const local = JSON.stringify(deps.storageArea.data);
   assert.ok(!/AT-1|RT-1|eyJ/.test(local), '本机存储中没有任何令牌');
+  assert.ok(!(Bg.XCOS_CHATGPT_SAVED in deps.storageArea.data), '「记住登录」默认关闭：不另存续期令牌');
   const reg = deps.storageArea.data[Bg.XCOS_CHATGPT_KEY];
   assert.equal(reg.clientId, 'oaiapp_test');
   assert.equal(reg.sub, 'user-1');
@@ -510,7 +511,7 @@ test('登录：只允许设置页发起；令牌只进会话存储，本机只�
   assert.equal((await call({ type: 'xcos:ai-status' }, EXT_PAGE, deps)).chatgpt.welcomeShown, true);
 });
 
-test('登录：其他网址、state 不符不影响进行中的登录；取消授权、ID 令牌不符时不保存令牌', async () => {
+test('登录：其他网址、state 不符不影响进行中的登录；取消授权、ID 令牌不符时不保存令牌，但先记下签发的 client_id', async () => {
   const server = fakeOpenAI();
   const deps = makeDeps(server);
   await call({ type: 'xcos:chatgpt-signin' }, EXT_PAGE, deps);
@@ -534,9 +535,24 @@ test('登录：其他网址、state 不符不影响进行中的登录；取消�
   const bad = await call({ type: 'xcos:chatgpt-finish', url: `${p2.redirectUri}?code=c&state=${p2.state}&client_id=oaiapp_test` }, EXT_PAGE, deps2);
   assert.equal(bad.code, 'id_token_invalid');
   assert.ok(!deps2.sessionArea.data[Bg.XCOS_CHATGPT_TOKENS], 'ID 令牌校验失败时不保存令牌');
-  assert.ok(!(deps2.storageArea.data[Bg.XCOS_CHATGPT_KEY] || {}).clientId, '也不保存注册信息');
+  const reg2 = deps2.storageArea.data[Bg.XCOS_CHATGPT_KEY];
+  assert.equal(reg2.clientId, 'oaiapp_test', '签发的 client_id 先记下，下次登录沿用同一个应用注册');
+  assert.ok(!reg2.sub && !reg2.email, '未通过校验的账号信息不保存');
   const st = await call({ type: 'xcos:ai-status' }, EXT_PAGE, deps2);
   assert.match(st.chatgpt.lastError, /nonce/);
+  assert.equal(st.chatgpt.signedIn, false);
+
+  // 再次登录：用已签发的 client_id，不再动态注册，也就不会在「已连接应用」里多出一条
+  server.nonce = '';
+  await call({ type: 'xcos:chatgpt-signin' }, EXT_PAGE, deps2);
+  const q = new URL(deps2.tabsLog.created[1].url).searchParams;
+  assert.equal(q.get('client_id'), 'oaiapp_test');
+  assert.equal(q.get('agent_name_hint'), null);
+  const p3 = deps2.sessionArea.data[Bg.XCOS_CHATGPT_PENDING];
+  server.nonce = p3.nonce;
+  const ok = await call({ type: 'xcos:chatgpt-finish', url: `${p3.redirectUri}?code=c3&state=${p3.state}` }, EXT_PAGE, deps2);
+  assert.equal(ok.ok, true, ok.error);
+  assert.equal(deps2.storageArea.data[Bg.XCOS_CHATGPT_KEY].sub, 'user-1');
 });
 
 test('手动粘贴回调网址也能完成登录；再次登录用签发的 client_id，账号不一致时拒绝', async () => {
@@ -710,7 +726,7 @@ test('隔离：页面脚本与内容脚本不接触 ChatGPT 令牌；备份与�
   for (const file of scan(path.join(root, 'content')).concat(scan(path.join(root, 'page')))) {
     // 去掉注释后检查：不读取会话存储、不引用登录模块、不接触令牌
     const src = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
-    assert.ok(!/chatgptTokens|storage\.session|chatgpt-plan|chatgptPlan|accessToken|refreshToken/.test(src), path.relative(root, file));
+    assert.ok(!/chatgptTokens|chatgptSaved|storage\.session|chatgpt-plan|chatgptPlan|accessToken|refreshToken/.test(src), path.relative(root, file));
   }
   const manifest = JSON.parse(fs.readFileSync(path.join(root, '..', 'manifest.json'), 'utf8'));
   const contentFiles = (manifest.content_scripts || []).flatMap((c) => c.js || []);
@@ -723,10 +739,128 @@ test('隔离：页面脚本与内容脚本不接触 ChatGPT 令牌；备份与�
   assert.ok(!manifest.host_permissions.some((o) => /openai|127\.0\.0\.1/.test(o)), '不默认授予 OpenAI 或本机地址');
 
   const XS = require('../src/core/xcos-store.js');
-  const area = fakeArea({
+  const area = fakeArea(Object.assign(cfg({ chatgptRemember: true }), {
     [Bg.XCOS_CHATGPT_KEY]: { hostId: Plan.newHostId(), clientId: 'oaiapp_test', sub: 'user-1', email: 'me@example.com' },
+    [Bg.XCOS_CHATGPT_SAVED]: { refreshToken: 'RT-saved', clientId: 'oaiapp_test', sub: 'user-1', scopes: [] },
     'xcos:strategy:arch': { accountHandle: 'arch', version: 1 },
-  });
+  }));
   const backup = await XS.createStore(area).exportBackup();
-  assert.ok(!/oaiapp_test|me@example\.com|urn:uuid/.test(JSON.stringify(backup)));
+  assert.ok(!/oaiapp_test|me@example\.com|urn:uuid|RT-saved/.test(JSON.stringify(backup)));
+  assert.equal(backup.config.ai.chatgptRemember, true, '备份只带开关本身');
+});
+
+/* ---------- 记住登录（默认关闭） ---------- */
+
+test('记住登录：打开后续期令牌另存本机（不含访问令牌）；扩展重载后自动续期，轮换的刷新令牌同步更新', async () => {
+  const server = fakeOpenAI();
+  const deps = makeDeps(server, { storageArea: fakeArea(cfg({ chatgptRemember: true })) });
+  await signIn(deps, server);
+  const saved = deps.storageArea.data[Bg.XCOS_CHATGPT_SAVED];
+  assert.equal(saved.refreshToken, 'RT-1');
+  assert.equal(saved.clientId, 'oaiapp_test');
+  assert.equal(saved.sub, 'user-1');
+  assert.ok(!/AT-1|eyJ/.test(JSON.stringify(deps.storageArea.data)), '访问令牌与 ID 令牌仍只在内存');
+
+  // 重新加载扩展：会话存储清空
+  deps.sessionArea = fakeArea();
+  const before = server.log.length;
+  const stPage = await call({ type: 'xcos:ai-status' }, X_SENDER, deps);
+  assert.equal(stPage.chatgpt.signedIn, true, '记住的登录视为已登录');
+  assert.equal(stPage.chatgpt.restorable, true);
+  assert.equal(stPage.chatgpt.planUsage, true);
+  assert.ok(!/RT-1/.test(JSON.stringify(stPage)), '状态里没有令牌');
+  assert.equal(server.log.length, before, '查状态不发网络请求');
+
+  const r = await call({ type: 'xcos:ai-chat', messages: MESSAGES }, X_SENDER, deps);
+  assert.equal(r.ok, true, r.error);
+  const refreshes = server.log.filter((e) => e.url === Plan.TOKEN_URL && e.form.grant_type === 'refresh_token');
+  assert.equal(refreshes.length, 1);
+  assert.equal(refreshes[0].form.refresh_token, 'RT-1');
+  assert.equal(refreshes[0].form.client_id, 'oaiapp_test');
+  assert.equal(deps.sessionArea.data[Bg.XCOS_CHATGPT_TOKENS].accessToken, 'AT-2');
+  assert.equal(deps.storageArea.data[Bg.XCOS_CHATGPT_SAVED].refreshToken, 'RT-2', '轮换后的刷新令牌立即写回');
+  assert.equal(server.log.filter((e) => e.url.endsWith('/responses')).pop().init.headers.authorization, 'Bearer AT-2');
+  assert.equal(deps.tabsLog.created.length, 1, '没有再次打开登录页');
+
+  // 浏览器重启后先获取模型列表也能自动续期
+  deps.sessionArea = fakeArea();
+  const models = await call({ type: 'xcos:ai-models' }, EXT_PAGE, deps);
+  assert.equal(models.ok, true, models.error);
+  assert.equal(deps.storageArea.data[Bg.XCOS_CHATGPT_SAVED].refreshToken, 'RT-3');
+});
+
+test('记住登录：默认关闭时扩展重载后需要重新登录；关闭开关立即删除，已登录时打开开关立即保存', async () => {
+  const server = fakeOpenAI();
+  const area = fakeArea(cfg());
+  const deps = makeDeps(server, { storageArea: area });
+  await signIn(deps, server);
+  deps.sessionArea = fakeArea();
+  assert.equal((await call({ type: 'xcos:ai-status' }, X_SENDER, deps)).chatgpt.signedIn, false);
+  assert.equal((await call({ type: 'xcos:ai-chat', messages: MESSAGES }, X_SENDER, deps)).code, 'chatgpt_signed_out');
+
+  // 已登录时打开开关：把当前续期令牌保存下来
+  await signIn(deps, server);
+  area.data['xcos:config'].ai.chatgptRemember = true;
+  const on = await call({ type: 'xcos:chatgpt-remember' }, EXT_PAGE, deps);
+  assert.deepEqual(on, { ok: true, remember: true, saved: true });
+  assert.equal(area.data[Bg.XCOS_CHATGPT_SAVED].refreshToken, deps.sessionArea.data[Bg.XCOS_CHATGPT_TOKENS].refreshToken);
+  assert.equal((await call({ type: 'xcos:ai-status' }, EXT_PAGE, deps)).chatgpt.remember, true);
+
+  // 关闭开关：立即删除；本次会话仍保持登录
+  area.data['xcos:config'].ai.chatgptRemember = false;
+  const off = await call({ type: 'xcos:chatgpt-remember' }, EXT_PAGE, deps);
+  assert.deepEqual(off, { ok: true, remember: false, saved: false });
+  assert.ok(!(Bg.XCOS_CHATGPT_SAVED in area.data));
+  assert.equal((await call({ type: 'xcos:ai-status' }, X_SENDER, deps)).chatgpt.signedIn, true);
+
+  // 开关已关但本机还留着一份（例如同步消息没送达）：读取时视为没有并删除
+  area.data[Bg.XCOS_CHATGPT_SAVED] = { refreshToken: 'RT-stale', clientId: 'oaiapp_test', sub: 'user-1', scopes: [] };
+  deps.sessionArea = fakeArea();
+  const st = await call({ type: 'xcos:ai-status' }, X_SENDER, deps);
+  assert.equal(st.chatgpt.signedIn, false);
+  assert.ok(!(Bg.XCOS_CHATGPT_SAVED in area.data));
+  assert.ok(!server.log.some((e) => e.form && e.form.refresh_token === 'RT-stale'), '不使用开关关闭时留下的令牌');
+});
+
+test('记住登录：续期被拒时删除本机保存的令牌；退出登录时吊销保存的令牌（即使会话为空）', async () => {
+  const server = fakeOpenAI();
+  const deps = makeDeps(server, { storageArea: fakeArea(cfg({ chatgptRemember: true })) });
+  await signIn(deps, server);
+  deps.sessionArea = fakeArea();
+  server.refreshError = 'invalid_grant';
+  const r = await call({ type: 'xcos:ai-chat', messages: MESSAGES }, X_SENDER, deps);
+  assert.equal(r.code, 'chatgpt_signed_out');
+  assert.ok(!(Bg.XCOS_CHATGPT_SAVED in deps.storageArea.data));
+  const st = await call({ type: 'xcos:ai-status' }, EXT_PAGE, deps);
+  assert.equal(st.chatgpt.signedIn, false);
+  assert.match(st.chatgpt.lastError, /记住的登录已失效/);
+  assert.equal(deps.storageArea.data[Bg.XCOS_CHATGPT_KEY].clientId, 'oaiapp_test', '注册信息保留');
+
+  // 网络临时故障：不删除保存的令牌
+  server.refreshError = '';
+  await signIn(deps, server);
+  deps.sessionArea = fakeArea();
+  const realFetch = deps.fetchImpl;
+  deps.fetchImpl = async (url, init) => { if (url === Plan.TOKEN_URL) throw new TypeError('offline'); return realFetch(url, init); };
+  const net = await call({ type: 'xcos:ai-chat', messages: MESSAGES }, X_SENDER, deps);
+  assert.equal(net.ok, false);
+  assert.ok(deps.storageArea.data[Bg.XCOS_CHATGPT_SAVED], '临时故障不删除');
+  deps.fetchImpl = realFetch;
+
+  // 浏览器重启后直接退出登录：用保存的令牌吊销，并删除
+  const savedRt = deps.storageArea.data[Bg.XCOS_CHATGPT_SAVED].refreshToken;
+  const out = await call({ type: 'xcos:chatgpt-signout' }, EXT_PAGE, deps);
+  assert.equal(out.revoked, true);
+  assert.equal(out.hadSession, true);
+  const revokes = server.log.filter((e) => e.url === Plan.REVOKE_URL);
+  assert.equal(revokes.length, 1);
+  assert.equal(revokes[0].form.token, savedRt);
+  assert.ok(!(Bg.XCOS_CHATGPT_SAVED in deps.storageArea.data));
+  assert.equal((await call({ type: 'xcos:ai-status' }, X_SENDER, deps)).chatgpt.signedIn, false);
+
+  // 「换用其他账号」也删除保存的令牌
+  await signIn(deps, server);
+  assert.ok(deps.storageArea.data[Bg.XCOS_CHATGPT_SAVED]);
+  await call({ type: 'xcos:chatgpt-signout', forget: true }, EXT_PAGE, deps);
+  assert.ok(!(Bg.XCOS_CHATGPT_SAVED in deps.storageArea.data));
 });

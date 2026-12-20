@@ -535,6 +535,9 @@
   const XCOS_CHATGPT_TOKENS = 'xcos:chatgptTokens'; // 会话存储（只在内存；关闭浏览器、重新加载或更新扩展时清除；内容脚本不可读）：令牌
   const XCOS_CHATGPT_PENDING = 'xcos:chatgptPending'; // 会话存储：进行中的登录（state、nonce、PKCE verifier）
   const XCOS_CHATGPT_STATE = 'xcos:chatgptState'; // 会话存储：最近一次错误、订阅额度是否被拒
+  // 本机存储，只在用户打开「记住登录」（默认关闭）后存在：续期令牌、client_id、账号 sub 与授权范围；不含访问令牌。
+  // 不进入备份与导出；退出登录、换用其他账号、关闭开关或续期被拒时删除。扩展在 x.com 上的内容脚本也能读到本机存储（与 API Key 相同）。
+  const XCOS_CHATGPT_SAVED = 'xcos:chatgptSaved';
   const CHATGPT_PENDING_TTL_MS = 15 * 60 * 1000;
   let chatgptRefreshing = null;
   let chatgptCallbackBusy = '';
@@ -586,6 +589,43 @@
     }
   }
 
+  /**
+   * 「记住登录」保存在本机的续期令牌。开关关闭时视为没有并顺手删除；配置读不到时只当作没有，不删除。
+   */
+  async function loadSavedLogin(d, cfg) {
+    const area = localAreaOf(d);
+    const saved = await readKey(area, XCOS_CHATGPT_SAVED);
+    if (!saved) return null;
+    const c = cfg || (await readSafetyConfig(area));
+    if (!c) return null;
+    if (!c.ai.chatgptRemember || typeof saved !== 'object' || !saved.refreshToken || !saved.clientId) {
+      await area.remove(XCOS_CHATGPT_SAVED);
+      return null;
+    }
+    return saved;
+  }
+
+  /** 按「记住登录」开关同步本机保存的续期令牌：打开时写入最新的一份（刷新令牌可能轮换），否则删除 */
+  async function syncSavedLogin(d, tokens, cfg) {
+    const area = localAreaOf(d);
+    if (!area) return false;
+    const c = cfg || (await readSafetyConfig(area));
+    if (c && c.ai.chatgptRemember && tokens && tokens.refreshToken && tokens.clientId) {
+      await area.set({
+        [XCOS_CHATGPT_SAVED]: {
+          refreshToken: tokens.refreshToken,
+          clientId: tokens.clientId,
+          sub: tokens.sub || '',
+          scopes: Array.isArray(tokens.scopes) ? tokens.scopes.slice() : [],
+          savedAt: Date.now(),
+        },
+      });
+      return true;
+    }
+    await area.remove(XCOS_CHATGPT_SAVED);
+    return false;
+  }
+
   async function chatgptStatus(d, cfg, includeAccount) {
     const session = sessionAreaOf(d);
     if (!Plan || !session) return { available: false };
@@ -597,13 +637,19 @@
       readKey(session, XCOS_CHATGPT_STATE),
     ]);
     const st = state || {};
+    const live = !!(tokens && tokens.accessToken);
+    // 浏览器重启或扩展重载后会话为空：有本机保存的登录时视为已登录，下次调用时自动续期
+    const saved = live ? null : await loadSavedLogin(d, cfg);
+    const scopes = live ? tokens.scopes : (saved ? saved.scopes : []);
     const out = {
       available: true,
-      signedIn: !!(tokens && tokens.accessToken),
-      planUsage: !!(tokens && reg.planUsage && Plan.hasPlanScope(tokens.scopes)),
+      signedIn: live || !!saved,
+      restorable: !live && !!saved,
+      remember: !!(cfg && cfg.ai && cfg.ai.chatgptRemember),
+      planUsage: !!((live || saved) && reg.planUsage && Plan.hasPlanScope(scopes)),
       planBlocked: !!st.planBlocked,
       registered: !!reg.clientId,
-      expiresAt: tokens ? Number(tokens.expiresAt) || 0 : 0,
+      expiresAt: live ? Number(tokens.expiresAt) || 0 : 0,
       pending: !!(pending && Date.now() - Number(pending.startedAt) < CHATGPT_PENDING_TTL_MS),
       lastError: st.lastError || '',
       welcomeShown: !!reg.welcomeShown,
@@ -624,10 +670,15 @@
     const session = sessionAreaOf(d);
     if (!Plan || !session) return { ok: false, code: 'unavailable', error: 'ChatGPT 账号模式不可用（浏览器不支持会话存储）' };
     const [reg, tokens, state] = await Promise.all([loadRegistration(area), readKey(session, XCOS_CHATGPT_TOKENS), readKey(session, XCOS_CHATGPT_STATE)]);
-    if (!tokens || !tokens.accessToken) {
-      return { ok: false, code: 'chatgpt_signed_out', error: '尚未用 ChatGPT 账号登录（关闭浏览器或重新加载扩展后需要重新登录）：请在设置页「AI 模型」点击「Continue with ChatGPT」' };
+    let scopes = tokens && tokens.accessToken ? tokens.scopes : null;
+    if (!scopes) {
+      const saved = await loadSavedLogin(d, cfg);
+      if (!saved) {
+        return { ok: false, code: 'chatgpt_signed_out', error: '尚未用 ChatGPT 账号登录（关闭浏览器或重新加载扩展后需要重新登录，除非打开了「记住登录」）：请在设置页「AI 模型」点击「Continue with ChatGPT」' };
+      }
+      scopes = saved.scopes;
     }
-    if (!reg.planUsage || !Plan.hasPlanScope(tokens.scopes)) {
+    if (!reg.planUsage || !Plan.hasPlanScope(scopes)) {
       return { ok: false, code: 'chatgpt_scope', error: '登录时没有授权使用 ChatGPT 订阅额度（chatgpt.tokens.use.direct）：可重新登录并同意，或改用 API Key / 手动转交' };
     }
     if (state && state.planBlocked) {
@@ -642,18 +693,26 @@
 
   /**
    * 取可用的访问令牌；快过期时刷新（同一时间只刷新一次，避免轮换的刷新令牌被重复使用）。
-   * 刷新被明确拒绝（invalid_grant 等）时清除令牌并要求重新登录；网络等临时错误不删除令牌。
+   * 会话中没有令牌但打开了「记住登录」时，用本机保存的续期令牌换一份新的（浏览器重启或扩展重载后）。
+   * 刷新被明确拒绝（invalid_grant 等）时清除令牌（含本机保存的一份）并要求重新登录；网络等临时错误不删除令牌。
    */
   async function chatgptAccessToken(d, force) {
     const session = sessionAreaOf(d);
     const area = localAreaOf(d);
     const tokens = await readKey(session, XCOS_CHATGPT_TOKENS);
-    if (!tokens || !tokens.accessToken) throw chatgptErr('chatgpt_signed_out', '尚未用 ChatGPT 账号登录，或关闭浏览器、重新加载扩展后需要重新登录（设置页「AI 模型」）');
-    if (!force && !Plan.needsRefresh(tokens, Date.now())) return tokens.accessToken;
+    const live = !!(tokens && tokens.accessToken);
+    if (!live && !(await loadSavedLogin(d))) throw chatgptErr('chatgpt_signed_out', '尚未用 ChatGPT 账号登录，或关闭浏览器、重新加载扩展后需要重新登录（设置页「AI 模型」）');
+    if (live && !force && !Plan.needsRefresh(tokens, Date.now())) return tokens.accessToken;
     if (!chatgptRefreshing) {
       chatgptRefreshing = (async () => {
-        const cur = await readKey(session, XCOS_CHATGPT_TOKENS);
-        if (!cur || !cur.accessToken) throw chatgptErr('chatgpt_signed_out', '尚未用 ChatGPT 账号登录');
+        let cur = await readKey(session, XCOS_CHATGPT_TOKENS);
+        let restoring = false;
+        if (!cur || !cur.accessToken) {
+          const saved = await loadSavedLogin(d);
+          if (!saved) throw chatgptErr('chatgpt_signed_out', '尚未用 ChatGPT 账号登录');
+          cur = { accessToken: '', refreshToken: saved.refreshToken, clientId: saved.clientId, sub: saved.sub, scopes: saved.scopes || [], expiresAt: 0 };
+          restoring = true;
+        }
         if (!cur.refreshToken) {
           if (!force && Date.now() < cur.expiresAt) return cur.accessToken;
           await session.remove(XCOS_CHATGPT_TOKENS);
@@ -670,15 +729,18 @@
             scopes: next.scopes.length ? next.scopes : cur.scopes,
           });
           await session.set({ [XCOS_CHATGPT_TOKENS]: merged });
+          // 刷新令牌可能已轮换：立即更新本机保存的一份，避免下次用到已作废的旧令牌
+          await syncSavedLogin(d, merged);
           if (!Plan.hasPlanScope(merged.scopes)) await saveRegistration(area, { planUsage: false });
           return merged.accessToken;
         } catch (e) {
           if (e && e.terminal) {
             await session.remove(XCOS_CHATGPT_TOKENS);
-            await setChatgptState(session, { lastError: `登录已失效（${e.oauthError || '刷新被拒绝'}），请重新登录` });
+            await area.remove(XCOS_CHATGPT_SAVED);
+            await setChatgptState(session, { lastError: `${restoring ? '记住的' : ''}登录已失效（${e.oauthError || '刷新被拒绝'}），请重新登录` });
             throw chatgptErr('chatgpt_signed_out', 'ChatGPT 登录已失效，请在设置页「AI 模型」重新登录');
           }
-          if (!force && Date.now() < cur.expiresAt) return cur.accessToken;
+          if (!restoring && !force && Date.now() < cur.expiresAt) return cur.accessToken;
           throw chatgptErr(e && e.code === 'network' ? 'network' : 'refresh_failed', `刷新 ChatGPT 登录失败：${(e && e.message) || '未知错误'}`);
         }
       })().finally(() => { chatgptRefreshing = null; });
@@ -730,7 +792,7 @@
 
   /**
    * 处理回调网址（来自登录标签页的跳转，或用户手动粘贴）：校验 state / client_id → 换取令牌 → 按 JWKS 校验 ID 令牌 → 保存。
-   * 令牌只写入会话存储；本机存储只记录 client_id、账号 sub 与邮箱。
+   * 令牌写入会话存储；本机存储记录 client_id、账号 sub 与邮箱，打开「记住登录」时另存续期令牌。
    */
   async function handleChatgptCallback(url, deps) {
     const d = deps || {};
@@ -755,6 +817,9 @@
     if (chatgptCallbackBusy === pending.state) return { ok: false, code: 'busy', error: '正在完成登录' };
     chatgptCallbackBusy = pending.state;
     try {
+      // 首次注册时 OpenAI 已在回调里签发 client_id（state 已核对）：先记下来，即使随后换取令牌或校验失败，
+      // 下次登录也沿用同一个应用注册，不会在 ChatGPT 设置的「已连接应用」里多出一条
+      if (pending.isNew) await saveRegistration(area, { clientId: parsed.clientId });
       const tokens = await Plan.exchangeCode({ fetchImpl: d.fetchImpl, clientId: parsed.clientId, code: parsed.code, verifier: pending.verifier, redirectUri: pending.redirectUri });
       if (!tokens.idToken) throw chatgptErr('id_token_missing', '令牌响应中没有 ID 令牌，无法确认账号');
       const jwks = await Plan.fetchJwks(d.fetchImpl);
@@ -774,18 +839,18 @@
         planUsage,
         signedInAt: Date.now(),
       });
-      await session.set({
-        [XCOS_CHATGPT_TOKENS]: {
-          accessToken: tokens.accessToken,
-          refreshToken: tokens.refreshToken,
-          idToken: tokens.idToken,
-          expiresAt: tokens.expiresAt,
-          earliestRefreshAt: tokens.earliestRefreshAt,
-          scopes,
-          clientId: parsed.clientId,
-          sub: v.claims.sub,
-        },
-      });
+      const sessionTokens = {
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        idToken: tokens.idToken,
+        expiresAt: tokens.expiresAt,
+        earliestRefreshAt: tokens.earliestRefreshAt,
+        scopes,
+        clientId: parsed.clientId,
+        sub: v.claims.sub,
+      };
+      await session.set({ [XCOS_CHATGPT_TOKENS]: sessionTokens });
+      await syncSavedLogin(d, sessionTokens);
       await session.remove(XCOS_CHATGPT_PENDING);
       await setChatgptState(session, { lastError: planUsage ? '' : '已登录，但没有授权使用 ChatGPT 订阅额度', planBlocked: false });
       closeTabQuietly(d, pending.tabId);
@@ -816,21 +881,32 @@
     return handleChatgptCallback(url, d);
   }
 
-  /** 退出登录：先吊销刷新令牌（网络或服务端错误时有限重试），再清除会话中的令牌；forget=true 时同时忘记账号注册（保留本机标识） */
+  /**
+   * 退出登录：先吊销刷新令牌（会话中的与「记住登录」保存的；网络或服务端错误时有限重试），再清除两处令牌；
+   * forget=true 时同时忘记账号注册（保留本机标识），下次登录会生成新的应用注册。
+   */
   async function handleChatgptSignout(msg, deps) {
     const d = deps || {};
     const area = localAreaOf(d);
     const session = sessionAreaOf(d);
     if (!Plan || !area || !session) return { ok: false, code: 'unavailable', error: 'ChatGPT 账号模式不可用' };
     const tokens = await readKey(session, XCOS_CHATGPT_TOKENS);
-    let revoked = false;
+    const saved = await readKey(area, XCOS_CHATGPT_SAVED);
+    const grants = [];
+    for (const t of [tokens, saved]) {
+      if (t && typeof t === 'object' && t.refreshToken && t.clientId && !grants.some((g) => g.refreshToken === t.refreshToken)) {
+        grants.push({ clientId: t.clientId, refreshToken: t.refreshToken });
+      }
+    }
+    let revoked = grants.length > 0;
     let revokeError = '';
-    if (tokens && tokens.refreshToken && tokens.clientId) {
-      const wait = d.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+    const wait = d.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+    for (const g of grants) {
+      let done = false;
       for (let i = 0; i < 3; i++) {
         try {
-          await Plan.revokeRefreshToken({ fetchImpl: d.fetchImpl, clientId: tokens.clientId, refreshToken: tokens.refreshToken });
-          revoked = true;
+          await Plan.revokeRefreshToken({ fetchImpl: d.fetchImpl, clientId: g.clientId, refreshToken: g.refreshToken });
+          done = true;
           break;
         } catch (e) {
           revokeError = (e && e.message) || '吊销失败';
@@ -838,14 +914,33 @@
           if (i < 2) await wait(800 * (i + 1));
         }
       }
+      if (!done) revoked = false;
     }
     await session.remove([XCOS_CHATGPT_TOKENS, XCOS_CHATGPT_PENDING]);
+    await area.remove(XCOS_CHATGPT_SAVED);
     await setChatgptState(session, { lastError: '', planBlocked: false });
     if (msg && msg.forget) {
       const reg = await loadRegistration(area);
       await area.set({ [XCOS_CHATGPT_KEY]: reg.hostId ? { hostId: reg.hostId } : {} });
     }
-    return { ok: true, hadSession: !!tokens, revoked, revokeError: revoked ? '' : revokeError };
+    return { ok: true, hadSession: grants.length > 0 || !!tokens, revoked, revokeError: revoked ? '' : revokeError };
+  }
+
+  /** 设置页切换「记住登录」后调用：按已保存的开关写入或删除本机保存的续期令牌 */
+  async function handleChatgptRemember(deps) {
+    const d = deps || {};
+    const area = localAreaOf(d);
+    const session = sessionAreaOf(d);
+    if (!Plan || !area || !session) return { ok: false, code: 'unavailable', error: 'ChatGPT 账号模式不可用' };
+    const cfg = await readSafetyConfig(area);
+    if (!cfg) return { ok: false, code: 'config_unreadable', error: '无法读取设置' };
+    if (!cfg.ai.chatgptRemember) {
+      await area.remove(XCOS_CHATGPT_SAVED);
+      return { ok: true, remember: false, saved: false };
+    }
+    const tokens = await readKey(session, XCOS_CHATGPT_TOKENS);
+    if (tokens && tokens.accessToken) return { ok: true, remember: true, saved: await syncSavedLogin(d, tokens, cfg) };
+    return { ok: true, remember: true, saved: !!(await loadSavedLogin(d, cfg)) };
   }
 
   async function handleChatgptModels(d, cfg) {
@@ -879,6 +974,7 @@
       return handleChatgptCallback(url, d);
     }
     if (msg.type === 'xcos:chatgpt-signout') return handleChatgptSignout(msg, d);
+    if (msg.type === 'xcos:chatgpt-remember') return handleChatgptRemember(d);
     if (msg.type === 'xcos:chatgpt-cancel') {
       const session = sessionAreaOf(d);
       if (session) await session.remove(XCOS_CHATGPT_PENDING);
@@ -891,7 +987,7 @@
     return { ok: false, code: 'unknown', error: '未知操作' };
   }
 
-  const CHATGPT_MESSAGE_TYPES = new Set(['xcos:chatgpt-signin', 'xcos:chatgpt-finish', 'xcos:chatgpt-signout', 'xcos:chatgpt-cancel', 'xcos:chatgpt-ack-welcome']);
+  const CHATGPT_MESSAGE_TYPES = new Set(['xcos:chatgpt-signin', 'xcos:chatgpt-finish', 'xcos:chatgpt-signout', 'xcos:chatgpt-remember', 'xcos:chatgpt-cancel', 'xcos:chatgpt-ack-welcome']);
 
   /** 统一处理运行时消息；返回 true 表示异步回复 */
   function handleRuntimeMessage(msg, sender, sendResponse, deps) {
@@ -996,10 +1092,12 @@
     XCOS_CHATGPT_KEY,
     XCOS_CHATGPT_TOKENS,
     XCOS_CHATGPT_PENDING,
+    XCOS_CHATGPT_SAVED,
     chatgptAccessToken,
     handleChatgptSignin,
     handleChatgptCallback,
     handleChatgptSignout,
+    handleChatgptRemember,
     onChatgptTabUrl,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

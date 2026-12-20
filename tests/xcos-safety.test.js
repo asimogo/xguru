@@ -63,6 +63,9 @@ test('AI 配置：Base URL 只接受 https 或本机 http，数值参数被限�
   assert.equal(Safety.normalizeAiConfig({ mode: 'chatgpt', chatgptModel: '  plan-model  ' }).mode, 'chatgpt');
   assert.equal(Safety.normalizeAiConfig({ mode: 'chatgpt', chatgptModel: '  plan-model  ' }).chatgptModel, 'plan-model');
   assert.equal(ai.chatgptModel, '', 'ChatGPT 模型默认不预设');
+  assert.equal(ai.chatgptRemember, false, '「记住登录」默认关闭');
+  assert.equal(Safety.normalizeAiConfig({ chatgptRemember: 'true' }).chatgptRemember, false, '只接受布尔 true');
+  assert.equal(Safety.normalizeAiConfig({ chatgptRemember: true }).chatgptRemember, true);
   assert.deepEqual(Safety.AI_MODES, ['api', 'chatgpt', 'manual']);
   assert.equal(Safety.normalizeAiConfig({ mode: 'auto-post' }).mode, 'api');
   const lbl = Safety.normalizeAiConfig({ relayModelLabel: `  ChatGPT\u0000\n${'x'.repeat(100)}` }).relayModelLabel;

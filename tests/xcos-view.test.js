@@ -283,6 +283,14 @@ test('设置页：ChatGPT 登录按钮在点击的同步阶段申请权限；令
   assert.match(opts, /\^http:\\\/\\\/127\\\.0\\\.0\\\.1:\\d\+\\\/auth\\\/callback\\\?/);
   const bg = read('src', 'background.js').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.ok(!/tabs\.onUpdated\.addListener/.test(bg), '后台不注册 tabs.onUpdated');
+  // 「记住登录」：复选框默认跟随配置（默认关闭），打开前先确认；先保存开关再请后台同步
+  assert.match(opts, /'data-act': 'chatgpt-remember'/);
+  assert.match(opts, /checked: !!ai\.chatgptRemember/);
+  const rem = opts.slice(opts.indexOf('async function onRemember'), opts.indexOf('async function onAckWelcome'));
+  assert.ok(rem.indexOf('window.confirm') >= 0 && rem.indexOf('window.confirm') < rem.indexOf('Safety.save'), '打开前先确认');
+  assert.ok(rem.indexOf('Safety.save') < rem.indexOf("'xcos:chatgpt-remember'"), '先保存开关，再请后台写入或删除');
+  // 「换用其他账号」说明会在「已连接应用」里多出一条
+  assert.match(opts, /换用其他账号」还会丢掉本应用在 OpenAI 的注册/);
 });
 
 test('扩展重新加载后：面板只提示刷新页面；页内控制器停止读写扩展存储', () => {
