@@ -237,14 +237,18 @@ test('请求体：system 进 instructions，store=false、stream=true，不发�
   const body = Plan.buildResponsesBody({ model: 'plan-model', messages: MESSAGES, jsonMode: true, reasoningEffort: 'low' });
   assert.deepEqual(body, {
     model: 'plan-model',
-    input: [{ role: 'user', content: '数据' }],
+    input: [{ role: 'user', content: '数据' }, { role: 'user', content: Plan.JSON_HINT }],
     store: false,
     stream: true,
     instructions: '规则',
     reasoning: { effort: 'low' },
     text: { format: { type: 'json_object' } },
   });
+  assert.match(Plan.JSON_HINT, /json/i, 'JSON 模式下 input 中必须出现 json 一词（instructions 不算）');
+  const already = Plan.buildResponsesBody({ model: 'm', messages: [{ role: 'system', content: 's' }, { role: 'user', content: '按 JSON 输出' }], jsonMode: true });
+  assert.equal(already.input.length, 1, 'input 已含 json 时不追加');
   const plain = Plan.buildResponsesBody({ model: 'm', messages: MESSAGES });
+  assert.equal(plain.input.length, 1, '非 JSON 模式不追加');
   for (const k of ['temperature', 'max_output_tokens', 'top_p', 'metadata', 'user', 'previous_response_id', 'service_tier', 'reasoning', 'text']) assert.ok(!(k in plain), k);
 });
 
@@ -320,6 +324,25 @@ test('runResponses：JSON 格式被拒时回退；推理强度被拒时明确报
     fetchImpl: async () => jsonRes(400, { error: { code: 'subscription_sharing_unsupported_capability', param: 'reasoning.effort' } }),
     getAccessToken: async () => 'a', model: 'm', messages: MESSAGES, reasoningEffort: 'xhigh',
   }), (e) => e.code === 'unsupported_reasoning_effort');
+
+  // 事件流中的 JSON 格式错误（HTTP 200）：改为普通文本再试一次，错误信息不写「HTTP 200」
+  const streamBodies = [];
+  const viaStream = await Plan.runResponses({
+    fetchImpl: async (u, init) => {
+      streamBodies.push(JSON.parse(init.body));
+      return streamBodies.length === 1
+        ? sse([{ type: 'error', code: 'invalid_request_error', param: 'input', message: "Response input messages must contain the word 'json' in some form to use 'text.format' of type 'json_object'." }])
+        : sse(completedEvents('{"ok":true}'));
+    },
+    getAccessToken: async () => 'a', model: 'm', messages: MESSAGES, jsonMode: true, maxRetries: 0,
+  });
+  assert.equal(viaStream.text, '{"ok":true}');
+  assert.equal(viaStream.jsonMode, false);
+  assert.ok(streamBodies[0].text && !streamBodies[1].text);
+  await assert.rejects(Plan.runResponses({
+    fetchImpl: async () => sse([{ type: 'error', code: 'server_is_overloaded', message: 'busy' }]),
+    getAccessToken: async () => 'a', model: 'm', messages: MESSAGES,
+  }), (e) => e.code === 'model_error' && !/HTTP 200/.test(e.message) && /OpenAI 拒绝了请求/.test(e.message));
 
   let token = 'old';
   let refreshed = 0;

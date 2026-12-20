@@ -105,7 +105,7 @@
 
 不发送：Cookie、Token、私信、其他推文、本地历史评估或决策记录。
 
-**ChatGPT 账号模式**（设置页「调用方式」选「ChatGPT 账号」并登录）：提示词、校验、计分与约束都与 API 模式相同，只是由后台用 ChatGPT 套餐额度调用 OpenAI Responses 接口：system 消息作为 `instructions`，user 消息作为 `input`，不发送温度与输出上限；结果标记 `channel: 'chatgpt'`，面板标为「AI 评估 · ChatGPT 账号」。额度用完时显示「Usage limit reached」，不展示任何分数，本地初筛不受影响。
+**ChatGPT 账号模式**（设置页「调用方式」选「ChatGPT 账号」并登录）：提示词、校验、计分与约束都与 API 模式相同，只是由后台用 ChatGPT 套餐额度调用 OpenAI Responses 接口：system 消息作为 `instructions`，user 消息作为 `input`，不发送温度与输出上限；JSON 模式下若 `input` 中没有「json」一词，追加一句「请只输出 JSON 对象。」（OpenAI 的要求）；结果标记 `channel: 'chatgpt'`，面板标为「AI 评估 · ChatGPT 账号」。额度用完时显示「Usage limit reached」，不展示任何分数，本地初筛不受影响。
 
 **手动转交模式**（设置页「调用方式」选「手动转交」）：面板改为「复制提示词」，扩展不发任何请求。
 

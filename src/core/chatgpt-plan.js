@@ -420,6 +420,9 @@
    * store=false、stream=true；不发送 temperature、max_output_tokens 等不支持的字段。
    * reasoning 与 text.format 文档未列为支持或不支持：只在用户选择推理强度 / 开启 JSON 模式时发送，被拒时另行处理。
    */
+  /** JSON 模式下 OpenAI 要求 input 中（instructions 不算）出现「json」一词；没有时追加这一句 */
+  const JSON_HINT = '请只输出 JSON 对象。';
+
   function buildResponsesBody(o) {
     const msgs = Array.isArray(o.messages) ? o.messages : [];
     const instructions = msgs.filter((m) => m && m.role === 'system').map((m) => String(m.content || '')).join('\n\n');
@@ -427,7 +430,10 @@
     const body = { model: String(o.model || ''), input, store: false, stream: true };
     if (instructions) body.instructions = instructions;
     if (o.reasoningEffort) body.reasoning = { effort: String(o.reasoningEffort) };
-    if (o.jsonMode) body.text = { format: { type: 'json_object' } };
+    if (o.jsonMode) {
+      body.text = { format: { type: 'json_object' } };
+      if (!input.some((m) => /json/i.test(m.content))) input.push({ role: 'user', content: JSON_HINT });
+    }
     return body;
   }
 
@@ -538,17 +544,24 @@
     const known = PLAN_ERRORS[info.code];
     const suffix = requestId ? `（请求 ID ${String(requestId).slice(0, 80)}）` : '';
     if (known) return err(known.code, `${known.message}${info.param ? `［${info.param}］` : ''}${suffix}`, { status: info.status, planCode: info.code, param: info.param, retryable: known.retry, requestId: requestId || '' });
-    let code = 'http_error';
+    let code = info.status === 200 ? 'model_error' : 'http_error';
     if (info.status === 401) code = 'chatgpt_auth';
     else if (info.status === 403) code = 'chatgpt_forbidden';
     else if (info.status === 404) code = 'not_found';
     else if (info.status === 429) code = 'rate_limited';
     else if (info.status >= 500) code = 'server_error';
-    return err(code, `请求失败（HTTP ${info.status}${info.code ? ` ${info.code}` : ''}）${info.message ? `：${info.message}` : ''}${suffix}`, { status: info.status, planCode: info.code, param: info.param, retryable: info.status === 503 || info.status >= 500, requestId: requestId || '' });
+    // 事件流中的错误（HTTP 200）不写状态码，避免误以为请求成功
+    const head = info.status === 200 ? `OpenAI 拒绝了请求${info.code ? `（${info.code}）` : ''}` : `请求失败（HTTP ${info.status}${info.code ? ` ${info.code}` : ''}）`;
+    return err(code, `${head}${info.message ? `：${info.message}` : ''}${suffix}`, { status: info.status, planCode: info.code, param: info.param, retryable: info.status === 503 || info.status >= 500, requestId: requestId || '' });
   }
 
   function isTextParam(p) {
     return /^text(\.|$)|format|json/i.test(String(p || ''));
+  }
+
+  /** 是否是 JSON 输出格式（text.format）被拒：按参数名或错误说明判断 */
+  function isJsonFormatError(info) {
+    return isTextParam(info.param) || /text\.format|json_object|response_format|'json'/i.test(String(info.message || ''));
   }
 
   function isReasoningParam(p) {
@@ -618,7 +631,7 @@
             throw err('unsupported_reasoning_effort', `订阅额度调用不接受推理强度「${o.reasoningEffort}」：请在设置页「AI 模型」改为「模型默认」`, { status: 400, param: info.param, requestId });
           }
         }
-        if (info.status === 400 && jsonMode && !info.code && isTextParam(info.param)) { jsonMode = false; continue; }
+        if (info.status === 400 && jsonMode && isJsonFormatError(info)) { jsonMode = false; continue; }
         if (info.status === 401 && !authRetried && typeof o.onAuthFailure === 'function') {
           authRetried = true;
           await o.onAuthFailure();
@@ -633,6 +646,7 @@
       const textParts = [];
       let completed = null;
       let failure = null;
+      let failureInfo = null;
       try {
         await readSse(res.body, (ev) => {
           const type = ev && ev.type;
@@ -640,7 +654,8 @@
           else if (type === 'response.completed') { completed = ev.response || {}; return false; }
           else if (type === 'response.failed') {
             const e = (ev.response && ev.response.error) || {};
-            failure = planError({ status: 200, code: String(e.code || 'unknown_error'), param: String(e.param || ''), message: String(e.message || '') }, requestId);
+            failureInfo = { status: 200, code: String(e.code || ''), param: String(e.param || ''), message: String(e.message || '') };
+            failure = planError(failureInfo, requestId);
             return false;
           } else if (type === 'response.incomplete') {
             const reason = ev.response && ev.response.incomplete_details && ev.response.incomplete_details.reason;
@@ -648,7 +663,8 @@
             return false;
           } else if (type === 'error') {
             const e = ev.error || ev;
-            failure = planError({ status: 200, code: String(e.code || ''), param: String(e.param || ''), message: String(e.message || '') }, requestId);
+            failureInfo = { status: 200, code: String(e.code || ''), param: String(e.param || ''), message: String(e.message || '') };
+            failure = planError(failureInfo, requestId);
             return false;
           }
           return true;
@@ -662,6 +678,8 @@
         throw lastErr;
       }
       cleanup();
+      // JSON 输出格式在流中被拒：改为普通文本再试一次（结果仍做结构校验；不占失败重试次数）
+      if (failure && jsonMode && failureInfo && isJsonFormatError(failureInfo)) { jsonMode = false; continue; }
       if (failure) {
         lastErr = failure;
         if (failure.retryable && attempt < maxRetries) { await sleep(backoff(attempt)); attempt++; continue; }
@@ -728,6 +746,7 @@
     fetchJwks,
     verifyIdToken,
     parseModelList,
+    JSON_HINT,
     buildResponsesBody,
     parseSseBlock,
     readSse,
