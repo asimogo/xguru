@@ -111,7 +111,7 @@
 | `src/core/content-judge.js` | 内容脚本 / 设置页 / Node | L0 初筛、评估提示词、AI 输出校验、本地约束与最终评分、缓存键；手动转交的提示词合成与回复解析（`buildRelayPrompt` / `parseRelayReply`） |
 | `src/core/decision-log.js` | 内容脚本 / 设置页 / Node | 评估缓存、决策记录、已处理状态、导出（JSON / CSV）与脱敏 |
 | `src/core/xcos-store.js` | 内容脚本 / 设置页 | `chrome.storage.local` 适配与按键串行写入；备份与清除 |
-| `src/core/xcos-draft.js` | 内容脚本 / Node | 写稿与爆款拆解通道（Phase 2 先行项）：引擎选择、生成前的发送范围说明、写稿 / 拆解消息（系统规则 + 账号战略摘要 + 上游提示词原文）、推文事实转写稿素材、原创角度转写稿方式；纯函数 |
+| `src/core/xcos-draft.js` | 内容脚本 / Node | 写稿、爆款拆解与评论区巡检通道（Phase 2 先行项）：引擎选择、生成前的发送范围说明、写稿 / 拆解 / 巡检消息（系统规则 + 账号战略摘要 + 上游提示词原文）、推文事实转写稿素材、原创角度转写稿方式、各类输出上限（`maxTokensFor`）；纯函数 |
 | `src/core/radar.js`（扩展） | 内容脚本 / Node | `extractTweetFacts / extractTimelineFacts`：缺失字段保留 `null` |
 | `src/core/chatgpt-plan.js` | 后台 / 设置页 / Node | Sign in with ChatGPT：PKCE、授权网址、回调校验、换取 / 刷新 / 吊销令牌、ID 令牌验签（WebCrypto）、模型列表解析、`/v1/responses` 流式调用与错误映射；不读写存储 |
 | `src/core/ai-brain.js`（扩展） | 后台 / 内容脚本 / Node | `runChatCompletion`（超时、取消、重试、JSON 模式回退、参数自动调整与手动指定、推理强度）、并发闸门、每日预算 |
@@ -157,7 +157,8 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `injectFeedDecorations` | 开始时询问 `wantsTargets`；结束时 `xcosCall('decorate', targets)` |
 | `handleRouteChange` | `xcosCall('onRouteChange', pathname)` |
 | 创建 `sharedAiBrain` 之后 | `registerProvider('xcos', …)`：`generate` 调用 `xcosCall('aiGenerate', prompt)` |
-| `generateCopilotDraft`、`generateCopilotBreakdown` | `callCopilotAi`：`xcosDraft.currentEngine` 为 `xcos` 时以 `providerId: 'xcos'` 调用（拆解另带 `xcosKind: 'breakdown'`），否则与原来相同 |
+| `generateCopilotDraft`、`generateCopilotBreakdown`、`runReplyGuardScan`、`regenerateOneReplyGuardCard` | `callCopilotAi`：`xcosDraft.currentEngine` 为 `xcos` 时以 `providerId: 'xcos'` 调用（拆解带 `xcosKind: 'breakdown'`，批量巡检带 `xcosKind: 'replyGuard'`），否则与原来相同 |
+| `checkReplyGuardAutoScan`、`rg-settings-scan` | 引擎为 `xcos` 时不自动巡检；本页第一次从巡检设置点「立即巡检」时只打开召唤页 |
 | `openBreakdownForSource` | 用 X Creator OS 引擎且没有缓存时设 `awaitStart`，不立即生成；`copilot-breakdown-start` 开始 |
 | 写稿失败的按钮、XGuru 设置的引擎卡片 | `xcos-open-options` → `xcosCall('openOptions')`；切换引擎卡片时显示或隐藏 X Creator OS 说明 |
 | `openCopilotForSource` / `ensureReplyThreadContext` | 新选项 `noContextFetch`：为真时只用页面与已捕获的数据补全原帖上下文，不重放 `TweetDetail` |
@@ -212,9 +213,9 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 `manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
 
-### 7.6 帮我写稿与爆款拆解（Phase 2 先行项）
+### 7.6 帮我写稿、爆款拆解与评论区巡检（Phase 2 先行项）
 
-上游写稿小精灵与爆款拆解的生成经过 `ai-brain.createBrain` 的引擎注册表。X Creator OS 不改上游提示词与解析，只在上游选中的引擎被安全策略关闭时换一个引擎（下图以写稿为例）：
+上游写稿小精灵、爆款拆解与评论区巡检的生成经过 `ai-brain.createBrain` 的引擎注册表。X Creator OS 不改上游提示词与解析，只在上游选中的引擎被安全策略关闭时换一个引擎（下图以写稿为例）：
 
 ```
 用户点「帮我写稿 / 帮我评价」（信息流按钮）或详情面板「用这个角度写稿」（xcosHost.openDraft）
@@ -238,4 +239,6 @@ copilot.parseDraftResponse（上游，不变）→ 草稿卡片；用户点「�
 
 爆款拆解走同一条路：流速徽章「拆解这条」→ `openBreakdownForSource`（X Creator OS 引擎时先显示引擎与发送范围，等用户点「开始拆解」）→ `generateCopilotBreakdown` → `copilot.buildBreakdownPrompt`（上游，不变）→ `callCopilotAi(prompt, { xcosKind: 'breakdown' })` → `buildMessages(…, { kind: 'breakdown' })`（拆解规则：只分析推文本身，只有复用切入结合战略）→ `copilot.parseBreakdownResponse`（上游，不变）。
 
-回复守卫、风格卡提取、爆款公式解读仍调用 `callAiProvider`，不经过这里。
+评论区巡检：召唤页（`view.js` 显示 `sendScopeText(eng, 'replyGuard', { windowHours, batchLimit })`）→ 用户点「立即召唤精灵」→ `runReplyGuardScan({ trigger: 'manual' })`：先经 `net-tap.js` 请求提及 / 通知与候选评论的帖子详情（上游，不变）→ `reply-guard.buildBatchReplyPrompt`（上游，不变）→ `callCopilotAi(prompt, { xcosKind: 'replyGuard' })` → `buildMessages(…, { kind: 'replyGuard' })`（回复原则、risk 只依据评论内容）→ `xcos:ai-chat`（`maxTokens: 3000`）→ `reply-guard.parseBatchReplyResponse`（上游，不变）→ 卡片。单条「重写」用 `copilot.buildDraftPrompt` 与写稿规则。`API_POSTING_ENABLED = false`，卡片不会被发出。
+
+风格卡提取、爆款公式解读仍调用 `callAiProvider`，不经过这里。
