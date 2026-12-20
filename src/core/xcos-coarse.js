@@ -14,7 +14,8 @@
 
   const STYLE_ID = 'coarse_satire';
   const SPEC_VERSION = '3.0';
-  const PROMPT_VERSION = `${STYLE_ID}@${SPEC_VERSION}`;
+  /** 提示词版本：3.0 规范 + 按账号改写身份（ROLE_SWAPS）；提示词文字变化时递增末位，便于按版本对照效果 */
+  const PROMPT_VERSION = `${STYLE_ID}@${SPEC_VERSION}.1`;
   /** 多版本模式最多 4 条、每条可到 400 字，JSON 外壳另占一些；网关上限 4000 */
   const MAX_TOKENS = 3000;
 
@@ -181,8 +182,55 @@
     return SENSITIVE_PATTERNS.filter((p) => p.re.test(all)).map((p) => p.label);
   }
 
+  /** 规范原文（逐字） */
   function promptFor(task) {
     return task === 'reply' ? PROMPT_REPLY : PROMPT_ORIGINAL;
+  }
+
+  /*
+   * 账号角色：规范 V3.0 的提示词按觀筑先生撰写，但粗鄙流适用于所有账号。
+   * 发送前把下面这些写死觀筑先生身份、背景与专业视角的句子换成当前账号自己的角色：名称与 Handle 来自账号战略，
+   * 身份、专业背景、赛道与受众见系统消息末尾的【账号战略】。其余规范文字不变。
+   * 每处原文都必须在规范中恰好出现一次（有测试）；规范改动时一并检查这里。
+   */
+  const ROLE_SWAPS = Object.freeze({
+    original: Object.freeze([
+      ['你是「觀筑先生」的 X（Twitter）原创文案创作者，精通内容传播、社会心理、黑色幽默和讽刺文学。觀筑先生是一位具有建筑设计、房地产、酒店公寓运营、资产管理及 AI 创业经验的跨界观察者。',
+        (r) => `你是${r.who}的 X（Twitter）原创文案创作者，精通内容传播、社会心理、黑色幽默和讽刺文学。${r.identity}`],
+      ['优先选择虚伪双标、利益分配、房地产与资产幻觉、', () => '优先选择虚伪双标、利益分配、资产幻觉、'],
+    ]),
+    reply: Object.freeze([
+      ['你是「觀筑先生」的 X 爆款回复文案创作者，擅长粗鄙流、黑色幽默、神反转、社会讽刺、专业观点降维。',
+        (r) => `你是${r.who}的 X 爆款回复文案创作者，擅长粗鄙流、黑色幽默、神反转、社会讽刺、专业观点降维。${r.identity}`],
+      ['8. 能否自然结合觀筑先生的专业视角？', (r) => `8. 能否自然结合${r.name}的专业视角？`],
+      ['11. **专业视角降维**：自然结合建筑、房地产、资产定价权、商业运营、酒店、现金流等，别硬套术语。',
+        () => '11. **专业视角降维**：自然结合账号自己的专业背景与赛道（见文末【账号战略】），别硬套术语。'],
+      ['- 是否符合觀筑先生的人设？', (r) => `- 是否符合${r.name}的人设？`],
+    ]),
+  });
+
+  /** 当前账号的角色：名称取账号战略的「账号名称」，没有时用 @Handle；没有战略时不假定任何职业与背景 */
+  function roleFor(handle, strategy) {
+    const st = strategy && strategy.accountHandle ? strategy : null;
+    const h = cleanHandle((st && st.accountHandle) || handle);
+    const rawName = st && st.accountName ? String(st.accountName).replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+    const name = rawName || (h ? `@${h}` : '创作者');
+    const who = rawName ? `「${rawName}」${h ? `（@${h}）` : ''}` : (h ? `创作者 @${h} ` : '创作者');
+    const identity = st
+      ? `${name}的身份、专业背景、赛道与目标受众以文末【账号战略】为准：只按账号战略写人设与专业视角，不要套用其他账号或本规范示例里的身份与背景。`
+      : '当前账号尚未配置账号战略：不要假定或虚构创作者的职业、专业背景或经历。';
+    return { name, who, identity };
+  }
+
+  /** 发送用的提示词：规范原文 + 账号角色替换 */
+  function rolePrompt(task, opts) {
+    const o = opts || {};
+    const role = roleFor(o.handle, o.strategy);
+    let text = promptFor(task);
+    for (const [from, to] of ROLE_SWAPS[task === 'reply' ? 'reply' : 'original']) {
+      text = text.split(from).join(to(role));
+    }
+    return text;
   }
 
   function buildSystem(task, opts) {
@@ -191,7 +239,7 @@
     const st = o.strategy && o.strategy.accountHandle ? o.strategy : null;
     const isReply = task === 'reply';
     return [
-      promptFor(task),
+      rolePrompt(task, { handle, strategy: st }),
       '',
       '---',
       '【X Creator OS 附加规则（与上文冲突时以这里为准）】',
@@ -214,7 +262,7 @@
       '6. 即使去掉脏话，新观点依然成立。',
       '5–6 分优先推荐粗鄙流；3–4 分可尝试轻至中度；0–2 分推荐普通表达。粗鄙等级不等于质量；自动强度按题材调整，不固定 L3。',
       '',
-      '【语感参考（只用来把握结构与语感：不要照抄，不要反复用同一个梗；也不代表真实流量成绩）】',
+      '【语感参考（只用来把握结构与语感：不要照抄，不要反复用同一个梗；也不代表真实流量成绩。示例的题材不代表当前账号的赛道，选题按【账号战略】）】',
       ...EXAMPLES.map((e) => `- ${e.type}：${e.text}`),
       '【反例（不要这样写）】',
       ...NG_EXAMPLES.map((s) => `- ${s}`),
@@ -540,11 +588,11 @@
     const to = e.mode === 'chatgpt' ? 'OpenAI（用你的 ChatGPT 套餐额度，store=false）' : '你在扩展设置页配置的 API 服务商';
     const isReply = task === 'reply';
     const src = isReply ? '要回复的推文正文及原帖上下文（最多 3 条）' : '参考推文正文（如有）';
-    return `粗鄙流只经 X Creator OS 的 AI 设置生成，不使用 XGuru 设置里的 AI 引擎。点击生成后发送给${to}：粗鄙流规范的${isReply ? '回复版' : '原创版'}提示词与示例、${src}、你填写的选题与思路方向、所选风格／强度／输出模式／语言、选定的角度或要迭代的当前草稿（如有），以及账号战略摘要；不发送写作分身的推文样本与风格卡，也不发送「小精灵设定」；计入每日调用预算。适配分与质量分是模型的启发式自评，不是流量预测；草稿只在你点「填入」时写进 X 编辑器，不会自动发布或回复。`;
+    return `粗鄙流只经 X Creator OS 的 AI 设置生成，不使用 XGuru 设置里的 AI 引擎。点击生成后发送给${to}：粗鄙流规范的${isReply ? '回复版' : '原创版'}提示词（身份换成当前账号自己的角色）与示例、${src}、你填写的选题与思路方向、所选风格／强度／输出模式／语言、选定的角度或要迭代的当前草稿（如有），以及账号战略摘要；不发送写作分身的推文样本与风格卡，也不发送「小精灵设定」；计入每日调用预算。适配分与质量分是模型的启发式自评，不是流量预测；草稿只在你点「填入」时写进 X 编辑器，不会自动发布或回复。`;
   }
 
   const api = {
-    STYLE_ID, SPEC_VERSION, PROMPT_VERSION, MAX_TOKENS, PROMPT_ORIGINAL, PROMPT_REPLY, EXAMPLES, NG_EXAMPLES,
+    STYLE_ID, SPEC_VERSION, PROMPT_VERSION, MAX_TOKENS, PROMPT_ORIGINAL, PROMPT_REPLY, EXAMPLES, NG_EXAMPLES, ROLE_SWAPS, roleFor, rolePrompt,
     TEMPLATE, STYLES, MODES, LANGS, LEVELS, LEVEL_LABELS, LEVEL_DESC, REVISIONS, LIMITS,
     defaultOptions, normalizeOptions, setOption, optionsKey, initialState, normalizeRequest, requestError, sensitiveHint, promptFor,
     buildMessages, parseResult, draftsFromResult, suitabilityText, adoptMeta, currentEngine, isAvailable, sendScopeText,

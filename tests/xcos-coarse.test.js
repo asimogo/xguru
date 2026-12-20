@@ -37,7 +37,7 @@ test('粗鄙流提示词：原创版与回复版逐字取自规范文档，示�
   assert.equal(XC.PROMPT_ORIGINAL, block('ORIGINAL'));
   assert.equal(XC.PROMPT_REPLY, block('REPLY'));
   assert.equal(XC.STYLE_ID, 'coarse_satire');
-  assert.equal(XC.PROMPT_VERSION, 'coarse_satire@3.0');
+  assert.equal(XC.PROMPT_VERSION, 'coarse_satire@3.0.1');
   assert.match(SPEC, /# X Creator OS — 粗鄙流爆款创作规范 V3\.0/);
   const sec5 = SPEC.slice(SPEC.indexOf('## 5.'), SPEC.indexOf('## 6.'));
   assert.equal(XC.EXAMPLES.length, 10);
@@ -51,10 +51,12 @@ test('粗鄙流路由：原创与回复各用自己的系统提示词，不混�
   const reply = XC.buildMessages({ task: 'reply', source: { authorHandle: 'foo', text: '房子卖不掉，每月还在交物业费和贷款' } }, { handle: 'ArchAsset' });
   assert.equal(orig.length, 2);
   assert.deepEqual(orig.map((m) => m.role), ['system', 'user']);
-  assert.ok(orig[0].content.startsWith(XC.PROMPT_ORIGINAL));
-  assert.ok(!orig[0].content.includes(XC.PROMPT_REPLY.slice(0, 40)));
-  assert.ok(reply[0].content.startsWith(XC.PROMPT_REPLY));
-  assert.ok(!reply[0].content.includes(XC.PROMPT_ORIGINAL.slice(0, 40)));
+  assert.ok(orig[0].content.startsWith(XC.rolePrompt('original', { handle: 'ArchAsset' })));
+  assert.ok(orig[0].content.startsWith('你是创作者 @ArchAsset 的 X（Twitter）原创文案创作者'));
+  assert.ok(!orig[0].content.includes('爆款回复文案创作者'));
+  assert.ok(reply[0].content.startsWith(XC.rolePrompt('reply', { handle: 'ArchAsset' })));
+  assert.ok(reply[0].content.startsWith('你是创作者 @ArchAsset 的 X 爆款回复文案创作者'));
+  assert.ok(!reply[0].content.includes('原创文案创作者'));
   assert.match(orig[1].content, /【创作类型】原创推文（按原创版规范）/);
   assert.match(reply[1].content, /【创作类型】回复推文（按回复版规范）/);
   assert.match(orig[0].content, /参考推文只用来找话题、冲突与反差：不要把别人的内容改写后当作原创/);
@@ -170,7 +172,7 @@ test('粗鄙流结果校验：合法结果拆成正文与元数据；代码块�
   assert.equal(r.suitabilityScore, 5);
   assert.equal(r.qualityScore, 86);
   assert.deepEqual(r.factCheckNotes, ['X 政策生效日期未核实']);
-  assert.equal(r.promptVersion, 'coarse_satire@3.0');
+  assert.equal(r.promptVersion, XC.PROMPT_VERSION);
   assert.deepEqual(r.request, { task: 'original', style: 'coarse_satire', intensity: 'auto', mode: 'draft', lang: 'zh-Hant' });
   assert.deepEqual(r.angles, []);
   assert.deepEqual(r.variants, []);
@@ -247,7 +249,7 @@ test('粗鄙流：结果转成写稿卡片、采用记录（拿不到的数据�
   assert.deepEqual(meta, {
     style: 'coarse_satire', task: 'reply', requestedStyle: 'coarse_satire', requestedIntensity: 'auto', mode: 'variants', lang: 'zh-Hant',
     appliedStyle: 'coarse_satire', intensity: 4, suitabilityScore: 6, qualityScore: null, angle: null,
-    promptVersion: 'coarse_satire@3.0', model: 'gpt-x', edited: true,
+    promptVersion: XC.PROMPT_VERSION, model: 'gpt-x', edited: true,
   });
   assert.equal(XC.adoptMeta(res, { draftIdx: 0 }).angle, '双标');
   assert.equal(XC.adoptMeta(res, {}).model, null);
@@ -262,7 +264,7 @@ test('粗鄙流：结果转成写稿卡片、采用记录（拿不到的数据�
   const acct = S.emptyAccount('ArchAsset');
   const entry = C.recordAdoptedDraft(acct, { text: '老板画饼', templateId: 'coarse_satire', styleMeta: Object.assign({}, meta, { nested: { a: 1 }, long: 'x'.repeat(500) }) }, 1000);
   assert.equal(entry.styleMeta.intensity, 4);
-  assert.equal(entry.styleMeta.promptVersion, 'coarse_satire@3.0');
+  assert.equal(entry.styleMeta.promptVersion, XC.PROMPT_VERSION);
   assert.equal(entry.styleMeta.qualityScore, null);
   assert.ok(!('nested' in entry.styleMeta));
   assert.equal(entry.styleMeta.long.length, 120);
@@ -278,7 +280,7 @@ test('粗鄙流引擎：只经 X Creator OS 的 AI 设置；关闭或未读到�
   const scope = XC.sendScopeText(XC.currentEngine(fakeSafety(true, CFG())), 'reply');
   assert.match(scope, /不使用 XGuru 设置里的 AI 引擎/);
   assert.match(scope, /OpenAI（用你的 ChatGPT 套餐额度，store=false）/);
-  assert.match(scope, /回复版提示词与示例、要回复的推文正文及原帖上下文/);
+  assert.match(scope, /回复版提示词（身份换成当前账号自己的角色）与示例、要回复的推文正文及原帖上下文/);
   assert.match(scope, /不发送写作分身的推文样本与风格卡，也不发送「小精灵设定」/);
   assert.match(scope, /计入每日调用预算/);
   assert.match(scope, /不是流量预测/);
@@ -429,4 +431,54 @@ test('粗鄙流接线：点击才生成、只经 X Creator OS、不保存为默�
   assert.ok(js.indexOf('src/core/xcos-coarse.js') < js.indexOf('src/content/view.js'));
   assert.ok(!manifest.content_scripts[0].js.includes('src/core/xcos-coarse.js'), '不进入页面 MAIN world');
   assert.match(JSON.parse(read('package.json')).scripts.check, /node --check src\/core\/xcos-coarse\.js/);
+});
+
+test('粗鄙流适用于所有账号：提示词里觀筑先生的身份与背景换成当前账号自己的角色，其余规范文字不变', () => {
+  // 每处被替换的原文都在规范里恰好出现一次；替换后规范其余部分保持不变
+  for (const [task, base] of [['original', XC.PROMPT_ORIGINAL], ['reply', XC.PROMPT_REPLY]]) {
+    for (const [from] of XC.ROLE_SWAPS[task]) assert.equal(base.split(from).length - 1, 1, `${task}：${from.slice(0, 24)}`);
+    let rest = XC.rolePrompt(task, { handle: 'x' });
+    let orig = base;
+    for (const [from, to] of XC.ROLE_SWAPS[task]) { orig = orig.split(from).join(''); rest = rest.split(to(XC.roleFor('x', null))).join(''); }
+    assert.equal(rest, orig, `${task}：替换以外的规范文字不变`);
+  }
+
+  const asi = ST.validateStrategy(Object.assign(ST.createEmptyStrategy('asimogo'), {
+    accountName: 'ASIMO | Architect & Builder',
+    background: '2005～2008 年是程序员，2008 年后转建筑师，2026 年重返程序员赛道。',
+    coreTracks: [{ name: 'AI 及 AI 应用', keywords: ['AI'] }],
+    extendedTracks: [{ name: 'SaaS', keywords: ['SaaS'] }],
+    targetAudience: ['程序员', 'AI 实践者'],
+  })).value;
+  const arch = ST.strategyFromPreset('archasset', 'ArchAsset').value;
+  for (const task of ['original', 'reply']) {
+    const req = task === 'reply' ? { task, source: { authorHandle: 'foo', text: 'AI agent 要不要确认用户的专业身份' } } : { task, topic: 'AI agent 的权限设计' };
+    const sysA = XC.buildMessages(req, { handle: 'asimogo', strategy: asi })[0].content;
+    assert.match(sysA, /^你是「ASIMO \| Architect & Builder」（@asimogo）的 X/);
+    assert.ok(!/觀筑|观筑/.test(sysA), `${task}：其他账号的提示词里没有觀筑先生`);
+    assert.ok(!sysA.includes('酒店公寓运营') && !sysA.includes('自然结合建筑、房地产、资产定价权'), `${task}：没有觀筑先生的专业背景`);
+    assert.match(sysA, /以文末【账号战略】为准：只按账号战略写人设与专业视角/);
+    assert.match(sysA, /账号：ASIMO \| Architect & Builder（@asimogo）/);
+    assert.match(sysA, /核心赛道：AI 及 AI 应用/);
+    assert.match(sysA, /示例的题材不代表当前账号的赛道/);
+    // @ArchAsset 用自己战略里的名称与背景
+    const sysB = XC.buildMessages(req, { handle: 'ArchAsset', strategy: arch })[0].content;
+    assert.match(sysB, /^你是「觀筑先生」（@ArchAsset）的 X/);
+    assert.match(sysB, /具有建筑设计、住宅产品、空间设计经验/);
+    // 没有战略：不假定职业与背景
+    const sysC = XC.buildMessages(req, { handle: 'newbie' })[0].content;
+    assert.match(sysC, /^你是创作者 @newbie 的 X/);
+    assert.match(sysC, /当前账号尚未配置账号战略：不要假定或虚构创作者的职业、专业背景或经历/);
+    assert.ok(!/觀筑|观筑/.test(sysC));
+  }
+  const rp = XC.rolePrompt('reply', { handle: 'asimogo', strategy: asi });
+  assert.match(rp, /8\. 能否自然结合ASIMO \| Architect & Builder的专业视角？/);
+  assert.match(rp, /11\. \*\*专业视角降维\*\*：自然结合账号自己的专业背景与赛道（见文末【账号战略】）/);
+  assert.match(rp, /- 是否符合ASIMO \| Architect & Builder的人设？/);
+  assert.match(XC.rolePrompt('original', { strategy: asi }), /优先选择虚伪双标、利益分配、资产幻觉、经济周期/);
+  // 换行与过长的名称会被整理
+  assert.equal(XC.roleFor('a', { accountHandle: 'a', accountName: '多\n行\t名称' }).name, '多 行 名称');
+  assert.equal(XC.roleFor('a', { accountHandle: 'a', accountName: 'x'.repeat(80) }).name.length, 60);
+  // 发送范围写明身份按当前账号
+  assert.match(XC.sendScopeText(XC.currentEngine(fakeSafety(true, CFG())), 'original'), /原创版提示词（身份换成当前账号自己的角色）与示例/);
 });
