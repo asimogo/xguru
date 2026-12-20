@@ -14,8 +14,11 @@
 
   const STYLE_ID = 'coarse_satire';
   const SPEC_VERSION = '3.0';
-  /** 提示词版本：3.0 规范 + 按账号改写身份（ROLE_SWAPS）；提示词文字变化时递增末位，便于按版本对照效果 */
-  const PROMPT_VERSION = `${STYLE_ID}@${SPEC_VERSION}.1`;
+  /**
+   * 提示词版本：3.0 规范 + 按账号改写身份（ROLE_SWAPS，.1）+ 语言默认跟随原推（.2）；
+   * 提示词文字变化时递增末位，便于按版本对照效果
+   */
+  const PROMPT_VERSION = `${STYLE_ID}@${SPEC_VERSION}.2`;
   /** 多版本模式最多 4 条、每条可到 400 字，JSON 外壳另占一些；网关上限 4000 */
   const MAX_TOKENS = 3000;
 
@@ -54,7 +57,8 @@
 
   const STYLES = Object.freeze(['coarse_satire', 'auto']);
   const MODES = Object.freeze(['draft', 'angles', 'variants']);
-  const LANGS = Object.freeze(['zh-Hant', 'zh-Hans']);
+  /** auto：跟随原推的语言（账号主人要求写作功能一律以原推的语言为准）；也可指定繁体或简体 */
+  const LANGS = Object.freeze(['auto', 'zh-Hant', 'zh-Hans']);
   const LEVELS = Object.freeze([1, 2, 3, 4, 5]);
   const RESULT_STYLES = Object.freeze(['coarse_satire', 'normal']);
   const LEVEL_LABELS = Object.freeze({ 1: '市井幽默', 2: '轻度粗鄙', 3: '中度粗鄙', 4: '重度粗鄙', 5: '核弹级粗鄙' });
@@ -95,7 +99,7 @@
   }
 
   function defaultOptions() {
-    return { style: 'coarse_satire', intensity: 'auto', mode: 'draft', lang: 'zh-Hant' };
+    return { style: 'coarse_satire', intensity: 'auto', mode: 'draft', lang: 'auto' };
   }
 
   /** 面板选项：风格（粗鄙流 / 自动判断）、强度（自动 / L1–L5）、输出模式、语言；无效值回到默认 */
@@ -106,7 +110,7 @@
       style: STYLES.includes(x.style) ? x.style : 'coarse_satire',
       intensity: LEVELS.includes(lv) ? lv : 'auto',
       mode: MODES.includes(x.mode) ? x.mode : 'draft',
-      lang: LANGS.includes(x.lang) ? x.lang : 'zh-Hant',
+      lang: LANGS.includes(x.lang) ? x.lang : 'auto',
     };
   }
 
@@ -128,7 +132,7 @@
 
   /**
    * 生成请求（规范 §6 CoarseSatireRequest 的本地形态）：
-   * { task: 'original' | 'reply', style, intensity, mode, lang,
+   * { task: 'original' | 'reply', style, intensity, mode, lang, outputLang（lang 为 auto 时 X Creator OS 判断的输出语言，见 xcos-draft.js outputLanguage）,
    *   source: { authorHandle, authorName, text }（原创为参考推文，回复为要回复的推文）, thread: [{ authorHandle, text }]（回复的原帖上下文）,
    *   topic, idea（创作者本人填写）, selectedAngle, previousDraft + revisionInstruction（迭代）, avoidAngle（换个角度） }
    * 选定角度或迭代时只出一稿。
@@ -157,6 +161,7 @@
       intensity: o.intensity,
       mode: selectedAngle || previousDraft ? 'draft' : o.mode,
       lang: o.lang,
+      outputLang: o.lang === 'auto' && XD && typeof XD.normalizeOutputLanguage === 'function' ? XD.normalizeOutputLanguage(r.outputLang) : null,
       source,
       thread: task === 'reply' ? thread : [],
       topic: clip(r.topic, LIMITS.topic),
@@ -311,6 +316,29 @@
     '正文里不要放标题、话题标签、表情符号、评分或创作说明。',
   ].join('\n');
 
+  /**
+   * 【语言】：创作者选了繁体 / 简体时照选；「跟随原推」时用 X Creator OS 判断的语言（中文判断不出简繁时按规范默认的繁体），
+   * 非中文时另说明按该语言的 X 习惯写，不把中文的梗直译。
+   */
+  function languageLines(r) {
+    if (r.lang === 'zh-Hans') return ['【语言】简体中文（创作者在思路方向里明确要求其他语言时，服从创作者）。'];
+    if (r.lang === 'zh-Hant') return ['【语言】繁体中文（创作者在思路方向里明确要求简体或其他语言时，服从创作者）。'];
+    const out = r.outputLang;
+    if (!out) return ['【语言】与原推相同的语言；没有原推时用繁体中文（创作者在思路方向里明确要求其他语言时，服从创作者）。'];
+    const id = out.id === 'zh' ? 'zh-Hant' : out.id;
+    const name = XD.langName(id, 'zh');
+    const basis = out.from === 'source'
+      ? (r.task === 'reply' ? '跟随要回复的推文' : '跟随参考原推')
+      : (out.from === 'account' ? '没有参考原推，按账号的主要语言' : '没有参考原推，按界面语言');
+    const lines = [`【语言】${name}（${basis}；创作者在思路方向里明确要求其他语言时，服从创作者）。`];
+    if (out.mixed) lines.push('原推中英混用：可以像原推一样保留常用的英文术语。');
+    if (!/^zh/.test(id)) {
+      lines.push(`用${name}写正文时，按该语言母语者在 X 上的俚语、梗、粗口与讽刺习惯来写，不要把中文的梗、粗口和示例直译；规范里的汉字数按相近的阅读长度换算。角度标题与理由、fallbackReason、factCheckNotes 仍用中文写（给创作者看）。`);
+    }
+    lines.push(`用${name}在 X 上地道的说法：贴近账号核心赛道（见系统消息末尾的【账号战略】）圈内常用、惯用的表达与术语；不要翻译腔。`);
+    return lines;
+  }
+
   function buildUserMessage(req) {
     const r = normalizeRequest(req);
     const isReply = r.task === 'reply';
@@ -329,9 +357,7 @@
     } else {
       lines.push(`【输出模式】最佳单稿：只写一条最好的${isReply ? '回复' : '推文'}（draft）。`);
     }
-    lines.push(r.lang === 'zh-Hans'
-      ? '【语言】简体中文（创作者在思路方向里明确要求其他语言时，服从创作者）。'
-      : '【语言】繁体中文（创作者在思路方向里明确要求简体或其他语言时，服从创作者）。');
+    lines.push(...languageLines(r));
     if (r.selectedAngle) {
       lines.push(`【创作者选定的角度】${r.selectedAngle}`);
       lines.push('直接按这个角度写，不要重复分析。');
@@ -473,7 +499,7 @@
     const base = {
       style: STYLE_ID,
       promptVersion: PROMPT_VERSION,
-      request: { task: r.task, style: r.style, intensity: r.intensity, mode: r.mode, lang: r.lang },
+      request: { task: r.task, style: r.style, intensity: r.intensity, mode: r.mode, lang: r.lang, outputLang: r.outputLang ? r.outputLang.id : null },
       recommendedStyle: obj.recommendedStyle,
       appliedStyle,
       suitabilityScore: suitabilityScore === undefined ? null : suitabilityScore,
@@ -554,6 +580,7 @@
       requestedIntensity: LEVELS.includes(req.intensity) ? req.intensity : (req.intensity === 'auto' ? 'auto' : null),
       mode: MODES.includes(req.mode) ? req.mode : null,
       lang: LANGS.includes(req.lang) ? req.lang : null,
+      outputLang: typeof req.outputLang === 'string' && /^(zh-Hant|zh-Hans|[a-z]{2,3})$/.test(req.outputLang) ? req.outputLang : null,
       appliedStyle: RESULT_STYLES.includes(res.appliedStyle) ? res.appliedStyle : null,
       intensity: LEVELS.includes(intensity) ? intensity : null,
       suitabilityScore: Number.isInteger(res.suitabilityScore) ? res.suitabilityScore : null,

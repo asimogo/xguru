@@ -297,6 +297,8 @@
     const persona = String(o.persona || '').trim();
     const myHandle = normalizeHandle(o.myHandle || '') || 'creator';
     const isEn = o.lang === 'en';
+    /* X Creator OS 开启时：评论给原文（不用 X 的翻译），回复跟随每条评论自己的语言 */
+    const followLang = Boolean(o.followCommentLanguage);
     const useBenchmarkVoice = Boolean(voice && voice.mode === 'benchmark');
     const C = Copilot();
 
@@ -323,7 +325,7 @@
     }
 
     const itemsBlock = candidates.map((c, idx) => {
-      const displayComment = c.translatedText || c.text || '';
+      const displayComment = followLang ? (c.text || c.translatedText || '') : (c.translatedText || c.text || '');
       const parentLine = c.parentText
         ? `\n  Root post: ${String(c.parentText).replace(/\s+/g, ' ').slice(0, 140)}`
         : '';
@@ -337,6 +339,7 @@
         voiceBlock,
         `For EACH item below:`,
         `1. Draft a natural, concise 1-2 sentence reply matching that comment's language and addressing both the root post context and the commenter.`,
+        followLang ? `   Reply in the language of the original comment text (not the interface language); use idiomatic, X-native phrasing common in the account's niche, no translationese.` : '',
         `2. Assess risk for whether this account/comment looks like an AI bot, spam/promo shill, or needs human judgment:`,
         `   - "none": genuine human comment worth replying to.`,
         `   - "bot": generic AI engagement bot / templated praise / obvious bot pattern.`,
@@ -354,6 +357,7 @@
       voiceBlock,
       `请针对以下每一条评论完成两件事：`,
       `1. 结合原帖语境与对方评论内容，用与该评论相同的语言起草 1–2 句自然、接地气、像真人聊天的回复；避免空洞客套或说教。`,
+      followLang ? '   回复的语言以评论原文为准（不是界面语言）；用该语言在 X 上地道的口语，贴近账号所在赛道圈内常用的说法，不要翻译腔。' : '',
       `2. 客观判断对方是否属于以下几类并给出 risk 字段：`,
       `   - "none"：正常真人互动，推荐回复。`,
       `   - "bot"：疑似 AI 刷评机器人（套话、机械附和、无关泛赞等）。`,

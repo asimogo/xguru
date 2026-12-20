@@ -51,9 +51,9 @@
 | `src/core/tz.js` | 时区与自然日计算 | 复用；时区预设补充中南半岛（金边、曼谷、胡志明市、万象、仰光、吉隆坡） |
 | `src/core/radar.js` | 从 GraphQL 响应提取推文、爆款分与流速、关键词画像、候选博主发现 | 复用爆款评分；**扩展** `extractTweetFacts`（保留未知值） |
 | `src/core/benchmarks.js` | 标杆账号库、近期爆款、风格样本、分身包导入导出 | Phase 3 扩展 |
-| `src/core/copilot.js` | 写稿提示词、草稿解析、推文 DOM 定位（`findFeedTweetTargets` 等）、线程上下文 | 复用 DOM 定位与正文提取 |
+| `src/core/copilot.js` | 写稿提示词、草稿解析、推文 DOM 定位（`findFeedTweetTargets` 等）、线程上下文 | 复用 DOM 定位与正文提取；`buildDraftPrompt` 接受可选的输出语言 `outputLang`（X Creator OS 开启时传入），推文提取多带 `lang` / `originalText` / `sourceLang` |
 | `src/core/ai-brain.js` | AI 引擎注册与调度（Grok / Pro / 自定义 API） | **扩展** 网关工具函数（并发、重试、预算、JSON 提取） |
-| `src/core/reply-guard.js` | 评论区未回复候选、批量回复提示词 | 保留；代发能力已关闭 |
+| `src/core/reply-guard.js` | 评论区未回复候选、批量回复提示词 | 保留；代发能力已关闭；X Creator OS 开启时批量提示词用评论原文、回复跟随评论的语言（`followCommentLanguage`） |
 | `src/core/store.js` | 按账号分区的上游数据存储与合并 | 保留；X Creator OS 使用独立的键 |
 | `src/core/log.js` | 诊断日志（过滤敏感字段） | 复用 |
 | `src/content/view.js` | 面板、设置、徽章、弹窗的 HTML | 保留；仅按安全策略隐藏「一键发布」 |
@@ -111,7 +111,7 @@
 | `src/core/content-judge.js` | 内容脚本 / 设置页 / Node | L0 初筛、评估提示词、AI 输出校验、本地约束与最终评分、缓存键；手动转交的提示词合成与回复解析（`buildRelayPrompt` / `parseRelayReply`） |
 | `src/core/decision-log.js` | 内容脚本 / 设置页 / Node | 评估缓存、决策记录、已处理状态、导出（JSON / CSV）与脱敏 |
 | `src/core/xcos-store.js` | 内容脚本 / 设置页 | `chrome.storage.local` 适配与按键串行写入；备份与清除 |
-| `src/core/xcos-draft.js` | 内容脚本 / Node | 写稿、爆款拆解、评论区巡检、风格卡与爆款公式通道（Phase 2 先行项）：引擎选择、生成前的发送范围说明、写稿 / 拆解 / 巡检 / 风格卡 / 爆款公式消息（系统规则 + 账号战略摘要 + 上游提示词原文；风格卡不带战略）、推文事实转写稿素材、原创角度转写稿方式、各类输出上限（`maxTokensFor`）；纯函数 |
+| `src/core/xcos-draft.js` | 内容脚本 / Node | 写稿、爆款拆解、评论区巡检、风格卡与爆款公式通道（Phase 2 先行项）：引擎选择、生成前的发送范围说明、写稿 / 拆解 / 巡检 / 风格卡 / 爆款公式消息（系统规则 + 账号战略摘要 + 上游提示词原文；风格卡不带战略）、推文事实转写稿素材、原创角度转写稿方式、各类输出上限（`maxTokensFor`）、写作输出语言（`outputLanguage` / `promptLanguage`：跟随原推，没有原推时按账号主要语言）；纯函数 |
 | `src/core/xcos-coarse.js` | 内容脚本 / Node | 粗鄙流（Coarse Satire，`coarse_satire`）写作风格（Phase 2 先行项，规范见 [COARSE_SATIRE_SPEC.md](COARSE_SATIRE_SPEC.md)）：原创版 / 回复版提示词与示例（逐字取自规范；发送前把写死觀筑先生身份与背景的几句换成当前账号的角色，`rolePrompt`）、选项与请求规范化、消息构建（素材 JSON 编码后放在 `<source_content>` 中）、结构化结果校验、结果转草稿卡片、采用记录的风格信息、发送范围说明；只经 X Creator OS 网关；纯函数 |
 | `src/core/radar.js`（扩展） | 内容脚本 / Node | `extractTweetFacts / extractTimelineFacts`：缺失字段保留 `null` |
 | `src/core/chatgpt-plan.js` | 后台 / 设置页 / Node | Sign in with ChatGPT：PKCE、授权网址、回调校验、换取 / 刷新 / 吊销令牌、ID 令牌验签（WebCrypto）、模型列表解析、`/v1/responses` 流式调用与错误映射；不读写存储 |
@@ -164,6 +164,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `maybeRefreshTopFormula`、`refresh-formula`、`formula-start` | 爆款公式经 `callCopilotAi(prompt, { xcosKind: 'topFormula' })`；引擎为 `xcos` 时不自动解读（`formulaUsesXcos`），点刷新只显示确认说明，点「开始解读」才生成；结果 `provider` 记为 `xcos` |
 | `openBreakdownForSource` | 用 X Creator OS 引擎且没有缓存时设 `awaitStart`，不立即生成；`copilot-breakdown-start` 开始 |
 | `generateCopilotDraft`（开头）、`copilot-tpl`、`coarse-*` 操作、`copilot-fill` | 写稿风格为粗鄙流时转给 `generateCoarseDraft` → `xcosCall('coarseGenerate', req)`；粗鄙流不保存为默认风格；填入时 `recordAdoptedDraft` 附带 `styleMeta` |
+| `generateCopilotDraft`、`regenerateOneReplyGuardCard`、`runReplyGuardScan`、`generateCoarseDraft`、`renderCopilotPortal` | X Creator OS 开启时 `writingLanguageFor` → `xcosDraft.outputLanguage`（账号主要语言来自 `xcosCall('writingLanguage')`）：写稿与单条重写传 `outputLang`，批量巡检传 `followCommentLanguage`，粗鄙流「跟随原推」时请求带 `outputLang`，面板显示输出语言标签 |
 | 写稿失败的按钮、XGuru 设置的引擎卡片 | `xcos-open-options` → `xcosCall('openOptions')`；切换引擎卡片时显示或隐藏 X Creator OS 说明 |
 | `openCopilotForSource` / `ensureReplyThreadContext` | 新选项 `noContextFetch`：为真时只用页面与已捕获的数据补全原帖上下文，不重放 `TweetDetail` |
 
@@ -219,14 +220,14 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 ### 7.6 帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式（Phase 2 先行项）
 
-上游写稿小精灵、爆款拆解、评论区巡检、风格卡提取与爆款公式解读的生成经过 `ai-brain.createBrain` 的引擎注册表。X Creator OS 不改上游提示词与解析，只在上游选中的引擎被安全策略关闭时换一个引擎（下图以写稿为例）：
+上游写稿小精灵、爆款拆解、评论区巡检、风格卡提取与爆款公式解读的生成经过 `ai-brain.createBrain` 的引擎注册表。X Creator OS 不改上游的结果解析；提示词只在写稿与巡检时按输出语言调整（见本节末「写作输出语言」）。上游选中的引擎被安全策略关闭时，X Creator OS 换一个引擎（下图以写稿为例）：
 
 ```
 用户点「帮我写稿 / 帮我评价」（信息流按钮）或详情面板「用这个角度写稿」（xcosHost.openDraft）
         │ 只打开写稿面板；view.js 在生成按钮旁显示引擎与发送范围（xcosDraft.sendScopeText；默认折叠为一行，点开显示）
         │ 用户点「开始写稿 / 换个角度」
         ▼
-main.js generateCopilotDraft → copilot.buildDraftPrompt（上游，不变）→ callCopilotAi
+main.js generateCopilotDraft → copilot.buildDraftPrompt（上游；X Creator OS 开启时带 outputLang）→ callCopilotAi
         │ xcosDraft.currentEngine(settings, safety)
         │   自定义 API / 已开启的 Grok、Pro → 上游引擎（与原来相同）
         │   被关闭的 Grok、Pro + X Creator OS 已开启 → providerId 'xcos'
@@ -251,6 +252,20 @@ copilot.parseDraftResponse（上游，不变）→ 草稿卡片；用户点「�
 
 上游所有 AI 调用都经过 `callCopilotAi`；`callAiProvider` 只在其中使用。
 
+写作输出语言（使用反馈；X Creator OS 开启时，与用的是哪个引擎无关）：
+
+```
+写稿面板的原推（原创为参考推文，回复为要回复的推文或评论；自由写作没有）
+        │ xcosDraft.sourceLanguage：原文（页面显示 X 翻译时改用缓存原文）→ text-match.detectLanguage + X 的 lang 标注
+        │ xcosDraft.outputLanguage：有原推 → 原推语言；没有 → 账号主要语言（creatorOs.writingLanguage）→ 界面语言；中文按账号繁简
+        ▼
+xcosDraft.promptLanguage → buildDraftPrompt({ outputLang })：候选语言、原文素材、【输出语言与表达】一节
+buildMessages(kind 'draft' / 'replyGuard')：系统规则第 6 条（语言与赛道圈内的地道说法）
+批量巡检：buildBatchReplyPrompt({ followCommentLanguage: true })：评论原文，回复跟随评论语言
+粗鄙流：语言「跟随原推」（默认）时 req.outputLang → 用户消息的【语言】
+面板：outputLanguageLabel → 思路方向旁的「输出：…」
+```
+
 ### 7.7 粗鄙流（Phase 2 先行项）
 
 粗鄙流是写稿面板里的一个写作风格（`xcos-coarse.js`，规范见 [COARSE_SATIRE_SPEC.md](COARSE_SATIRE_SPEC.md)）。它不经过上游的提示词与 AI 大脑，也不看上游选的引擎，只走 X Creator OS 网关，结果是结构化 JSON：
@@ -267,7 +282,7 @@ main.js generateCopilotDraft → generateCoarseDraft
 xcosCall('coarseGenerate', req) → creator-os.js
         │ 检查开关、请求（回复要有原推文）、AI 就绪状态；手动转交模式直接返回说明
         │ xcosCoarse.buildMessages：system = 规范提示词（原创版或回复版，身份换成当前账号的角色）+ 附加规则 + 判定标准 + 示例 + 账号战略摘要
-        │                           user = 选项与要求 + <source_content>（JSON 编码、转义尖括号）+ 输出格式
+        │                           user = 选项与要求（含【语言】：默认跟随原推）+ <source_content>（JSON 编码、转义尖括号）+ 输出格式
         ▼
 chrome.runtime.sendMessage('xcos:ai-chat', { maxTokens: 3000 }) → background.js（JSON 模式按设置；与评估相同的检查、预算与调用方式）
         │

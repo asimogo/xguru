@@ -34,8 +34,19 @@
     return String(raw || '').replace(/\r\n?/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_TOPIC_LEN);
   }
 
-  function pickSourceText(src, lang) {
+  /**
+   * original 为 true（X Creator OS：输出语言跟随原推）时给原文：页面显示的是 X 的翻译（与缓存译文相同）时用缓存的原文，
+   * 否则用页面上的正文；不改用译文，模型据此判断并沿用原推的语言。
+   */
+  function pickSourceText(src, lang, original) {
     if (!src) return '';
+    if (original) {
+      const shown = String(src.text || '').trim();
+      const kept = String(src.originalText || '').trim();
+      const trShown = String(src.translatedText || '').trim();
+      if (kept && (!shown || (trShown && shown.replace(/\s+/g, '') === trShown.replace(/\s+/g, '')))) return kept;
+      return shown || kept || trShown;
+    }
     const orig = String(src.text || '');
     const tr = String(src.translatedText || '').trim();
     if (!tr) return orig;
@@ -181,13 +192,16 @@
     };
   }
 
-  function buildVoiceContextLines(voice, lang, isReply) {
+  /** out：X Creator OS 的输出语言（{ id, zh, en, family }，见 xcos-draft.js promptLanguage）；没有时按界面语言（上游原逻辑） */
+  function buildVoiceContextLines(voice, lang, isReply, out) {
     const handle = String((voice && voice.handle) || '').replace(/^@+/, '');
     const name = String((voice && voice.name) || handle);
     const samples = Array.isArray(voice && voice.samples) ? voice.samples : [];
     const styleCardText = voice && voice.styleCard && String(voice.styleCard.text || '').trim();
     const avgLen = Number(voice && voice.avgLen) || 140;
-    const crossLang = Boolean(voice && voice.detectedLang && voice.detectedLang !== lang);
+    const outFamily = out && out.family ? out.family : lang;
+    const crossLang = Boolean(voice && voice.detectedLang && voice.detectedLang !== outFamily);
+    const voiceLang = voice && voice.detectedLang === 'en' ? ['英文', 'English'] : ['中文', 'Chinese'];
 
     const sampleStr = samples.length
       ? samples.map((s, i) => `[${i + 1}]\n${String(s.text || '')}`).join('\n\n')
@@ -206,7 +220,9 @@
       lines.push('[Persona Voice Guardrails]');
       lines.push(`- NEVER impersonate @${handle}, NEVER copy their sentences verbatim, and NEVER invent experiences in their name; borrow ONLY their structural rhythm, framing, and voice cadence.`);
       if (crossLang) {
-        lines.push(`- Note: @${handle} writes primarily in Chinese; absorb their framing and pacing, and output crisp, idiomatic English without translationese.`);
+        lines.push(out
+          ? `- Note: @${handle} writes primarily in ${voiceLang[1]}; absorb their framing and pacing, and output crisp, idiomatic ${out.en} without translationese.`
+          : `- Note: @${handle} writes primarily in Chinese; absorb their framing and pacing, and output crisp, idiomatic English without translationese.`);
       }
       if (isReply) {
         lines.push('- Keep the reply concise and natural for a comment thread (typically 10-45 words).');
@@ -226,7 +242,9 @@
     lines.push('【分身借鉴边界（必须遵守）】');
     lines.push(`- 严禁以 @${handle} 本人自称，严禁照搬原句或编造对方经历；你只是借用其表达结构、断句节奏与观察视角来替当前创作者写稿。`);
     if (crossLang) {
-      lines.push(`- 跨语言要求：@${handle} 的原帖以英文为主，请你吸收其叙事结构、逻辑拆解方式与节奏感，但最终必须用自然地道的中文输出，避免翻译腔或整段输出英文。`);
+      lines.push(out
+        ? `- 跨语言要求：@${handle} 的原帖以${voiceLang[0]}为主，请你吸收其叙事结构、逻辑拆解方式与节奏感，但最终必须用自然地道的${out.zh}输出，避免翻译腔。`
+        : `- 跨语言要求：@${handle} 的原帖以英文为主，请你吸收其叙事结构、逻辑拆解方式与节奏感，但最终必须用自然地道的中文输出，避免翻译腔或整段输出英文。`);
     }
     if (isReply) {
       lines.push('- 这是评论区回复场景，请保持精炼自然（通常 12~80 字），不要写成大段长文。');
@@ -246,12 +264,17 @@
     const userIdea = normalizeIdea(o.idea != null ? o.idea : o.userIdea);
     const userTopic = normalizeTopic(o.topic);
     const customPrompt = normalizePersona(o.customPrompt != null ? o.customPrompt : o.personaPrompt);
-    const sourceText = pickSourceText(src, lang);
+    /* X Creator OS：输出语言跟随原推（xcos-draft.js promptLanguage）；没有时与上游相同，按界面语言写中文或英文 */
+    const out = o.outputLang && o.outputLang.id && o.outputLang.rule ? o.outputLang : null;
+    const outZh = out ? out.zh : '中文';
+    const outEn = out ? out.en : 'English';
+    const outSection = out ? [String(out.rule), ''] : [];
+    const sourceText = pickSourceText(src, lang, Boolean(out));
     const isFreeWrite = !isReply && (Boolean(o.freeWrite) || !String(sourceText || '').trim());
 
     const samplesBlock = dna.samples && dna.samples.length
       ? dna.samples.map((s, i) => `${i + 1}. ${s.text}`).join('\n')
-      : (lang === 'en' ? '(No historical samples yet — write crisp, conversational creator English.)' : '（暂无历史高曝光样本，请用真实、口语化、像一线创作者在 X 上聊天的中文表达。）');
+      : (lang === 'en' ? `(No historical samples yet — write crisp, conversational creator ${outEn}.)` : `（暂无历史高曝光样本，请用真实、口语化、像一线创作者在 X 上聊天的${outZh}表达。）`);
 
     const srcMeta = [
       src.authorHandle ? `@${src.authorHandle}` : null,
@@ -263,7 +286,7 @@
       : '';
 
     const threadList = isReply && Array.isArray(src.threadContext)
-      ? src.threadContext.filter((x) => x && String(pickSourceText(x, lang) || '').trim())
+      ? src.threadContext.filter((x) => x && String(pickSourceText(x, lang, Boolean(out)) || '').trim())
       : [];
 
     if (isReply) {
@@ -274,7 +297,7 @@
         threadLinesEn.push('[Original Post Context (the comment below is replying to this post — stay grounded in this exact topic and never invent unrelated tools, steps, or features)]');
         const perCap = threadList.length === 1 ? 650 : 320;
         threadList.forEach((item, idx) => {
-          const itemText = pickSourceText(item, lang).replace(/\s+/g, ' ').trim().slice(0, perCap);
+          const itemText = pickSourceText(item, lang, Boolean(out)).replace(/\s+/g, ' ').trim().slice(0, perCap);
           const who = item.authorHandle ? `@${String(item.authorHandle).replace(/^@+/, '')}` : 'creator';
           const roleLbl = idx === 0 ? `Original post (${who})` : `Previous reply (${who})`;
           threadLinesEn.push(`${roleLbl}: ${itemText}`);
@@ -286,7 +309,7 @@
         threadLinesZh.push('【原帖上下文（对方是在回复以下原帖，回复必须紧扣原帖具体话题与内容，禁止脱离原帖编造无关工具或步骤）】');
         const perCap = threadList.length === 1 ? 650 : 320;
         threadList.forEach((item, idx) => {
-          const itemText = pickSourceText(item, lang).replace(/\s+/g, ' ').trim().slice(0, perCap);
+          const itemText = pickSourceText(item, lang, Boolean(out)).replace(/\s+/g, ' ').trim().slice(0, perCap);
           const who = item.authorHandle ? `@${String(item.authorHandle).replace(/^@+/, '')}` : '原作者';
           const roleLbl = idx === 0 ? `原帖（${who}）` : `上一条回复（${who}）`;
           threadLinesZh.push(`${roleLbl}：${itemText}`);
@@ -294,7 +317,7 @@
         threadLinesZh.push('');
       }
       const voiceSection = voice
-        ? buildVoiceContextLines(voice, lang, true)
+        ? buildVoiceContextLines(voice, lang, true, out)
         : [
             lang === 'en'
               ? '[Creator\'s Voice Samples (match this natural tone and cadence; keep replies punchy, typically 10-45 words)]'
@@ -318,6 +341,7 @@
           userIdea ? `[Creator's Reply Direction (Core Focus — Center All 3 Replies Around This)]\n${userIdea}\nKeep all 3 reply options focused on this direction while varying the angle or phrasing.` : '',
           isAnotherAngle ? 'IMPORTANT: Give fresh reply angles distinctly different from obvious small talk.' : '',
           '',
+          ...outSection,
         ];
         if (!customPrompt) {
           return baseReplyEn.concat([
@@ -345,8 +369,8 @@
 
       const baseReplyZh = [
         voice
-          ? `你是 X（Twitter）创作者的评论互动副驾。请针对下面这条用户回复/评论，借鉴写作分身 @${voice.handle}（${voice.name || voice.handle}）的表达节奏与说话口吻，从 3 个明显不同的回应方向，帮创作者起草 3 条自然真诚、可直接发出的中文回复候选。`
-          : '你是 X（Twitter）创作者的评论互动副驾。请针对下面这条用户回复/评论，严格贴合这位创作者自己的日常说话口吻，从 3 个明显不同的回应方向，帮 ta 起草 3 条自然真诚、可直接发出的中文回复候选。',
+          ? `你是 X（Twitter）创作者的评论互动副驾。请针对下面这条用户回复/评论，借鉴写作分身 @${voice.handle}（${voice.name || voice.handle}）的表达节奏与说话口吻，从 3 个明显不同的回应方向，帮创作者起草 3 条自然真诚、可直接发出的${outZh}回复候选。`
+          : `你是 X（Twitter）创作者的评论互动副驾。请针对下面这条用户回复/评论，严格贴合这位创作者自己的日常说话口吻，从 3 个明显不同的回应方向，帮 ta 起草 3 条自然真诚、可直接发出的${outZh}回复候选。`,
         '',
         ...threadLinesZh,
         `【需要回复的评论${srcMeta ? `（${srcMeta}）` : ''}${replyTargetZh}】`,
@@ -359,6 +383,7 @@
         userIdea ? `【创作者本次指定的回复思路方向（核心聚焦，必须围绕此方向展开）】\n${userIdea}\n请紧扣上面创作者给出的回复意图或思路，从 3 个不同表达切面起草 3 条候选，不要偏离。` : '',
         isAnotherAngle ? '特别要求：请换一组更有趣的回应角度，避免跟常规寒暄撞车。' : '',
         '',
+        ...outSection,
       ];
       if (!customPrompt) {
         return baseReplyZh.concat([
@@ -414,7 +439,7 @@
             ]);
 
       const voiceSectionEn = voice
-        ? buildVoiceContextLines(voice, lang, false)
+        ? buildVoiceContextLines(voice, lang, false, out)
         : [
             `[Creator's Top Performing Past Posts (match this voice, rhythm, and ~${dna.avgLen || 140} char length)]`,
             samplesBlock,
@@ -436,6 +461,7 @@
         extraIdeaEn,
         isAnotherAngle ? 'IMPORTANT: Give fresh angles distinctly different from an obvious summary.' : '',
         '',
+        ...outSection,
       ];
       if (!customPrompt) {
         return baseParts.concat([
@@ -461,11 +487,11 @@
 
     const introZh = voice
       ? (isFreeWrite
-        ? `你是 X（Twitter）创作者的写作副驾。请围绕下面创作者给出的核心主题，借鉴写作分身 @${voice.handle}（${voice.name || voice.handle}）近期的真实表达风格与结构节奏，从 3 个明显不同的切入方向，起草 3 条可直接发布到 X 的中文推文候选。`
-        : `你是 X（Twitter）创作者的写作副驾。请结合下面的热点/对标素材，借鉴写作分身 @${voice.handle}（${voice.name || voice.handle}）近期的真实表达风格与结构节奏，从 3 个明显不同的切入方向，帮创作者起草 3 条可直接发布到 X 的中文短帖候选。`)
+        ? `你是 X（Twitter）创作者的写作副驾。请围绕下面创作者给出的核心主题，借鉴写作分身 @${voice.handle}（${voice.name || voice.handle}）近期的真实表达风格与结构节奏，从 3 个明显不同的切入方向，起草 3 条可直接发布到 X 的${outZh}推文候选。`
+        : `你是 X（Twitter）创作者的写作副驾。请结合下面的热点/对标素材，借鉴写作分身 @${voice.handle}（${voice.name || voice.handle}）近期的真实表达风格与结构节奏，从 3 个明显不同的切入方向，帮创作者起草 3 条可直接发布到 X 的${outZh}短帖候选。`)
       : (isFreeWrite
-        ? '你是 X（Twitter）创作者的写作副驾。请围绕下面创作者给出的核心主题，严格贴合这位创作者自己的历史爆款口吻与长度，从 3 个明显不同的切入方向，帮 ta 起草 3 条可直接发布到 X 的中文短帖候选。'
-        : '你是 X（Twitter）创作者的写作副驾。请结合下面的热点/对标素材，严格贴合这位创作者自己的历史爆款口吻与长度，从 3 个明显不同的切入方向，帮 ta 起草 3 条可直接发布到 X 的中文短帖候选。');
+        ? `你是 X（Twitter）创作者的写作副驾。请围绕下面创作者给出的核心主题，严格贴合这位创作者自己的历史爆款口吻与长度，从 3 个明显不同的切入方向，帮 ta 起草 3 条可直接发布到 X 的${outZh}短帖候选。`
+        : `你是 X（Twitter）创作者的写作副驾。请结合下面的热点/对标素材，严格贴合这位创作者自己的历史爆款口吻与长度，从 3 个明显不同的切入方向，帮 ta 起草 3 条可直接发布到 X 的${outZh}短帖候选。`);
 
     const contentSectionZh = isFreeWrite
       ? [
@@ -488,7 +514,7 @@
           ]);
 
     const voiceSectionZh = voice
-      ? buildVoiceContextLines(voice, lang, false)
+      ? buildVoiceContextLines(voice, lang, false, out)
       : [
           `【创作者本人近期高曝光原创帖（请模仿这种真实说话口吻、断句节奏，篇幅尽量控制在 ${Math.max(80, Math.min(240, dna.avgLen || 140))} 字左右）】`,
           samplesBlock,
@@ -510,6 +536,7 @@
       extraIdeaZh,
       isAnotherAngle ? '特别要求：请换一组完全不同的切入角度重新构思，避免套路化重复。' : '',
       '',
+      ...outSection,
     ];
     if (!customPrompt) {
       return basePartsZh.concat([
@@ -892,7 +919,7 @@
     const sm = meta && meta.styleMeta;
     if (sm && typeof sm === 'object' && !Array.isArray(sm)) {
       const clean = {};
-      for (const k of Object.keys(sm).slice(0, 16)) {
+      for (const k of Object.keys(sm).slice(0, 20)) {
         const val = sm[k];
         if (val === null || typeof val === 'boolean' || (typeof val === 'number' && Number.isFinite(val))) clean[k] = val;
         else if (typeof val === 'string') clean[k] = val.slice(0, 120);
@@ -1510,11 +1537,13 @@
     }
 
     let text = '';
+    let domLang = '';
     if (tweetContainer && tweetContainer.querySelectorAll) {
       for (const tn of tweetContainer.querySelectorAll('[data-testid="tweetText"]')) {
         if (isInsideQuotedCard(tn, tweetContainer)) continue;
         const t = String(tn.innerText || tn.textContent || '').trim();
         if (t) text = text ? `${text}\n${t}` : t;
+        if (t && !domLang && typeof tn.getAttribute === 'function') domLang = String(tn.getAttribute('lang') || '');
       }
       if (!text) {
         const picked = [];
@@ -1555,6 +1584,10 @@
       authorHandle: linkInfo.authorHandle,
       authorName,
       text: text || (cached && cached.text) || '',
+      /* X Creator OS 用来判断原推语言：页面元素的 lang、接口缓存的原文与翻译的源语言（没有时为空） */
+      lang: domLang,
+      originalText: (cached && cached.text) || '',
+      sourceLang: (cached && cached.sourceLang) || '',
       translatedText: (cached && cached.translatedText) || '',
       translatedLang: (cached && cached.translatedLang) || '',
       views: cached && Number.isFinite(cached.views) ? cached.views : 0,
@@ -1622,6 +1655,7 @@
       authorAvatar,
       createdAt,
       text,
+      lang: String(legacy.lang || ''),
       translatedText: tr.translatedText,
       translatedLang: tr.translatedLang,
       inReplyToStatusId: String(legacy.in_reply_to_status_id_str || tweet.inReplyToStatusId || ''),

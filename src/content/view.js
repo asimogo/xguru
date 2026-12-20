@@ -1780,7 +1780,8 @@
         ['variants', L('多版本', 'Variants'), L('2–4 个在角度或强度上不同的版本', '2–4 distinct versions')],
       ], opts.mode)}
       ${seg('lang', L('语言', 'Lang'), [
-        ['zh-Hant', '繁體', L('默认繁体中文；思路方向里写明其他语言时以你为准', 'Traditional Chinese (default)')],
+        ['auto', L('跟随原推', 'Source'), L('默认：与原推（回复时为要回复的推文）相同的语言；没有原推时用账号战略的主要语言。中文按账号战略的繁简；思路方向里写明其他语言时以你为准', 'Default: same language as the source post (or the post you reply to); account language when there is none')],
+        ['zh-Hant', '繁體', L('繁体中文', 'Traditional Chinese')],
         ['zh-Hans', '简体', L('简体中文', 'Simplified Chinese')],
       ], opts.lang)}
     </div>`;
@@ -3681,10 +3682,15 @@
       : (isFreeWrite
         ? L('补充切入角度、亲身经历或重点观点；留空则按默认直接生成 3 个版本…', 'Optional angle, story, or key points; leave blank to auto-draft 3 angles…')
         : L('写一句你想表达的观点、经历或切入角度；留空则按默认直接生成 3 个版本…', 'Share your take, story, or angle; leave blank to auto-draft 3 angles…'));
+    /* X Creator OS：输出语言跟随原推，显示在思路方向旁（要换语言就在思路方向里写明） */
+    const outLangHtml = cp.outLang && cp.outLang.label
+      ? `<span class="cp-out-lang" data-xcos-out-lang="1" title="${esc(cp.outLang.title || '')}">${esc(cp.outLang.label)}</span>`
+      : '';
     const ideaHtml = `${topicHtml}<div class="cp-idea-box">
       <div class="cp-idea-head">
         <span class="cp-idea-lbl">${ideaLbl}</span>
         ${ideaBadge}
+        ${outLangHtml}
         <button type="button" class="cp-mute cp-idea-clr" data-act="copilot-idea-clear"${ideaVal.trim() ? '' : ' style="display:none"'}>${L('清空', 'Clear')}</button>
       </div>
       <textarea class="cp-idea-inp" rows="${isPreGen ? 3 : 2}" maxlength="${maxIdeaLen}" placeholder="${ideaPh}">${esc(ideaVal)}</textarea>

@@ -1567,6 +1567,38 @@
     return callAiProvider(prompt, opts);
   }
 
+  /* ---------- X Creator OS · 写作输出语言跟随原推（xcos-draft.js outputLanguage）；X Creator OS 关闭或配置未读到时上游照旧按界面语言 ---------- */
+
+  function xcosWritingOn() {
+    return Boolean(XD && typeof XD.outputLanguage === 'function' && SAFE && typeof SAFE.isLoaded === 'function' && SAFE.isLoaded() && SAFE.getConfig().enabled);
+  }
+
+  /** source 为原推（原创的参考推文；回复为要回复的推文或评论）；没有原推时按账号战略的主要语言，再没有则按界面语言 */
+  function writingLanguageFor(source, isReply) {
+    if (!xcosWritingOn()) return null;
+    const src = source && (String(source.text || '').trim() || String(source.originalText || '').trim()) ? source : null;
+    return XD.outputLanguage({ source: src, reply: Boolean(isReply), primaryLanguage: xcosCall('writingLanguage') || '', uiLang: V.resolveLang(settings && settings.lang) });
+  }
+
+  /** 写稿面板的原推：回复为要回复的推文；原创为参考推文（自由写作没有，与 buildDraftPrompt 的 isFreeWrite 一致） */
+  function copilotLangSource(cp) {
+    if (!cp) return null;
+    if (isCopilotReply(cp)) return cp.source || null;
+    return cp.freeWrite ? null : (cp.source || null);
+  }
+
+  function copilotWritingLanguage(cp) {
+    return writingLanguageFor(copilotLangSource(cp), isCopilotReply(cp));
+  }
+
+  /** 面板上显示的输出语言；粗鄙流选了繁体 / 简体时由选项本身显示，这里不再重复 */
+  function copilotOutLangView(cp) {
+    if (!cp || !XD || typeof XD.outputLanguageLabel !== 'function') return null;
+    if (XC && cp.templateId === XC.STYLE_ID && cp.coarse && cp.coarse.opts && cp.coarse.opts.lang !== 'auto') return null;
+    const out = copilotWritingLanguage(cp);
+    return out ? XD.outputLanguageLabel(out, V.resolveLang(settings && settings.lang)) : null;
+  }
+
   function cacheCurrentCopilotDraft() {
     const cp = ui.copilot;
     if (!cp || !C || !cp.generatedTemplateId) return;
@@ -1773,7 +1805,9 @@
       intensity: opts.intensity,
       mode: opts.mode,
       lang: opts.lang,
-      source: { authorHandle: src.authorHandle || '', authorName: src.authorName || '', text: String(src.text || '') },
+      /* 「跟随原推」时的输出语言（X Creator OS 判断）；选了繁体 / 简体时不需要 */
+      outputLang: opts.lang === 'auto' ? copilotWritingLanguage(cp) : null,
+      source: { authorHandle: src.authorHandle || '', authorName: src.authorName || '', text: XD && typeof XD.originalText === 'function' ? XD.originalText(src) : String(src.text || '') },
       thread: isReplyMode && Array.isArray(src.threadContext)
         ? src.threadContext.map((t) => ({ authorHandle: (t && t.authorHandle) || '', text: String((t && t.text) || '') }))
         : [],
@@ -2339,6 +2373,7 @@
     cp.generatedIdea = ideaClean;
     cp.generatedTopic = topicClean;
 
+    const outLang = copilotWritingLanguage(cp);
     const prompt = C.buildDraftPrompt({
       sourceTweet: cp.source,
       dna,
@@ -2351,6 +2386,7 @@
       idea: ideaClean,
       topic: topicClean,
       customPrompt: (settings && settings.copilotPersona) || '',
+      outputLang: outLang ? XD.promptLanguage(outLang, lang) : null,
     });
 
     const res = await callCopilotAi(prompt, {
@@ -3684,6 +3720,7 @@
     if (!cw) return;
     cw.className = 'wrap cp-portal-wrap' + (isDark() ? ' dark' : '');
     const m = model || V.buildModel(acct || S.emptyAccount(handle || 'me'), settings || S.DEFAULT_SETTINGS, Date.now());
+    if (showCopilot) ui.copilot.outLang = copilotOutLangView(ui.copilot);
     if (showRgPeek) {
       const html = V.renderReplyGuardPeek ? V.renderReplyGuardPeek(m, ui) : '';
       if (!html) {
@@ -4241,6 +4278,7 @@
         persona: settings.copilotPersona || '',
         myHandle: handle,
         lang,
+        followCommentLanguage: xcosWritingOn(),
       });
       const aiRes = await callCopilotAi(prompt, { xcosKind: 'replyGuard', timeoutMs: 55000 });
       if (seq !== rgScanSeq) return;
@@ -4313,17 +4351,21 @@
     const voicePayload = settings.replyGuardVoiceHandle
       ? (await resolveVoicePayloadForHandle(settings.replyGuardVoiceHandle, { excludeTweetId: target.id })) || { mode: 'self' }
       : { mode: 'self' };
+    /* 原来传的是 source / persona，buildDraftPrompt 读的是 sourceTweet / customPrompt，单条重写时模型看不到评论与小精灵设定 */
+    const rgSource = Object.assign({}, target, {
+      isReply: true,
+      threadContext: target.parentText ? [{ authorHandle: handle, text: target.parentText }] : [],
+    });
+    const outLang = writingLanguageFor(rgSource, true);
     const prompt = C.buildDraftPrompt({
-      source: Object.assign({}, target, {
-        isReply: true,
-        threadContext: target.parentText ? [{ authorHandle: handle, text: target.parentText }] : [],
-      }),
+      sourceTweet: rgSource,
       templateId: (settings && settings.copilotReplyTemplate) || 'witty',
       mode: 'reply',
       dna: C.extractDna(acct.posts || [], Date.now()),
       voice: voicePayload,
-      persona: settings.copilotPersona || '',
+      customPrompt: settings.copilotPersona || '',
       lang,
+      outputLang: outLang ? XD.promptLanguage(outLang, lang) : null,
     });
     const res = await callCopilotAi(prompt, { timeoutMs: 45000 });
     target.regenBusy = false;

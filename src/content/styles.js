@@ -1971,6 +1971,12 @@ b { font-weight: 700; }
 }
 .cp-idea-opt.req { background: rgba(29,155,240,.1); color: var(--blue); border-color: rgba(29,155,240,.3); }
 .cp-idea-clr { margin-left: auto; }
+/* X Creator OS：输出语言（跟随原推），悬停看依据 */
+.cp-out-lang {
+  padding: 0 6px; border-radius: 999px; background: rgba(0,186,124,.1); color: #00a36c;
+  border: 1px solid rgba(0,186,124,.3); font-size: 10px; font-weight: 600; line-height: 15px;
+  white-space: nowrap; max-width: 150px; overflow: hidden; text-overflow: ellipsis; cursor: help;
+}
 .cp-idea-inp {
   width: 100%; box-sizing: border-box; padding: 0 10px 0 0; border: 0; background: transparent;
   color: var(--fg); font: inherit; font-size: 12px; line-height: 1.45; resize: vertical;

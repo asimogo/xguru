@@ -1011,6 +1011,8 @@
     aiGenerate,
     coarseGenerate,
     openOptions: () => sendMessage({ type: 'xcos:open-options' }),
+    /* 写作输出语言的兜底：没有原推时用当前账号战略的主要语言；X Creator OS 关闭或未配置战略时为空 */
+    writingLanguage: () => (enabled() && strategy && strategy.primaryLanguage) || '',
   };
   root.XP = Object.assign(root.XP || {}, { creatorOs: api });
 
