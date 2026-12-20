@@ -674,7 +674,7 @@
     const rows = [
       ['账号', account],
       ['订阅额度', signedIn ? (cg.planUsage ? (cg.planBlocked ? '此账号不能在本应用使用订阅额度（本次浏览器会话内不再尝试）' : 'Using ChatGPT plan：可用额度以 ChatGPT 为准') : '登录时没有授权 chatgpt.tokens.use.direct，不能使用订阅额度') : '—'],
-      ['登录有效期', signedIn ? `访问令牌 ${fmtTime(cg.expiresAt)} 到期，到期前自动续期；关闭浏览器后需要重新登录` : '登录只保留到关闭浏览器'],
+      ['登录有效期', signedIn ? `访问令牌 ${fmtTime(cg.expiresAt)} 到期，到期前自动续期；关闭浏览器、重新加载或更新扩展后需要重新登录` : '关闭浏览器、重新加载或更新扩展后需要重新登录'],
       ['访问授权', cg.permissionGranted ? '已授权 auth.openai.com、api.openai.com、127.0.0.1' : '未授权（点「Continue with ChatGPT」时会请求）'],
     ];
     if (cg.lastError) rows.push(['最近错误', cg.lastError]);
@@ -752,7 +752,7 @@
         h('ul', {}, [
           '登录走 OpenAI 官方的 Sign in with ChatGPT（OAuth 2.0 授权码 + PKCE），在 auth.openai.com 完成；扩展看不到你的密码。',
           '官方要求回调地址为本机 http://127.0.0.1:端口/auth/callback。浏览器扩展不能在本机开端口，所以由本设置页读取登录标签页跳转到的网址来取得授权码（OpenAI 文档未覆盖这种做法），因此登录时要保持本设置页打开；读不到时可手动粘贴网址。',
-          '登录令牌只保存在浏览器内存（chrome.storage.session），x.com 页面脚本读不到，不写入硬盘、日志、备份或导出文件；关闭浏览器即清除，因此每次重启浏览器后需要重新登录。',
+          '登录令牌只保存在浏览器内存（chrome.storage.session），x.com 页面脚本读不到，不写入硬盘、日志、备份或导出文件；关闭浏览器、重新加载或更新扩展时清除，因此之后需要重新登录。每次登录 OpenAI 都会发一封「某个应用对你账户的访问权限已更新」的通知邮件。',
           '本机只长期保存：随机生成的本机标识、OpenAI 签发给本应用的 client_id、账号 ID（sub）与邮箱，用于下次登录时核对是同一账号。',
           '调用 POST https://api.openai.com/v1/responses，固定 store=false、stream=true；不发送温度与输出上限参数（订阅额度调用不支持）。',
           '额度用完、账号不符合条件时会明确提示，不会自动改用 API Key 或其他计费方式。',

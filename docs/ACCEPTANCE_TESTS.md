@@ -52,7 +52,7 @@
 ## 3. 离线测试
 
 ```bash
-npm test          # node --test tests/*.js，当前 248/248 通过
+npm test          # node --test tests/*.js，当前 249/249 通过
 npm run check     # 所有脚本的语法检查
 ```
 
@@ -65,7 +65,7 @@ npm run check     # 所有脚本的语法检查
 | `xcos-decision-log.test.js` | 10 | 评估缓存、决策记录、导出脱敏、CSV 注入防护、账号隔离、账号名原始大小写、评估通道（含 ChatGPT 账号） |
 | `xcos-radar-facts.test.js` | 5 | 推文事实提取与未知值语义 |
 | `xcos-ai-gateway.test.js` | 23 | 并发、重试、预算、JSON 模式回退、超时取消、发送方校验、Key 只出现在请求头；OpenAI 推理型模型参数自动调整与记住、输出上限过大、推理用尽额度；手动参数不被自动调整、推理强度、模型列表（仅设置页、不计预算、排序去重）、清除记住的调整；手动转交模式下后台拒绝请求 |
-| `xcos-view.test.js` | 12 | 徽章与面板转义、静态安全检查、挂钩位置、首次引导关闭持久化、manifest、设置页；手动转交面板（转义、按钮）与流程静态检查；ChatGPT 账号模式的「Using ChatGPT plan」「Usage limit reached」与设置页登录按钮（同步申请权限、官方文案） |
+| `xcos-view.test.js` | 13 | 徽章与面板转义、静态安全检查、挂钩位置、首次引导关闭持久化、manifest、设置页；手动转交面板（转义、按钮）与流程静态检查；ChatGPT 账号模式的「Using ChatGPT plan」「Usage limit reached」与设置页登录按钮（同步申请权限、官方文案）；超时建议；扩展重新加载后只提示刷新页面、停止读写扩展存储 |
 | `xcos-chatgpt-plan.test.js` | 19 | PKCE（RFC 7636 示例）、授权网址（首次 / 再次登录）、回调校验（state、端口、localhost、取消、iss、client_id）、令牌解析与刷新时机、刷新错误分类、ID 令牌验签与各项声明（用测试内生成的 RSA 密钥）、模型列表、请求体字段、流式解析（跨块、未完成不采用、output 兜底、failed / incomplete）、额度用完不重试、暂时不可用有限重试、JSON 格式回退、推理强度被拒、401 刷新一次；后台：只允许设置页、令牌只进会话存储、状态不含令牌与（x.com 侧）邮箱、ID 令牌不符不保存、手动粘贴回调、浏览器重启后再次登录、换账号被拒、调用走 `/v1/responses`、额度用完不改用 API Key、不符合条件后不再请求、并发只刷新一次、刷新被拒清除令牌、模型列表、退出吊销与「换用其他账号」、内容脚本与页面脚本不接触令牌、备份不含登录信息 |
 | `xcos-acceptance.test.js` | 5 | 标注集覆盖、40 条本地初筛期望、对抗模拟 |
 | `xcos-upstream-clear.test.js` | 4 | 上游「清空数据」只删除上游键、保留全部 `xcos:` 数据（含旧版 Chrome 兜底）；源码中没有 `storage.local.clear()` |
@@ -104,6 +104,7 @@ XCOS_BASE_URL=https://你的服务商/v1 XCOS_MODEL=模型名 XCOS_API_KEY=你�
 - 决策记录页账号名另做了一次检查，8/8 通过：战略账号、只有数据的账号、旧数据都显示原始大小写，没有小写重复项，导出文件名使用原始大小写，只读查看不改动存储。
 - 手动转交另做了一次检查，23/23 通过：面板显示「复制提示词」而非「分析价值」；提示词带编号并写入剪贴板，含评估规则、战略摘要与隔离的推文正文；编号不符、结构不合格的回复都不采用并说明原因，保留已粘贴内容；模拟 ChatGPT 网页格式（代码块 + 说明文字）的回复被采用，面板与徽章更新，评估标记 `channel: manual` 并记录模型名；实际选择记录评估通道；关闭、重开面板后保留编号与草稿；修改战略后旧的转交状态被清除；全程没有任何 AI 请求、不占预算；设置页显示转交说明、禁用 API 测试与模型列表、后台拒绝 API 请求，可改模型名并切回 API 模式；两侧无脚本错误。
 - ChatGPT 账号（Sign in with ChatGPT）另做了一次检查，34/34 通过。方式：用 `--host-resolver-rules` 把 `auth.openai.com`、`api.openai.com` 指向本机的模拟 HTTPS 服务（自签证书，`--ignore-certificate-errors`），其他 OpenAI 与 chatgpt.com 域名指向不可用地址；回调地址 `127.0.0.1:<端口>` 没有程序监听，与真实情况一致；测试副本把三个 OpenAI / 本机权限放进 `host_permissions`，以跳过 Chrome 的权限弹窗。覆盖：设置页显示「Continue with ChatGPT」与「Use your ChatGPT plan」；点击后在新标签页打开授权页（首次登录参数正确）；登录标签页跳转到 127.0.0.1 后由设置页读到网址、后台换取令牌并关闭标签页，设置页刷新为已登录；令牌只在会话存储、本机存储只有注册信息；一次性欢迎提示确认后不再出现；按账号获取模型（只列出 `visibility=list`）并保存；测试连接与推文分析经 `/v1/responses`（`store=false`、`stream=true`、无温度与输出上限、推文在 `input`、规则在 `instructions`）；面板显示「Using ChatGPT plan」与 Manage usage、标注「AI 评估 · ChatGPT 账号」；x.com 页面读不到会话存储；额度用完显示「Usage limit reached」且只请求一次；退出时吊销刷新令牌；再次登录用签发的 `client_id` 与 `login_hint`；登录页不跳转时手动粘贴回调网址完成登录；两侧无脚本错误。注意：Playwright 的路由拦截不到扩展用 `chrome.tabs.create` 打开的标签页，最初的一次尝试因此访问了真实的 auth.openai.com 授权页（被其人机验证拦下，没有登录或注册），之后改用域名映射。
+- 扩展重新加载后已打开的页面另做了一次检查，4/4 通过：面板只提示「需要刷新页面」，不提供分析、记录等操作；断开后滚动与点击不产生控制台错误；「刷新页面」按钮会重新加载页面。（Chrome for Testing 不会重新启用命令行加载的扩展，刷新后的恢复由其他检查覆盖。）
 - 上游「清空数据」另做了一次检查，14/14 通过：确认框写明保留范围；清空后 `xcos:` 键与内容完全不变，上游 Key、账号统计与日志被清空；战略徽章、决策记录、AI Key 继续有效；首次引导弹窗不再出现。
 
 ## 6. Chrome 手动验收步骤
@@ -145,10 +146,11 @@ XCOS_BASE_URL=https://你的服务商/v1 XCOS_MODEL=模型名 XCOS_API_KEY=你�
 - [ ] 手动转交：复制的提示词粘贴到 ChatGPT 后，回复能直接被采用；把另一条推文的回复粘贴进来时被拒绝。
 - [x] ChatGPT 账号：用真实账号完成登录，登录标签页自动关闭（2026-12-20）。
 - [x] ChatGPT 账号：「获取可用模型」有结果（9 个）；「测试连接」成功（2026-12-20）。
-- [ ] ChatGPT 账号：在 x.com 上「分析价值」成功，结果标为「AI 评估 · ChatGPT 账号」。
+- [x] ChatGPT 账号：在 x.com 上「分析价值」成功（2026-12-20）。
 - [ ] ChatGPT 账号：登录满 1 小时后继续分析，不需要重新登录（访问令牌自动刷新）。
-- [ ] ChatGPT 账号：OpenAI 的授权页显示的应用名为「X Creator OS」；在 ChatGPT 设置的 Manage usage 中能看到本应用。若授权页或调用报错，记下错误信息与请求 ID。
-- [ ] ChatGPT 账号：重启浏览器后显示「未登录」，再次登录不需要重新注册；「退出登录」后在 ChatGPT 设置中确认授权已撤销。
+- [x] ChatGPT 账号：OpenAI 的授权通知邮件中应用名为「X Creator OS」，权限为「身份」与「ChatGPT 套餐」（请求计入 ChatGPT 套餐使用限额）（2026-12-20）。
+- [ ] ChatGPT 账号：在 ChatGPT 设置的 Manage usage 中能看到本应用。若授权页或调用报错，记下错误信息与请求 ID。
+- [ ] ChatGPT 账号：重启浏览器或重新加载扩展后显示「未登录」，再次登录不需要重新注册；「退出登录」后在 ChatGPT 设置中确认授权已撤销。
 - [ ] 全程没有任何点赞、关注、转发、回复或发帖被自动执行。
 - [ ] 上游原有面板（数据分析、爆款雷达、流速徽章、写稿小精灵）仍可正常使用。
 - [ ] 上游面板「设置 → 清空数据」后，X Creator OS 的战略、决策记录与 AI 设置仍在（建议先在扩展设置页导出备份再试）。

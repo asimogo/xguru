@@ -532,7 +532,7 @@
   /* ---------- Sign in with ChatGPT：用 ChatGPT 订阅额度调用模型 ---------- */
 
   const XCOS_CHATGPT_KEY = 'xcos:chatgpt'; // 本机存储：本机标识、签发的 client_id、账号 sub 与邮箱；不含任何令牌
-  const XCOS_CHATGPT_TOKENS = 'xcos:chatgptTokens'; // 会话存储（只在内存，关闭浏览器即清除，内容脚本不可读）：令牌
+  const XCOS_CHATGPT_TOKENS = 'xcos:chatgptTokens'; // 会话存储（只在内存；关闭浏览器、重新加载或更新扩展时清除；内容脚本不可读）：令牌
   const XCOS_CHATGPT_PENDING = 'xcos:chatgptPending'; // 会话存储：进行中的登录（state、nonce、PKCE verifier）
   const XCOS_CHATGPT_STATE = 'xcos:chatgptState'; // 会话存储：最近一次错误、订阅额度是否被拒
   const CHATGPT_PENDING_TTL_MS = 15 * 60 * 1000;
@@ -625,7 +625,7 @@
     if (!Plan || !session) return { ok: false, code: 'unavailable', error: 'ChatGPT 账号模式不可用（浏览器不支持会话存储）' };
     const [reg, tokens, state] = await Promise.all([loadRegistration(area), readKey(session, XCOS_CHATGPT_TOKENS), readKey(session, XCOS_CHATGPT_STATE)]);
     if (!tokens || !tokens.accessToken) {
-      return { ok: false, code: 'chatgpt_signed_out', error: '尚未用 ChatGPT 账号登录（登录只保留到关闭浏览器）：请在设置页「AI 模型」点击「Continue with ChatGPT」' };
+      return { ok: false, code: 'chatgpt_signed_out', error: '尚未用 ChatGPT 账号登录（关闭浏览器或重新加载扩展后需要重新登录）：请在设置页「AI 模型」点击「Continue with ChatGPT」' };
     }
     if (!reg.planUsage || !Plan.hasPlanScope(tokens.scopes)) {
       return { ok: false, code: 'chatgpt_scope', error: '登录时没有授权使用 ChatGPT 订阅额度（chatgpt.tokens.use.direct）：可重新登录并同意，或改用 API Key / 手动转交' };
@@ -648,7 +648,7 @@
     const session = sessionAreaOf(d);
     const area = localAreaOf(d);
     const tokens = await readKey(session, XCOS_CHATGPT_TOKENS);
-    if (!tokens || !tokens.accessToken) throw chatgptErr('chatgpt_signed_out', '尚未用 ChatGPT 账号登录，或浏览器重启后需要重新登录（设置页「AI 模型」）');
+    if (!tokens || !tokens.accessToken) throw chatgptErr('chatgpt_signed_out', '尚未用 ChatGPT 账号登录，或关闭浏览器、重新加载扩展后需要重新登录（设置页「AI 模型」）');
     if (!force && !Plan.needsRefresh(tokens, Date.now())) return tokens.accessToken;
     if (!chatgptRefreshing) {
       chatgptRefreshing = (async () => {

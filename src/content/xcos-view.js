@@ -299,6 +299,16 @@
     </header>`;
     const notice = s.notice ? `<p class="${s.noticeErr ? 'err' : 'ok'}">${esc(s.notice)}</p>` : '';
 
+    // 扩展重新加载或更新后，本页面里的旧脚本已与扩展断开：只提示刷新，不再提供任何操作
+    if (s.stale) {
+      return `${head}<div class="body"><section class="blk">
+        <p class="err">需要刷新页面</p>
+        <p>扩展刚刚更新或重新加载，本页面里的旧版本已与扩展断开，无法读取设置或保存记录。</p>
+        <p class="muted">已保存的战略、评估与决策记录不受影响。</p>
+        <div class="btns"><button type="button" class="btn pri" data-act="reload-page">刷新页面</button></div>
+      </section></div>`;
+    }
+
     if (!s.configured) {
       return `${head}<div class="body">${notice}
         <p>当前账号${s.handle ? `（@${esc(s.handle)}）` : ''}还没有战略配置。没有战略时无法判断内容对你的价值。</p>

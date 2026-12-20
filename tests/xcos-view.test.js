@@ -284,3 +284,21 @@ test('设置页：ChatGPT 登录按钮在点击的同步阶段申请权限；令
   const bg = read('src', 'background.js').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.ok(!/tabs\.onUpdated\.addListener/.test(bg), '后台不注册 tabs.onUpdated');
 });
+
+test('扩展重新加载后：面板只提示刷新页面；页内控制器停止读写扩展存储', () => {
+  const base = { configured: true, strategy: { accountHandle: 'a', stageLabel: 'A', version: 1 }, facts: FACTS, screen: { level: 'none', matchedTracks: [], flags: [] }, ai: { ready: true, mode: 'chatgpt' } };
+  const stale = XV.renderPanel(Object.assign({}, base, { stale: true, evaluation: EV }));
+  assert.ok(stale.includes('需要刷新页面') && stale.includes('data-act="reload-page"'));
+  for (const act of ['analyze', 'reanalyze', 'choice', 'relay-start', 'open-options']) assert.ok(!stale.includes(`data-act="${act}"`), act);
+  assert.ok(stale.includes('data-act="close"'));
+
+  const src = read('src', 'content', 'creator-os.js');
+  assert.match(src, /function extensionAlive\(\)[\s\S]*?chrome\.runtime\.id/);
+  const send = src.slice(src.indexOf('function sendMessage'), src.indexOf('function isDarkTheme'));
+  assert.ok(send.indexOf('extensionAlive()') < send.indexOf('chrome.runtime.sendMessage'), '断开后不再调用扩展 API');
+  assert.match(send, /context invalidated/i);
+  assert.match(src, /function decorate\(targets\) \{\s*if \(!extensionAlive\(\)\) return;/);
+  assert.match(src, /function wantsTargets\(\) \{\s*return extensionAlive\(\) &&/);
+  assert.match(src, /act === 'reload-page'[\s\S]{0,40}location\.reload\(\)/);
+  assert.match(src, /st\.code === 'context_invalidated'/);
+});

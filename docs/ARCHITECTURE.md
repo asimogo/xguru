@@ -193,7 +193,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:aiCompat` | 后台 | 按「API 源 + 模型」自动记住的请求参数调整（`max_completion_tokens`、省略温度、关闭 JSON 模式、去掉推理预留额度），最多 20 条；用户在设置页手动指定的项不写入；不含 Key |
 | `xcos:aiKey` | 设置页（只写） | API Key；只有后台读取 |
 | `xcos:chatgpt` | 后台 | ChatGPT 账号注册信息：本机标识（`urn:uuid:`）、签发的 `client_id`、账号 `sub`、邮箱及是否已验证、是否授权订阅额度、是否已看过欢迎提示；**不含任何令牌**；不进备份 |
-| `xcos:chatgptTokens`（**会话存储**） | 后台 | 访问令牌、刷新令牌、ID 令牌、到期时间、授权范围；只在内存，关闭浏览器即清除；x.com 页面的内容脚本读不到（会话存储默认只对扩展自身页面开放） |
+| `xcos:chatgptTokens`（**会话存储**） | 后台 | 访问令牌、刷新令牌、ID 令牌、到期时间、授权范围；只在内存，关闭浏览器、重新加载或更新扩展时清除；x.com 页面的内容脚本读不到（会话存储默认只对扩展自身页面开放） |
 | `xcos:chatgptPending`（**会话存储**） | 后台 | 进行中的登录：state、nonce、PKCE verifier、回调地址、登录标签页 id；15 分钟后失效 |
 | `xcos:chatgptState`（**会话存储**） | 后台 | 最近一次登录或调用错误、账号是否被判定为不符合条件 |
 | `xcos:onboardDismissed` | 内容脚本（`main.js`） | 上游首次引导弹窗的关闭时间；存在时不再弹出（所有账号通用） |

@@ -57,15 +57,34 @@
     if (h && typeof h.requestScan === 'function') h.requestScan();
   }
 
+  /**
+   * 扩展被重新加载或更新后，已打开页面里的这份脚本与扩展断开（chrome.runtime.id 变为 undefined），
+   * 之后任何扩展 API 调用都会抛出「Extension context invalidated」。此时停止工作，只提示刷新页面。
+   */
+  function extensionAlive() {
+    try {
+      return !!(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  const STALE_ERROR = '扩展刚刚更新或重新加载，本页面里的旧版本已与扩展断开，请刷新本页面后继续使用。已保存的战略、评估与决策记录不受影响。';
+  const staleResult = () => ({ ok: false, code: 'context_invalidated', error: STALE_ERROR });
+
   function sendMessage(msg) {
+    if (!extensionAlive()) return Promise.resolve(staleResult());
     return new Promise((resolve) => {
       try {
         chrome.runtime.sendMessage(msg, (res) => {
           const err = chrome.runtime.lastError;
-          resolve(err ? { ok: false, code: 'runtime', error: err.message || '扩展通信失败' } : (res || { ok: false, error: '无响应' }));
+          if (err && (/context invalidated/i.test(err.message || '') || !extensionAlive())) resolve(staleResult());
+          else resolve(err ? { ok: false, code: 'runtime', error: err.message || '扩展通信失败' } : (res || { ok: false, error: '无响应' }));
         });
       } catch (e) {
-        resolve({ ok: false, code: 'runtime', error: (e && e.message) || '扩展通信失败（可能需要刷新页面）' });
+        resolve(/context invalidated/i.test((e && e.message) || '') || !extensionAlive()
+          ? staleResult()
+          : { ok: false, code: 'runtime', error: (e && e.message) || '扩展通信失败（可能需要刷新页面）' });
       }
     });
   }
@@ -294,6 +313,7 @@
   }
 
   function decorate(targets) {
+    if (!extensionAlive()) return; // 已与扩展断开：保留已有徽章（点开后提示刷新），不再读写扩展存储
     if (!enabled() || !handle) {
       removeAllBadges();
       return;
@@ -423,6 +443,7 @@
   }
 
   function aiReadiness(st) {
+    if (st && st.code === 'context_invalidated') return { ready: false, reason: st.error, stale: true };
     if (!st || !st.ok) return { ready: false, reason: `无法读取 AI 设置：${(st && st.error) || '未知错误'}` };
     if (!st.aiEnabled) return { ready: false, reason: 'AI 辅助功能已关闭。可在设置页「AI 模型」开启，选择用自己的 API 或手动转交到 ChatGPT。' };
     if (st.mode === 'manual') return { ready: true, reason: '', mode: 'manual' };
@@ -430,7 +451,7 @@
       const g = st.chatgpt || {};
       const plan = { usageUrl: g.usageUrl || '' };
       if (!g.available) return { ready: false, reason: 'ChatGPT 账号模式不可用，请在设置页改用 API 或手动转交。', mode: 'chatgpt' };
-      if (!g.signedIn) return { ready: false, reason: '尚未用 ChatGPT 账号登录（登录只保留到关闭浏览器）。请在设置页「AI 模型」点击「Continue with ChatGPT」。', mode: 'chatgpt' };
+      if (!g.signedIn) return { ready: false, reason: '尚未用 ChatGPT 账号登录（关闭浏览器或重新加载扩展后需要重新登录）。请在设置页「AI 模型」点击「Continue with ChatGPT」。', mode: 'chatgpt' };
       if (!g.planUsage) return { ready: false, reason: '登录时没有授权使用 ChatGPT 订阅额度，请在设置页重新登录并同意授权。', mode: 'chatgpt' };
       if (g.planBlocked) return { ready: false, reason: '当前 ChatGPT 账号不能在本应用使用订阅额度。可在设置页改用 API 或手动转交。', mode: 'chatgpt' };
       if (!g.model) return { ready: false, reason: '尚未选择 ChatGPT 模型，请在设置页「AI 模型」选择。', mode: 'chatgpt' };
@@ -477,6 +498,7 @@
     const keepFocus = active && active.dataset && active.dataset.role === 'relay-reply' ? [active.selectionStart, active.selectionEnd] : null;
     panel.box.dataset.theme = isDarkTheme() ? 'dark' : 'light';
     panel.box.innerHTML = XV.renderPanel({
+      stale: !extensionAlive(),
       configured: !!strategy,
       handle,
       presetAvailable: !strategy && !!preset,
@@ -552,7 +574,7 @@
     const ready = aiReadiness(await refreshAiStatus(true));
     if (!ready.ready) {
       s.status = 'error';
-      s.error = { code: 'not_ready', message: ready.reason, details: [] };
+      s.error = { code: ready.stale ? 'context_invalidated' : 'not_ready', message: ready.reason, details: [] };
       renderPanel();
       return;
     }
@@ -823,6 +845,14 @@
     const id = panel.tweetId;
     const s = stateFor(id);
     const act = btn.dataset.act;
+    if (act === 'reload-page') {
+      location.reload();
+      return;
+    }
+    if (act !== 'close' && !extensionAlive()) {
+      renderPanel();
+      return;
+    }
     if (act === 'close') closePanel();
     else if (act === 'analyze') analyze(id, false);
     else if (act === 'reanalyze') analyze(id, true);
@@ -880,7 +910,7 @@
   }
 
   function wantsTargets() {
-    return enabled() && !!handle && !EXCLUDED_PATH_RE.test(location.pathname);
+    return extensionAlive() && enabled() && !!handle && !EXCLUDED_PATH_RE.test(location.pathname);
   }
 
   /* ---------- 设置变化 ---------- */
