@@ -1169,8 +1169,8 @@
 
     async function onClear(scope) {
       const text = scope === 'all'
-        ? '清除全部 X Creator OS 数据（账号战略、评估缓存、决策记录、当日用量）？API Key、ChatGPT 登录与开关设置保留。此操作不可撤销，建议先导出备份。'
-        : '清除所有账号的评估缓存与决策记录？账号战略保留。此操作不可撤销，建议先导出备份。';
+        ? '清除全部 X Creator OS 数据（账号战略、评估缓存、决策记录、续写记录、当日用量）？API Key、ChatGPT 登录与开关设置保留。此操作不可撤销，建议先导出备份。'
+        : '清除所有账号的评估缓存、决策记录与续写记录（续篇草稿与已确认的关联）？账号战略保留。此操作不可撤销，建议先导出备份。';
       if (!window.confirm(text)) return;
       const removed = await store.clear({ scope });
       await reloadStrategies();
@@ -1196,11 +1196,26 @@
             }
           }),
         ]),
+        h('div', { class: 'row' }, [
+          h('div', { class: 'info' }, [
+            h('div', { class: 'title', text: '续写与回看' }),
+            h('div', { class: 'desc', text: '在「近期我的爆款」每条旁显示「续写」：选一条自己的帖子，补一个新观点写续篇；发布后由你确认是哪条新帖，再并排回看两条的数据。只有点「请 AI 协助」才调用 AI。关闭后不显示入口、不再写入续写记录，已有记录保留（可用下方按钮清除）。需同时打开上面的总开关。' }),
+          ]),
+          toggle(!(cfg.growth && cfg.growth.enabled === false), async (checked, input) => {
+            try {
+              state.config = await Safety.save({ growth: { enabled: checked } });
+              setStatus(checked ? '已开启续写与回看' : '已关闭续写与回看');
+            } catch (e) {
+              input.checked = !checked;
+              setStatus(`保存失败：${(e && e.message) || e}`, true);
+            }
+          }),
+        ]),
         h('h3', { text: '本地数据' }),
         h('p', { class: 'hint', text: '所有数据只保存在本机 chrome.storage.local；本插件没有遥测，不上传运营数据。' }),
         h('div', { class: 'btns' }, [
           h('button', { type: 'button', class: 'btn', text: '导出备份（JSON）', onclick: onBackup }),
-          h('button', { type: 'button', class: 'btn danger', text: '清除评估与决策记录', onclick: () => onClear('data') }),
+          h('button', { type: 'button', class: 'btn danger', text: '清除评估、决策与续写记录', onclick: () => onClear('data') }),
           h('button', { type: 'button', class: 'btn danger', text: '清除全部 X Creator OS 数据', onclick: () => onClear('all') }),
         ]),
       ]),

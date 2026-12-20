@@ -165,6 +165,8 @@
       enabled: r.enabled !== false,
       safety,
       ai: normalizeAiConfig(r.ai),
+      // 续写与回看（docs/GROWTH_ENGINE.md）：默认开启，只在 X Creator OS 总开关打开时生效
+      growth: { enabled: !(r.growth && r.growth.enabled === false) },
     };
   }
 
@@ -215,6 +217,7 @@
       enabled: p.enabled !== undefined ? p.enabled : prev.enabled,
       safety: Object.assign({}, prev.safety, p.safety || {}),
       ai: Object.assign({}, prev.ai, p.ai || {}),
+      growth: Object.assign({}, prev.growth, p.growth || {}),
     });
     await chrome.storage.local.set({ [CONFIG_KEY]: next });
     applyRaw(next);

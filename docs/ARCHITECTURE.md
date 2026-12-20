@@ -118,6 +118,9 @@
 | `src/core/ai-brain.js`（扩展） | 后台 / 内容脚本 / Node | `runChatCompletion`（超时、取消、重试、JSON 模式回退、参数自动调整与手动指定、推理强度）、并发闸门、每日预算 |
 | `src/background.js`（扩展） | 后台 | `xcos:ai-chat` / `xcos:ai-status` / `xcos:ai-abort` 网关，`xcos:ai-models` / `xcos:ai-compat-reset`（仅设置页）；ChatGPT 登录、令牌保存与刷新、登录标签页回调网址读取 |
 | `src/content/xcos-view.js` | 内容脚本 / Node | 徽章模型与面板 HTML，全部转义 |
+| `src/core/growth.js` | 内容脚本 / 后台 / Node | 续写与回看（[GROWTH_ENGINE.md](GROWTH_ENGINE.md)）：帖子链接解析、归属核对、写操作 `applyOp`、状态规范化、可比较性、确认候选、AI 协助提示词；纯函数 |
+| `src/content/growth-view.js` | 内容脚本 / Node | 「近期我的爆款」的「续写」按钮与列表下方入口；写稿面板的续篇主页 / 写稿 / 确认 / 回看视图 HTML，全部转义 |
+| `src/content/sequel.js` | 内容脚本 / Node | 续写面板的状态与操作（打开、输入、AI 协助、填入、确认、解除、账号切换、其他标签页写入后的同步）；写入只经后台 `xcos:growth-op` |
 | `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、徽章注入、面板交互、评估流程（API / ChatGPT 账号 / 手动转交）、决策记录；写稿通道（`aiGenerate`）、粗鄙流（`coarseGenerate`）与「用这个角度写稿」 |
 | `src/options/*` | 扩展设置页 | 账号战略、内容评估、AI 模型、数据与隐私、决策记录 |
 
@@ -168,8 +171,9 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `generateCopilotDraft`、`applyCoarseResult`、`cacheCurrentCopilotDraft` / `tryRestoreCachedDraft`、`copilot-pick` / `focusin`、`renderCopilotPortal` | 写稿方向推荐：X Creator OS 开启时 `buildDraftPrompt` 带 `recommend`，结果存为 `cp.rec`（`copilotRecFrom`）；生成完 `applyCopilotPick` 切到推荐的那条（`userPicked` / `userEdited` 时不切），`revealCopilotPick` 滚进可见范围；缓存与粗鄙流快照带上 `rec` |
 | 写稿失败的按钮、XGuru 设置的引擎卡片 | `xcos-open-options` → `xcosCall('openOptions')`；切换引擎卡片时显示或隐藏 X Creator OS 说明 |
 | `openCopilotForSource` / `ensureReplyThreadContext` | 新选项 `noContextFetch`：为真时只用页面与已捕获的数据补全原帖上下文，不重放 `TweetDetail` |
+| `setHandle`、`handleCopilotInput`、写稿面板的 `keydown` 与点击处理、`renderCopilotPortal` | 续写与回看：`sequelCall('onHandle', h)`；带 `data-seq-field` 的输入转给 `onInput` / `onKey`；`seq-` 开头的操作转给 `onAction`；输入框 `cp-seq-inp` 有焦点时不重绘主区。`view.js` 的 `renderCopilotParts` 在 `cp.mode === 'sequel'` 时交给 `growthView.renderSequelParts`，`renderTop` 在功能开启时给每行加「续写」、列表下方加入口（关闭时输出与原来相同） |
 
-`xcosCall` 捕获异常并写诊断日志，X Creator OS 出错不会影响上游功能。反方向，`main.js` 暴露 `XP.xcosHost = { requestScan, getHandle, openDraft }`。
+`xcosCall` 捕获异常并写诊断日志，X Creator OS 出错不会影响上游功能。反方向，`main.js` 暴露 `XP.xcosHost = { requestScan, getHandle, openDraft }`，以及续写用的 `XP.sequelHost = { getHandle, getAcct, getUi, render, lang, callAi, outputLang, fill }`（`fill` 只填入、不发布；`sequelCall` 同样捕获异常）。
 
 ### 7.3 后台消息
 
@@ -187,6 +191,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:chatgpt-remember` | 仅设置页 | 设置页保存「记住登录」开关后调用：开关打开且已登录时把当前续期令牌写入 `xcos:chatgptSaved`，关闭时立即删除 |
 | `xcos:chatgpt-ack-welcome` | 仅设置页 | 记录已看过「You’re using your ChatGPT plan」提示 |
 | `xcos:open-options` | 内容脚本 | 打开扩展设置页 |
+| `xcos:growth-op` | 内容脚本 | 续写与回看的唯一写入入口：检查账号名与功能开关（关闭时只接受 `clear`），按存储键排队，读 `xcos:growth:<handle>` 与 `acct:<handle>.posts` 核对帖子归属后执行 `growth.applyOp`，有变化才写入；返回 `{ ok, code, changed, state }` |
 
 调用方式为「ChatGPT 账号」时：`xcos:ai-chat` 依次检查已登录（内存中有令牌，或打开了「记住登录」且本机保存了续期令牌）、已授权订阅额度（`chatgpt.tokens.use.direct`）、本次会话未被判定为不符合条件、已选模型、已授权 api.openai.com 与每日预算，然后用 `chatgpt-plan.runResponses` 调用 `POST https://api.openai.com/v1/responses`（Bearer 访问令牌，快过期时先刷新，401 时强制刷新一次再试；内存中没有令牌时用本机保存的续期令牌换取），返回 `channel: 'chatgpt'`；额度用完时返回 `chatgpt_usage_limit` 与 `manageUsageUrl`。`xcos:ai-models` 改为 `GET https://api.openai.com/v1/models`。`xcos:ai-status` 增加 `chatgpt` 对象（是否登录、是否只是记住的登录（`restorable`，查询状态不发网络请求）、「记住登录」开关、是否授权订阅额度、令牌到期时间、是否有进行中的登录、最近错误、所选模型、权限），邮箱只返回给设置页。
 
@@ -212,12 +217,13 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:chatgptState`（**会话存储**） | 后台 | 最近一次登录或调用错误、账号是否被判定为不符合条件 |
 | `xcos:chatgptSaved` | 后台 | 只在用户打开「记住登录」（`ai.chatgptRemember`，默认关闭）后存在：续期令牌、`client_id`、账号 `sub`、授权范围、保存时间；**不含访问令牌与 ID 令牌**；浏览器重启或扩展重载后用它换取新的访问令牌；刷新令牌轮换时覆盖；关闭开关、退出登录、换用其他账号、续期被拒时删除；不进备份与导出 |
 | `xcos:onboardDismissed` | 内容脚本（`main.js`） | 上游首次引导弹窗的关闭时间；存在时不再弹出（所有账号通用） |
+| `xcos:growth:<handle 小写>` | 后台（`xcos:growth-op`） | 续写与回看：已确认的关联（按续篇 ID）与草稿；不含评论、素材与 AI 回复；进备份，随「清除评估、决策与续写记录」删除。结构见 [GROWTH_ENGINE.md](GROWTH_ENGINE.md) §4 |
 
 上游面板的「清空数据」（`store.clearAll`）只删除不以 `xcos:` 开头的键，上表中的数据全部保留；它们由扩展设置页「数据与隐私」单独导出或清除。
 
 ### 7.5 内容脚本加载顺序
 
-`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
+`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `growth.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
 
 ### 7.6 帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式（Phase 2 先行项）
 
@@ -314,3 +320,23 @@ xcosCoarse.parseResult：校验枚举、分数范围、按模式检查内容；n
 ```
 
 状态只在内存中（`ui.copilot.coarse`：选项、最新结果、生成时的选项键、选角度前的角度列表、修改要求输入），关闭面板即丢弃；草稿缓存（`draftCache`）中的粗鄙流条目附带结果，切换风格再切回时恢复。没有新增存储键；`styleMeta` 写在上游账号数据的采用记录中，随上游数据一起导出或清除。
+
+### 7.8 续写与回看（Growth Engine P0）
+
+从「近期我的爆款」选一条自己的帖子写续篇，发布后由作者确认是哪条新帖，再并排回看两条的数据。规则、来源核对与停用方法见 [GROWTH_ENGINE.md](GROWTH_ENGINE.md)。
+
+```
+view.js renderTop「续写」(seq-open) / 列表下方入口 (seq-home)
+        │ main.js 点击处理：seq- 开头的操作 → sequelCall('onAction')
+        ▼
+sequel.js：ui.copilot = { mode: 'sequel', sequel: {...} } → renderCopilotUi
+        │ view.js renderCopilotParts → growthView.renderSequelParts（主页 / 写稿 / 确认 / 回看）
+        │ 「请 AI 协助」：growth.buildSequelPrompt → sequelHost.callAi(prompt, { xcosKind: 'sequel' })
+        │ 「填入到 X」：share.fillComposerText(text, { autoPublish: false })，并保存草稿；不建立关联
+        │ 保存 / 待确认 / 确认 / 解除 / 清除
+        ▼
+chrome.runtime.sendMessage('xcos:growth-op') → background.handleGrowthOp
+        │ 按键排队 → 读 xcos:growth:<handle> 与 acct:<handle>.posts → growth.applyOp → 写回
+        ▼
+chrome.storage.onChanged → 各标签页的 sequel.js 刷新面板
+```

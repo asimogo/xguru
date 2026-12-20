@@ -238,6 +238,7 @@
 
     // 爆款榜
     const posts = acct.posts || [];
+    m.allPosts = posts; // X Creator OS 续写与回看：选帖、确认与回看用（growth-view.js）
     m.hasPosts = posts.length > 0;
     m.hasContentSynced = m.hasPosts || !!(acct.updated && acct.updated.content > 0);
     const tp = E.topPosts(posts, { kind: settings.tab, rangeDays: settings.range, sortBy: settings.sortBy, now, limit: 5 });
@@ -897,6 +898,11 @@
     const tab = (k, label) => `<button class="seg${s.tab === k ? ' on' : ''}" data-act="tab" data-v="${k}">${TAB_ICONS[k] || ''}${label}</button>`;
     const rng = (k) => `<button class="seg${s.range === k ? ' on' : ''}" data-act="range" data-v="${k}">${L(`近 ${k} 天`, `${k} days`)}</button>`;
     const srt = (k, label) => `<button class="seg${s.sortBy === k ? ' on' : ''}" data-act="sort" data-v="${k}">${label}</button>`;
+    // X Creator OS 续写与回看：每行的「续写」与列表下方的「续篇」入口（功能关闭或配置未读到时不显示，原样输出）
+    const GV = root.XP && root.XP.growthView;
+    const seqOn = Boolean(GV && typeof GV.enabled === 'function' && GV.enabled());
+    const seqH = { L, esc, lang: LANG };
+    const seqFoot = seqOn ? GV.topHomeLink(seqH) : '';
     const head = `<div class="tophead"><span class="title">${L('近期我的爆款', 'My top posts')}</span><span class="segs">${tab('post', L('短帖', 'Posts'))}${tab('article', L('文章', 'Articles'))}</span></div>
       <div class="tophead small"><span class="segs">${rng(7)}${rng(30)}</span><span class="segs">${srt('impressions', L('曝光', 'Views'))}${srt('engagementRate', L('互动率', 'Eng. rate'))}</span></div>`;
     if (!m.hasPosts) {
@@ -910,16 +916,20 @@
       </a>`;
     }
     if (!m.top.length) {
-      return `${head}<div class="empty">${L(`最近 ${s.range} 天没有${s.tab === 'article' ? '文章' : '短帖'}数据。可在 <a href="${LINKS.content}">内容页</a> 调整时间范围后再看。`, `No ${s.tab === 'article' ? 'articles' : 'posts'} in the last ${s.range} days. Try a wider range on the <a href="${LINKS.content}">Content page</a>.`)}</div>`;
+      return `${head}<div class="empty">${L(`最近 ${s.range} 天没有${s.tab === 'article' ? '文章' : '短帖'}数据。可在 <a href="${LINKS.content}">内容页</a> 调整时间范围后再看。`, `No ${s.tab === 'article' ? 'articles' : 'posts'} in the last ${s.range} days. Try a wider range on the <a href="${LINKS.content}">Content page</a>.`)}</div>${seqFoot}`;
     }
     const topImp = Math.max(1, ...m.top.map((p) => p.impressions));
-    const items = m.top.map((p, i) => `
+    const rowHtml = (p, i) => `
       <a class="post${i < 3 ? ` r${i + 1}` : ''}" href="${esc(p.url)}" target="_blank" rel="noopener">
         <span class="n">${i + 1}</span>
         <span class="body"><span class="txt">${esc(p.text || (p.kind === 'article' ? L('（文章）', '(Article)') : L('（无文字）', '(no text)')))}</span>
         <span class="meta"><span class="pbar"><i style="width:${Math.max(3, Math.round((p.impressions / topImp) * 100))}%"></i></span><b>${fmtCount(p.impressions)}</b>
         <span class="mm">${L('互动', 'Eng.')} ${(p.rate * 100).toFixed(1)}%${p.bookmarks ? ` · ${L('藏', 'Saves')} ${fmtCount(p.bookmarks)}` : ''}${p.media === 'video' ? ' · ▶' : p.media === 'image' ? ` · ${L('图', 'Img')}` : ''}</span></span></span>
-      </a>`).join('');
+      </a>`;
+    // 「续写」按钮与链接并列（按钮不能放进链接里）
+    const items = m.top.map((p, i) => (seqOn
+      ? `<div class="post-row has-seq">${rowHtml(p, i)}${GV.topPostButton(p.id, seqH)}</div>`
+      : rowHtml(p, i))).join('');
     const isBusy = Boolean(ui && ui.formulaBusyKey && ui.formulaBusyKey === m.topFormulaKey);
     const hasErr = Boolean(ui && ui.formulaError && ui.formulaErrorKey === m.topFormulaKey);
     const ai = m.aiFormula;
@@ -982,7 +992,7 @@
         </div>`
       : '';
     const rep = m.replyShare >= 0.15 ? `<div class="hint">${L(`最近 ${s.range} 天 ${fmtPct(m.replyShare)} 的曝光来自回复，回复不计入奖励。`, `${fmtPct(m.replyShare)} of views in the last ${s.range} days came from replies, which don't count toward rewards.`)}</div>` : '';
-    return head + ins + items + rep;
+    return head + ins + items + seqFoot + rep;
   }
 
   const ICONS = {
@@ -3225,6 +3235,11 @@
     const cp = ui && ui.copilot;
     const isTimelineTrigger = Boolean(cp && cp.source && cp.source.sourceType === 'timeline');
     if (!cp || !cp.open || ui.showSettings || (!isTimelineTrigger && ui.collapsed)) return null;
+    if (cp.mode === 'sequel') {
+      // X Creator OS 续写与回看（growth-view.js）
+      const GV = root.XP && root.XP.growthView;
+      return GV ? GV.renderSequelParts(m, ui, { L, esc, fmtCount, lang: LANG, engineNote: (kind, extra) => renderCopilotXcosEngineNote(m, kind, extra) }) : null;
+    }
     const src = cp.source || {};
     const isReplyMode = cp.mode === 'reply' || Boolean(src && src.isReply);
     const isBreakdownMode = cp.mode === 'breakdown';

@@ -993,6 +993,58 @@
     return { ok: false, code: 'unknown', error: '未知操作' };
   }
 
+  /* ---------- X Creator OS · 续写与回看（docs/GROWTH_ENGINE.md）：所有标签页的写入都经这里，按账号串行 ---------- */
+
+  function loadGrowthModule() {
+    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try { return require('./core/growth.js'); } catch (e) { return null; }
+    }
+    if (typeof importScripts === 'function' && !(root.XP && root.XP.growth)) {
+      try { importScripts('core/growth.js'); } catch (e) { /* 缺失时续写记录不可写 */ }
+    }
+    return (root.XP && root.XP.growth) || null;
+  }
+
+  const Growth = loadGrowthModule();
+  const growthQueues = new Map();
+  /* 需要核对帖子归属（读该账号 acct:<handle>.posts）的操作 */
+  const GROWTH_OPS_NEED_POSTS = new Set(['saveDraft', 'markPending', 'confirm']);
+
+  function growthQueued(key, fn) {
+    const prev = growthQueues.get(key) || Promise.resolve();
+    const next = prev.catch(() => {}).then(fn);
+    growthQueues.set(key, next);
+    next.finally(() => { if (growthQueues.get(key) === next) growthQueues.delete(key); }).catch(() => {});
+    return next;
+  }
+
+  /**
+   * msg = { handle, op }。后台是扩展里唯一的 Service Worker，各标签页的写入在这里排队：
+   * 读出 → Growth.applyOp（校验归属、时间顺序、自连、成环、改绑）→ 有变化才写回。
+   * 帖子归属以存储中该账号的 acct:<handle>.posts 为准，不信任页面传来的帖子数据。
+   * 功能关闭时只允许清除。
+   */
+  async function handleGrowthOp(msg, d) {
+    const area = localAreaOf(d);
+    if (!Growth || !area) return { ok: false, code: 'unavailable' };
+    const handle = Growth.hk(msg && msg.handle);
+    if (!/^[a-z0-9_]{1,15}$/.test(handle)) return { ok: false, code: 'bad_handle' };
+    const op = msg && msg.op && typeof msg.op === 'object' ? msg.op : {};
+    if (op.type !== 'clear' && !Growth.featureOn(await readSafetyConfig(area))) return { ok: false, code: 'disabled' };
+    const key = Growth.storageKey(handle);
+    return growthQueued(key, async () => {
+      const acctKey = `acct:${handle}`;
+      const keys = GROWTH_OPS_NEED_POSTS.has(op.type) ? [key, acctKey] : [key];
+      const r = (await area.get(keys)) || {};
+      const acct = r[acctKey];
+      const posts = acct && Array.isArray(acct.posts) ? acct.posts : [];
+      const now = typeof d.now === 'function' ? d.now() : Date.now();
+      const res = Growth.applyOp(r[key], op, { handle, posts, now });
+      if (res.ok && res.changed) await area.set({ [key]: res.state });
+      return { ok: res.ok, code: res.code || '', changed: !!res.changed, state: res.state, draftId: res.draftId || '' };
+    });
+  }
+
   const CHATGPT_MESSAGE_TYPES = new Set(['xcos:chatgpt-signin', 'xcos:chatgpt-finish', 'xcos:chatgpt-signout', 'xcos:chatgpt-remember', 'xcos:chatgpt-cancel', 'xcos:chatgpt-ack-welcome']);
 
   /** 统一处理运行时消息；返回 true 表示异步回复 */
@@ -1050,6 +1102,15 @@
       handleChatgptMessage(msg, d).then(sendResponse, (err) => sendResponse({ ok: false, code: 'error', error: (err && err.message) || 'ChatGPT 登录异常' }));
       return true;
     }
+    if (msg.type === 'xcos:growth-op') {
+      const rt = d.runtime || (typeof chrome !== 'undefined' && chrome.runtime);
+      if (!isTrustedXcosSender(sender, rt)) {
+        sendResponse({ ok: false, code: 'untrusted_sender', error: '拒绝来自未知来源的请求' });
+        return false;
+      }
+      handleGrowthOp(msg, d).then(sendResponse, (err) => sendResponse({ ok: false, code: 'error', error: (err && err.message) || '续写记录保存失败' }));
+      return true;
+    }
     if (msg.type === 'xcos:open-options') {
       const rt = d.runtime || (typeof chrome !== 'undefined' && chrome.runtime);
       if (rt && typeof rt.openOptionsPage === 'function') {
@@ -1094,6 +1155,7 @@
     handleXcosAiCompatReset,
     handleXcosAiStatus,
     handleRuntimeMessage,
+    handleGrowthOp,
     CHATGPT_MESSAGE_TYPES,
     XCOS_CHATGPT_KEY,
     XCOS_CHATGPT_TOKENS,

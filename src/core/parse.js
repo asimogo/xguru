@@ -85,6 +85,27 @@
     return out;
   }
 
+  /* X Creator OS：metricMap 把缺值记成 0。转换前先记下接口真正给了数值的指标，供续写回看区分真零与缺值 */
+  function metricPresent(list) {
+    const out = new Set();
+    for (const m of list || []) {
+      const k = m && (m.metric_type || m.metricType);
+      const raw = m && (m.metric_value != null ? m.metric_value : m.metricValue);
+      if (k && raw != null && raw !== '' && Number.isFinite(Number(raw))) out.add(k);
+    }
+    return out;
+  }
+
+  const POST_METRIC_KEYS = {
+    impressions: ['Impressions'],
+    engagements: ['Engagements'],
+    likes: ['Likes'],
+    replies: ['Replies'],
+    reposts: ['Retweets'],
+    bookmarks: ['Bookmark', 'Bookmarks'],
+    follows: ['Follows'],
+  };
+
   /** 概览接口 → { daily: {yyyy-mm-dd: {imp, impV}}, verifiedFollowers, followers, range } */
   function parseOverview(json) {
     const r = extractViewerUser(json);
@@ -203,6 +224,7 @@
       const hasDetailsOrMetrics = !!(t.details || t.organic_metrics_total || t.organicMetricsTotal);
       if (!tweetId || !hasDetailsOrMetrics || !Number.isFinite(createdAt)) continue;
       const m = metricMap(t.organic_metrics_total || t.organicMetricsTotal);
+      const present = metricPresent(t.organic_metrics_total || t.organicMetricsTotal);
       const urls = (t.url_entities || t.urlEntities || legacy.entities?.urls || []).map((u) => (u && (u.expanded_url || u.expandedUrl)) || '');
       let articleId;
       for (const u of urls) {
@@ -238,6 +260,8 @@
         reposts: m.Retweets || 0,
         bookmarks: m.Bookmark || m.Bookmarks || 0,
         follows: m.Follows || 0,
+        // 接口没给数值的指标（上面已记成 0）；旧数据没有这个字段
+        unknown: Object.keys(POST_METRIC_KEYS).filter((f) => !POST_METRIC_KEYS[f].some((k) => present.has(k))),
       };
       if (articleId) post.articleId = articleId;
       if (inlineTitle) post.title = inlineTitle;

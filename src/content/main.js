@@ -46,6 +46,43 @@
     },
   });
 
+  /* X Creator OS · 续写与回看（sequel.js，docs/GROWTH_ENGINE.md）：面板状态放在 ui.copilot（mode 'sequel'），
+     只在点「请 AI 协助」时调用 AI；填入编辑器不发布、不建立关联；存储只经后台 xcos:growth-op */
+  window.XP.sequelHost = {
+    getHandle: () => handle,
+    getAcct: () => acct,
+    getUi: () => ui,
+    render: () => renderCopilotUi(),
+    lang: () => V.resolveLang(settings && settings.lang),
+    callAi: (prompt, o) => callCopilotAi(prompt, o),
+    outputLang: (source) => {
+      const out = writingLanguageFor(source, false);
+      return out ? XD.promptLanguage(out, V.resolveLang(settings && settings.lang)) : null;
+    },
+    fill: (text) => (window.XP.share && typeof window.XP.share.fillComposerText === 'function'
+      ? window.XP.share.fillComposerText(text, { autoPublish: false })
+      : Promise.resolve({ ok: false })),
+  };
+
+  function sequelCall(name, ...args) {
+    const mod = window.XP && window.XP.sequel;
+    const ctl = mod && typeof mod.get === 'function' ? mod.get() : null;
+    if (!ctl || typeof ctl[name] !== 'function') return undefined;
+    try {
+      const r = ctl[name](...args);
+      if (r && typeof r.catch === 'function') {
+        return r.catch((e) => {
+          logEvent('warn', 'sequel.hook_error', { hook: name, message: String((e && e.message) || e).slice(0, 120) });
+          return undefined;
+        });
+      }
+      return r;
+    } catch (e) {
+      logEvent('warn', 'sequel.hook_error', { hook: name, message: String((e && e.message) || e).slice(0, 120) });
+      return undefined;
+    }
+  }
+
   /** 与信息流「帮我写稿 / 帮我评价」按钮相同：推文仍在页面上时按 DOM 重新提取素材（含回复上下文），否则用面板里的事实 */
   function openDraftFromXcos(src, o) {
     const opts = o || {};
@@ -395,6 +432,7 @@
     if (!h || h === handle) return;
     handle = h;
     xcosCall('setHandle', h);
+    sequelCall('onHandle', h);
     logEvent('info', 'handle.set', { handle: h, fromCache: !!fromCache });
     if (!fromCache) S.saveLastHandle(handle).catch(() => {});
     acct = await S.load(handle);
@@ -3458,6 +3496,10 @@
 
   function handleCopilotInput(rootShadow, t) {
     if (!t || !t.classList || !ui.copilot) return;
+    if (t.dataset && t.dataset.seqField) {
+      sequelCall('onInput', t, rootShadow);
+      return;
+    }
     if (t.classList.contains('cp-text')) {
       const rawIdx = t.dataset && t.dataset.draftIdx != null ? Number(t.dataset.draftIdx) : ui.copilot.draftIdx;
       const idx = Number.isFinite(rawIdx) ? rawIdx : 0;
@@ -3649,7 +3691,9 @@
     copilotShadow.addEventListener('keydown', (ev) => {
       stopHotkeys(ev);
       const t = ev.target;
-      if (t && t.classList && t.classList.contains('cp-topic-inp') && !ev.isComposing && ev.key === 'Enter') {
+      if (t && t.dataset && t.dataset.seqField) {
+        sequelCall('onKey', ev, copilotShadow);
+      } else if (t && t.classList && t.classList.contains('cp-topic-inp') && !ev.isComposing && ev.key === 'Enter') {
         ev.preventDefault();
         if (t.value.trim()) generateCopilotDraft(false);
       } else if (t && t.classList && t.classList.contains('cp-idea-inp') && (ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
@@ -3862,7 +3906,7 @@
       copilotLastPersona = parts.personaHtml;
       personaSlot.innerHTML = parts.personaHtml;
     }
-    if (mainSlot && parts.mainHtml !== copilotLastMain && !(activeEl && activeEl.classList && (activeEl.classList.contains('cp-text') || activeEl.classList.contains('cp-coarse-rev-inp')))) {
+    if (mainSlot && parts.mainHtml !== copilotLastMain && !(activeEl && activeEl.classList && (activeEl.classList.contains('cp-text') || activeEl.classList.contains('cp-coarse-rev-inp') || activeEl.classList.contains('cp-seq-inp')))) {
       const prevCar = mainSlot.querySelector('.cp-carousel');
       const keepLeft = prevCar ? prevCar.scrollLeft : 0;
       const keepTop = prevCar ? prevCar.scrollTop : 0;
@@ -4951,6 +4995,12 @@
     }
     if (ui.replyGuard && ui.replyGuard.muteMenuOpen && act !== 'rg-mute-toggle' && !b.closest('.cp-mute-wrap')) {
       ui.replyGuard.muteMenuOpen = false;
+    }
+    if (act && act.startsWith('seq-')) {
+      // 续写与回看：由 sequel.js 处理并自行重绘
+      ev.preventDefault();
+      await sequelCall('onAction', act, Object.assign({}, b.dataset));
+      return;
     }
     if (act === 'collapse' || act === 'expand') {
       ui.collapsed = act === 'collapse';

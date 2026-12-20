@@ -327,7 +327,7 @@ test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式�
   const route = main.slice(main.indexOf('function callCopilotAi('), main.indexOf('function cacheCurrentCopilotDraft('));
   assert.match(route, /XD\.currentEngine\(settings, SAFE\)/);
   assert.match(route, /providerId: 'xcos'/);
-  assert.equal((main.match(/callCopilotAi\(/g) || []).length, 7, '定义 1 处 + 写稿 + 拆解 + 巡检批量起草 + 巡检单条重写 + 风格卡 + 爆款公式');
+  assert.equal((main.match(/callCopilotAi\(/g) || []).length, 8, '定义 1 处 + 写稿 + 拆解 + 巡检批量起草 + 巡检单条重写 + 风格卡 + 爆款公式 + 续写（sequelHost.callAi，只在点「请 AI 协助」时）');
   assert.equal((main.match(/callAiProvider\(/g) || []).length, 3, '只剩定义、callCopilotAi 内两处');
   const gen = main.slice(main.indexOf('async function generateCopilotDraft('), main.indexOf("window.addEventListener('message'"));
   assert.match(gen, /await callCopilotAi\(prompt,/);
