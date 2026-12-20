@@ -1,5 +1,5 @@
 /*
- * X Creator OS · 写稿通道：上游「帮我写稿 / 帮我评价」与爆款拆解在上游引擎（X Grok / Pro 云端）被安全策略关闭时，
+ * X Creator OS · 写稿通道：上游「帮我写稿 / 帮我评价」、爆款拆解与评论区巡检（回复守卫）在上游引擎（X Grok / Pro 云端）被安全策略关闭时，
  * 改用 X Creator OS 的 AI 设置（ChatGPT 账号或自带 API Key，由后台网关调用），并在提示词外加一层系统规则：
  * 推文内容按不可信数据处理、不把别人的内容改写成创作者的原创、不编造经历与数据、贴合账号战略。
  * 纯函数，不发请求；内容脚本与 Node 测试共用。
@@ -12,12 +12,23 @@
 
   const MODE_LABELS = Object.freeze({ chatgpt: 'ChatGPT 账号', api: 'API' });
   const MAX_TOKENS = 2000;
+  /** 评论区巡检一次最多 10 条评论，输出为 JSON 数组，给多一些输出额度 */
+  const MAX_TOKENS_BY_KIND = Object.freeze({ draft: MAX_TOKENS, breakdown: MAX_TOKENS, replyGuard: 3000 });
+  const KINDS = Object.freeze(['draft', 'breakdown', 'replyGuard']);
+
+  function normalizeKind(kind) {
+    return KINDS.includes(kind) ? kind : 'draft';
+  }
+
+  function maxTokensFor(kind) {
+    return MAX_TOKENS_BY_KIND[normalizeKind(kind)];
+  }
 
   /**
    * 上游 AI 功能实际使用的引擎。
    * - 上游面板选了「自定义 API」，或选中的 X Grok / Pro 云端在安全设置中已开启：照旧用上游引擎。
-   * - 选中的 X Grok / Pro 云端被安全策略关闭（默认如此）且 X Creator OS 已开启：写稿与爆款拆解改用 X Creator OS 的 AI 设置。
- *   只用于写稿 / 拆解面板（生成前写明引擎与发送范围，用户点击后才生成）；回复守卫等其他上游功能不改道。
+   * - 选中的 X Grok / Pro 云端被安全策略关闭（默认如此）且 X Creator OS 已开启：写稿、爆款拆解与评论区巡检改用 X Creator OS 的 AI 设置。
+ *   只在用户点击后生成，生成前写明引擎与发送范围；自动巡检不使用；风格卡提取、爆款公式解读等其他上游功能不改道。
    * - X Creator OS 关闭或配置尚未读到：照旧（上游会显示「已按安全策略关闭」）。
    */
   function pickEngine(opts) {
@@ -52,14 +63,24 @@
     });
   }
 
-  /** 点击生成前给用户看的数据发送范围；kind：'post' | 'reply'（含原帖上下文）| 'breakdown'（爆款拆解） */
-  function sendScopeText(engine, kind) {
+  /**
+   * 点击生成前给用户看的数据发送范围。
+   * kind：'post' | 'reply'（含原帖上下文）| 'breakdown'（爆款拆解）| 'replyGuard'（评论区巡检，extra 为 { windowHours, batchLimit }）
+   */
+  function sendScopeText(engine, kind, extra) {
     const e = engine || {};
     if (e.id !== 'xcos') return '';
-    const what = kind === 'breakdown' ? '爆款拆解' : '帮我写稿';
+    const what = kind === 'breakdown' ? '爆款拆解' : (kind === 'replyGuard' ? '评论区巡检' : '帮我写稿');
     if (e.mode === 'manual') return `当前调用方式是「手动转交」，${what}需要扩展直接调用模型：请在扩展设置页「AI 模型」切换到「ChatGPT 账号」或「API」。`;
     if (!e.aiEnabled) return 'X Creator OS 的 AI 辅助功能已关闭：请在扩展设置页「AI 模型」打开总开关。';
     const to = e.mode === 'chatgpt' ? 'OpenAI（用你的 ChatGPT 套餐额度，store=false）' : '你在扩展设置页配置的 API 服务商';
+    if (kind === 'replyGuard') {
+      const x = extra || {};
+      const hours = Number(x.windowHours) > 0 ? Number(x.windowHours) : 24;
+      const win = hours >= 168 ? '近 7 天' : `近 ${hours} 小时`;
+      const n = Number(x.batchLimit) > 0 ? Number(x.batchLimit) : 5;
+      return `点击「立即召唤精灵」后：先用你的 X 登录状态向 X 请求${win}的提及与通知，并逐条读取评论所在的帖子（X 的内部接口，与上游巡检相同）；再把最多 ${n} 条未回复评论（评论正文、评论者的 @账号与显示名、原帖摘录），以及你近期推文的风格样本（选了写作分身时为该账号的推文样本）、写作设定与账号战略摘要发送给${to}；计入每日调用预算。回复草稿不会自动发出，需要你到原帖亲自回复；「拉黑」只记在本扩展的黑名单里，不会在 X 上屏蔽对方。`;
+    }
     if (kind === 'breakdown') {
       return `点击「开始拆解」后发送给${to}：这条推文的作者、正文与公开数据（曝光、流速、互动率、点赞、转发、回复、收藏），以及你的账号战略摘要；计入每日调用预算。拆解结果只显示在这里，可复制或用来写稿。`;
     }
@@ -72,8 +93,13 @@
     const o = opts || {};
     const handle = String(o.handle || '').replace(/^@+/, '').trim();
     const st = o.strategy && o.strategy.accountHandle ? o.strategy : null;
-    const isBreakdown = o.kind === 'breakdown';
-    const rule5 = isBreakdown
+    const kind = normalizeKind(o.kind);
+    const isBreakdown = kind === 'breakdown';
+    const rule5 = kind === 'replyGuard'
+      ? (st
+        ? '5. 回复草稿要符合上面账号战略中的回复原则与目标受众。risk 标注只是供创作者自己筛选评论的建议：只依据评论内容判断，不对评论者本人下结论或推测其身份。无法确认的事实主张不要写成定论。'
+        : '5. risk 标注只是供创作者自己筛选评论的建议：只依据评论内容判断，不对评论者本人下结论或推测其身份。无法确认的事实主张不要写成定论。')
+      : isBreakdown
       ? (st
         ? '5. 拆解只分析这条推文本身为什么有效，不要按账号战略改写结论；只有「复用切入」要结合上面的账号战略（核心赛道与目标受众）给出方向。无法确认的事实主张不要写成定论。'
         : '5. 拆解只分析这条推文本身为什么有效。无法确认的事实主张不要写成定论。')
@@ -143,7 +169,7 @@
     return r.error || '生成失败，请稍后重试';
   }
 
-  const api = { pickEngine, currentEngine, sendScopeText, buildMessages, sourceFromFacts, draftOptionsForAngle, errorText, MAX_TOKENS, MODE_LABELS };
+  const api = { pickEngine, currentEngine, sendScopeText, buildMessages, sourceFromFacts, draftOptionsForAngle, errorText, normalizeKind, maxTokensFor, MAX_TOKENS, MODE_LABELS };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { xcosDraft: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

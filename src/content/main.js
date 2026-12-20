@@ -1545,7 +1545,7 @@
     return Promise.resolve({ ok: false, error: V.L('AI 大脑模块未就绪', 'AI Brain unavailable') });
   }
 
-  /* X Creator OS：上游选中的 X Grok / Pro 云端被安全策略关闭时，写稿与爆款拆解改走 X Creator OS 的 AI 网关
+  /* X Creator OS：上游选中的 X Grok / Pro 云端被安全策略关闭时，写稿、爆款拆解与评论区巡检改走 X Creator OS 的 AI 网关
      （creator-os.js 加系统规则与账号战略后交给后台）；面板里已写明引擎与发送范围 */
   if (sharedAiBrain && XD) {
     sharedAiBrain.registerProvider('xcos', {
@@ -1557,7 +1557,7 @@
     });
   }
 
-  /** 写稿与爆款拆解专用；opts.xcosKind：'draft'（默认）| 'breakdown' */
+  /** 写稿、爆款拆解与评论区巡检专用；opts.xcosKind：'draft'（默认）| 'breakdown' | 'replyGuard' */
   function callCopilotAi(prompt, opts) {
     const eng = XD ? XD.currentEngine(settings, SAFE) : null;
     if (eng && eng.id === 'xcos') return callAiProvider(prompt, Object.assign({}, opts, { providerId: 'xcos' }));
@@ -4007,7 +4007,7 @@
         myHandle: handle,
         lang,
       });
-      const aiRes = await callAiProvider(prompt, { timeoutMs: 55000 });
+      const aiRes = await callCopilotAi(prompt, { xcosKind: 'replyGuard', timeoutMs: 55000 });
       if (seq !== rgScanSeq) return;
 
       if (!aiRes || !aiRes.ok || !aiRes.text) {
@@ -4054,6 +4054,8 @@
   function checkReplyGuardAutoScan() {
     if (!handle || !acct || !settings || !RG) return;
     if (!safetyAllows('autoReplyGuardScan')) return;
+    /* X Creator OS 的调用方式只用于用户点击发起的巡检：上游引擎被关闭、写稿改用 X Creator OS 时不自动巡检 */
+    if (XD && XD.currentEngine(settings, SAFE).id === 'xcos') return;
     if (!HOME_PATH.test(location.pathname) && !NOTIFICATIONS_PATH.test(location.pathname)) return;
     if (document.visibilityState !== 'visible' || isRateLimited()) return;
     if (settings.replyGuardAutoPeek === false) return;
@@ -4088,7 +4090,7 @@
       persona: settings.copilotPersona || '',
       lang,
     });
-    const res = await callAiProvider(prompt, { timeoutMs: 45000 });
+    const res = await callCopilotAi(prompt, { timeoutMs: 45000 });
     target.regenBusy = false;
     if (res && res.ok && res.text) {
       const parsed = C.parseDraftResponse(res.text);
@@ -5654,7 +5656,9 @@
       ui.showSettings = false;
       ui.settingsTab = 'general';
       openReplyGuardModal();
-      if (ui.replyGuard && !ui.replyGuard.loading) runReplyGuardScan({ trigger: 'manual' });
+      /* X Creator OS 引擎：本页第一次巡检先停在「立即召唤精灵」，让用户看到引擎与发送范围再点击 */
+      const xcosFirstScan = Boolean(XD && XD.currentEngine(settings, SAFE).id === 'xcos' && ui.replyGuard && !ui.replyGuard.hasScanned);
+      if (ui.replyGuard && !ui.replyGuard.loading && !xcosFirstScan) runReplyGuardScan({ trigger: 'manual' });
       renderSoon();
       return;
     } else if (act === 'rg-set-opt') {

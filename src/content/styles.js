@@ -2094,6 +2094,7 @@ b { font-weight: 700; }
 .set-xcos-engine-note { margin-top: 8px; font-size: 12px; line-height: 1.5; color: #536471; }
 .dark .set-xcos-engine-note { color: #8b98a5; }
 .set-xcos-engine-note.hidden { display: none; }
+.rg-summon .cp-xcos-note { margin-top: 14px; text-align: left; max-width: 420px; }
 .cp-foot-stack { margin-top: 10px; }
 .cp-foot-pri { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .cp-foot-pri .cp-btn { width: 100%; height: 32px; justify-content: center; display: inline-flex; align-items: center; gap: 5px; }

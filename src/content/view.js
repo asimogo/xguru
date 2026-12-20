@@ -1691,13 +1691,13 @@
     return XD && typeof XD.currentEngine === 'function' ? XD.currentEngine(settings, root.XP.safety) : null;
   }
 
-  /** kind：'post' | 'reply' | 'breakdown' */
-  function renderCopilotXcosEngineNote(m, kind) {
+  /** kind：'post' | 'reply' | 'breakdown' | 'replyGuard'（extra 为 { windowHours, batchLimit }） */
+  function renderCopilotXcosEngineNote(m, kind, extra) {
     const eng = xcosEngineFor(m && m.settings);
     if (!eng || eng.id !== 'xcos') return '';
     const XD = root.XP.xcosDraft;
     const warn = eng.mode === 'manual' || !eng.aiEnabled;
-    return `<div class="cp-xcos-note${warn ? ' warn' : ''}" data-xcos-engine="${esc(eng.mode)}"><b>${esc(L('AI 引擎：', 'AI engine: '))}${esc(eng.label)}</b><span>${esc(XD.sendScopeText(eng, kind))}</span></div>`;
+    return `<div class="cp-xcos-note${warn ? ' warn' : ''}" data-xcos-engine="${esc(eng.mode)}"><b>${esc(L('AI 引擎：', 'AI engine: '))}${esc(eng.label)}</b><span>${esc(XD.sendScopeText(eng, kind, extra))}</span></div>`;
   }
 
   function renderCopilotGrokQuotaNotice(m) {
@@ -1991,7 +1991,7 @@
               const eng = [engFor('x-grok'), engFor('xguru-pro')].find((e) => e && e.id === 'xcos');
               if (!eng) return '';
               const cur = xcosEngineFor(s);
-              return `<div class="set-xcos-engine-note${cur && cur.id === 'xcos' ? '' : ' hidden'}" data-xcos-engine-note="1">${esc(L(`当前选中的引擎已按 X Creator OS 安全策略关闭。「帮我写稿 / 帮我评价」与爆款拆解改用扩展设置页「AI 模型」的调用方式：${eng.label}；回复守卫、风格卡提取、爆款公式解读仍不可用。选「自定义 API」则全部改用这里填写的接口。`, `The selected engine is disabled by the X Creator OS safety policy. Draft / Reply and breakdowns now use the extension's AI settings (${eng.label}); reply guard, style cards and formula insights stay unavailable.`))}</div>`;
+              return `<div class="set-xcos-engine-note${cur && cur.id === 'xcos' ? '' : ' hidden'}" data-xcos-engine-note="1">${esc(L(`当前选中的引擎已按 X Creator OS 安全策略关闭。「帮我写稿 / 帮我评价」、爆款拆解与评论区巡检（手动）改用扩展设置页「AI 模型」的调用方式：${eng.label}；自动巡检、风格卡提取、爆款公式解读仍不可用。选「自定义 API」则全部改用这里填写的接口。`, `The selected engine is disabled by the X Creator OS safety policy. Draft / Reply, breakdowns and manual comment patrols now use the extension's AI settings (${eng.label}); auto patrol, style cards and formula insights stay unavailable.`))}</div>`;
             })()}
             <div class="set-grok-quota-box${s.aiProvider !== 'openai-compatible' && s.aiProvider !== 'xguru-pro' ? '' : ' hidden'}" data-grok-quota-box="1">
               ${renderGrokQuotaBoxInner(m, ui)}
@@ -4151,6 +4151,8 @@
   }
 
   function rgProviderBadge(settings) {
+    const eng = xcosEngineFor(settings);
+    if (eng && eng.id === 'xcos') return eng.label;
     const id = AB && typeof AB.resolveProviderId === 'function'
       ? AB.resolveProviderId(settings)
       : (settings && settings.aiProvider) || 'x-grok';
@@ -4356,7 +4358,9 @@
         <p class="rg-err-txt">${esc(rgUi.error)}</p>
         <div class="rg-empty-acts">
           <button type="button" class="exp-cta" data-act="rg-rescan">${L('重新扫描', 'Retry')}</button>
-          <button type="button" class="chip-xs" data-act="rg-open-settings">${L('配置 AI 大脑', 'AI Settings')}</button>
+          ${xcosEngineFor(s) && xcosEngineFor(s).id === 'xcos'
+            ? `<button type="button" class="chip-xs" data-act="xcos-open-options">${L('打开扩展设置', 'Open settings')}</button>`
+            : `<button type="button" class="chip-xs" data-act="rg-open-settings">${L('配置 AI 大脑', 'AI Settings')}</button>`}
         </div>
       </div>`;
     } else if (isSummon) {
@@ -4364,6 +4368,7 @@
         <div class="rg-summon-art" aria-hidden="true">${MASCOT_CLOUD_SVG}</div>
         <div class="rg-summon-title">${L('你可以召唤精灵帮你自动巡查评论区，并编写回复文案', 'Summon the Spirit to patrol your comments and draft replies')}</div>
         <div class="rg-summon-desc">${esc(L(`自动筛查${winText}未回复评论 · 单批最多 ${batchLimit} 条 · 自动跳过 AI 机器人与黑名单`, `Checks unreplied comments from the last ${winText} · up to ${batchLimit} cards · filters AI bots & blocklist`))}</div>
+        ${renderCopilotXcosEngineNote(m, 'replyGuard', { windowHours: winHours, batchLimit })}
         <button type="button" class="rg-summon-btn" data-act="rg-rescan">${ICONS.sparkle}<span>${L('立即召唤精灵', 'Summon Spirit Now')}</span></button>
         <div class="rg-summon-meta">
           <span>${esc(L(`当前大脑：${providerLabelText}${rgVoiceName ? ` · 分身：${rgVoiceName}` : ''}`, `AI Brain: ${providerLabelText}${rgVoiceName ? ` · Voice: ${rgVoiceName}` : ''}`))}</span>
@@ -4501,7 +4506,9 @@
               <span class="rg-head-mascot" aria-hidden="true">${MASCOT_MINI_SVG}</span>
               <div>
                 <div class="rg-title">${L('评论区待回复审查', 'Batch Reply Review')}</div>
-                <div class="rg-sub">${L('AI 已批量草拟并标注风险，确认后将逐条自然间隔回复', 'Review drafts & block AI bots — confirmed replies send sequentially')}</div>
+                <div class="rg-sub">${root.XP && root.XP.safety
+                  ? L('AI 已批量草拟并标注风险；草稿不会自动发出，请到原帖亲自回复', 'Drafts & risk labels only — nothing is sent; reply on each post yourself')
+                  : L('AI 已批量草拟并标注风险，确认后将逐条自然间隔回复', 'Review drafts & block AI bots — confirmed replies send sequentially')}</div>
               </div>
             </div>
             <div class="exp-actions">
