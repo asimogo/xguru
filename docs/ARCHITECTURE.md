@@ -111,12 +111,13 @@
 | `src/core/content-judge.js` | 内容脚本 / 设置页 / Node | L0 初筛、评估提示词、AI 输出校验、本地约束与最终评分、缓存键；手动转交的提示词合成与回复解析（`buildRelayPrompt` / `parseRelayReply`） |
 | `src/core/decision-log.js` | 内容脚本 / 设置页 / Node | 评估缓存、决策记录、已处理状态、导出（JSON / CSV）与脱敏 |
 | `src/core/xcos-store.js` | 内容脚本 / 设置页 | `chrome.storage.local` 适配与按键串行写入；备份与清除 |
+| `src/core/xcos-draft.js` | 内容脚本 / Node | 写稿通道（Phase 2 先行项）：写稿引擎选择、生成前的发送范围说明、写稿消息（系统规则 + 账号战略摘要 + 上游提示词原文）、推文事实转写稿素材、原创角度转写稿方式；纯函数 |
 | `src/core/radar.js`（扩展） | 内容脚本 / Node | `extractTweetFacts / extractTimelineFacts`：缺失字段保留 `null` |
 | `src/core/chatgpt-plan.js` | 后台 / 设置页 / Node | Sign in with ChatGPT：PKCE、授权网址、回调校验、换取 / 刷新 / 吊销令牌、ID 令牌验签（WebCrypto）、模型列表解析、`/v1/responses` 流式调用与错误映射；不读写存储 |
 | `src/core/ai-brain.js`（扩展） | 后台 / 内容脚本 / Node | `runChatCompletion`（超时、取消、重试、JSON 模式回退、参数自动调整与手动指定、推理强度）、并发闸门、每日预算 |
 | `src/background.js`（扩展） | 后台 | `xcos:ai-chat` / `xcos:ai-status` / `xcos:ai-abort` 网关，`xcos:ai-models` / `xcos:ai-compat-reset`（仅设置页）；ChatGPT 登录、令牌保存与刷新、登录标签页回调网址读取 |
 | `src/content/xcos-view.js` | 内容脚本 / Node | 徽章模型与面板 HTML，全部转义 |
-| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、徽章注入、面板交互、评估流程（API / ChatGPT 账号 / 手动转交）、决策记录 |
+| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、徽章注入、面板交互、评估流程（API / ChatGPT 账号 / 手动转交）、决策记录；写稿通道（`aiGenerate`）与「用这个角度写稿」 |
 | `src/options/*` | 扩展设置页 | 账号战略、内容评估、AI 模型、数据与隐私、决策记录 |
 
 战略引擎的规则见 [STRATEGY_ENGINE.md](STRATEGY_ENGINE.md)。
@@ -155,14 +156,18 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `ingestTimeline`、`ingestTweetContextCapture` | `xcosCall('ingestJson', json)` |
 | `injectFeedDecorations` | 开始时询问 `wantsTargets`；结束时 `xcosCall('decorate', targets)` |
 | `handleRouteChange` | `xcosCall('onRouteChange', pathname)` |
+| 创建 `sharedAiBrain` 之后 | `registerProvider('xcos', …)`：`generate` 调用 `xcosCall('aiGenerate', prompt)` |
+| `generateCopilotDraft` | `callDraftAi`：`xcosDraft.currentEngine` 为 `xcos` 时以 `providerId: 'xcos'` 调用，否则与原来相同 |
+| 写稿失败的按钮、XGuru 设置的引擎卡片 | `xcos-open-options` → `xcosCall('openOptions')`；切换引擎卡片时显示或隐藏 X Creator OS 说明 |
+| `openCopilotForSource` / `ensureReplyThreadContext` | 新选项 `noContextFetch`：为真时只用页面与已捕获的数据补全原帖上下文，不重放 `TweetDetail` |
 
-`xcosCall` 捕获异常并写诊断日志，X Creator OS 出错不会影响上游功能。反方向，`main.js` 暴露 `XP.xcosHost = { requestScan, getHandle }`。
+`xcosCall` 捕获异常并写诊断日志，X Creator OS 出错不会影响上游功能。反方向，`main.js` 暴露 `XP.xcosHost = { requestScan, getHandle, openDraft }`。
 
 ### 7.3 后台消息
 
 | 消息 | 发送方 | 说明 |
 |---|---|---|
-| `xcos:ai-chat` | 内容脚本、设置页 | 依次检查：X Creator OS 开关 → AI 开关 → Base URL 与模型 → 消息格式（仅 system / user，≤6 条，≤24000 字）→ 域名授权 → 每日预算；通过后经并发闸门调用 |
+| `xcos:ai-chat` | 内容脚本、设置页 | 依次检查：X Creator OS 开关 → AI 开关 → Base URL 与模型 → 消息格式（仅 system / user，≤6 条，≤24000 字）→ 域名授权 → 每日预算；通过后经并发闸门调用。`json: false` 时不用 JSON 模式（写稿）；`maxTokens` 只在 API 方式下生效（≤4000） |
 | `xcos:ai-status` | 内容脚本、设置页 | 返回开关、是否已配置、是否已保存 Key（布尔值）、域名是否授权、模型、Base URL 的 origin、今日用量、当前 API 源 + 模型已记住的参数调整与服务商默认值 |
 | `xcos:ai-abort` | 内容脚本 | 取消进行中的请求 |
 | `xcos:ai-models` | 仅设置页 | 依次检查 X Creator OS 开关 → AI 开关 → Base URL → 域名授权，然后 `GET {Base URL}/models`（只带 Key，超时 ≤30 秒），返回去重、按创建时间排序的模型 id（≤500 个）；不计入每日预算 |
@@ -204,4 +209,30 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 ### 7.5 内容脚本加载顺序
 
-`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
+`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
+
+### 7.6 帮我写稿（Phase 2 先行项）
+
+上游写稿小精灵的生成经过 `ai-brain.createBrain` 的引擎注册表。X Creator OS 不改上游提示词与解析，只在上游选中的引擎被安全策略关闭时换一个引擎：
+
+```
+用户点「帮我写稿 / 帮我评价」（信息流按钮）或详情面板「用这个角度写稿」（xcosHost.openDraft）
+        │ 只打开写稿面板；view.js 在生成按钮旁显示引擎与发送范围（xcosDraft.sendScopeText）
+        │ 用户点「开始写稿 / 换个角度」
+        ▼
+main.js generateCopilotDraft → copilot.buildDraftPrompt（上游，不变）→ callDraftAi
+        │ xcosDraft.currentEngine(settings, safety)
+        │   自定义 API / 已开启的 Grok、Pro → 上游引擎（与原来相同）
+        │   被关闭的 Grok、Pro + X Creator OS 已开启 → providerId 'xcos'
+        ▼
+sharedAiBrain 'xcos' 引擎 → xcosCall('aiGenerate', prompt) → creator-os.js
+        │ 检查 X Creator OS 开关、AI 就绪状态；手动转交模式直接返回说明
+        │ xcosDraft.buildMessages：system = 写作规则 + 账号战略摘要；user = 上游提示词原文
+        ▼
+chrome.runtime.sendMessage('xcos:ai-chat', { json: false, maxTokens: 2000 }) → background.js（与评估相同的检查、预算与调用方式）
+        │ 文本结果
+        ▼
+copilot.parseDraftResponse（上游，不变）→ 草稿卡片；用户点「填入」才写进 X 编辑器
+```
+
+爆款拆解、回复守卫、风格卡提取、爆款公式解读仍调用 `callAiProvider`，不经过这里。
