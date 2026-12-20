@@ -2,6 +2,14 @@
 
 本文件只记录 `creator-os` 分支相对上游 XGuru 的改动。上游改动见 https://github.com/mileson/xguru 。
 
+## [未发布] 使用反馈 · 统计时区补充中南半岛
+
+### 变更
+- 上游「通用设置 → 统计时区」的预设列表（`src/core/tz.js`）新增中南半岛 6 个时区，排在新加坡之后：柬埔寨 · 金边（`Asia/Phnom_Penh`，UTC+7）、泰国 · 曼谷（`Asia/Bangkok`，UTC+7）、越南 · 胡志明市 / 河内（`Asia/Ho_Chi_Minh`，UTC+7）、老挝 · 万象（`Asia/Vientiane`，UTC+7）、缅甸 · 仰光（`Asia/Yangon`，UTC+6:30）、马来西亚 · 吉隆坡（`Asia/Kuala_Lumpur`，UTC+8）。可用中文（简繁）、拼音、英文、`UTC+7` 或「中南半岛」搜索。原来的列表没有 UTC+7，在金边只能选 UTC+8 的时区，「今日」与逐小时统计会差一小时。
+- `src/content/view.js`：新增这 6 个国家的国旗图标（原来没有图标的国家显示 UTC 图标）。
+- 「默认」（跟随浏览器）的规则没有改：浏览器语言为中文时仍按北京时间，在金边需要手动选「金边」并保存。
+- 测试：新增 `tests/xcos-timezone.test.js` 3 条（预设、偏移与自然日、搜索、设置页显示与国旗图标）；端到端另做一次检查 8/8 通过。
+
 ## [未发布] Phase 2 先行项 · 粗鄙流（Coarse Satire）写作风格
 
 按账号主人提供的《X Creator OS — 粗鄙流爆款创作规范 V3.0》（`docs/COARSE_SATIRE_SPEC.md`）在写稿面板中新增「粗鄙流」写作风格（内部标识 `coarse_satire`），原创与回复都可用。它只是写稿面板里多出的一个风格卡片：不是默认风格，选了也不会保存为默认，只在用户点击后生成；草稿只在用户点「填入」时写进 X 编辑器，不会自动发布或回复。

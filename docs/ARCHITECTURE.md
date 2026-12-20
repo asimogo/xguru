@@ -48,7 +48,7 @@
 |---|---|---|
 | `src/core/parse.js` | 解析数据分析概览、内容列表、收益页文字、Grok 额度 | 复用（复盘阶段） |
 | `src/core/estimate.js` | 达标进度、收益单价校准（只用本人发放记录）、爆款榜 | 复用（复盘阶段） |
-| `src/core/tz.js` | 时区与自然日计算 | 复用 |
+| `src/core/tz.js` | 时区与自然日计算 | 复用；时区预设补充中南半岛（金边、曼谷、胡志明市、万象、仰光、吉隆坡） |
 | `src/core/radar.js` | 从 GraphQL 响应提取推文、爆款分与流速、关键词画像、候选博主发现 | 复用爆款评分；**扩展** `extractTweetFacts`（保留未知值） |
 | `src/core/benchmarks.js` | 标杆账号库、近期爆款、风格样本、分身包导入导出 | Phase 3 扩展 |
 | `src/core/copilot.js` | 写稿提示词、草稿解析、推文 DOM 定位（`findFeedTweetTargets` 等）、线程上下文 | 复用 DOM 定位与正文提取 |
