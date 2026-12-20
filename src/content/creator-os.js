@@ -627,19 +627,20 @@
     if (panel && panel.tweetId === tweetId) renderPanel();
   }
 
-  /* ---------- 写稿（上游写稿面板经 main.js 注册的 'xcos' 引擎调用；只在用户点「开始写稿 / 换个角度」时触发） ---------- */
+  /* ---------- 写稿与爆款拆解（上游面板经 main.js 注册的 'xcos' 引擎调用；只在用户点「开始写稿 / 换个角度 / 开始拆解 / 重新拆解」时触发） ---------- */
 
-  async function aiGenerate(prompt) {
+  async function aiGenerate(prompt, opts) {
     if (!extensionAlive()) return staleResult();
-    if (!enabled()) return { ok: false, code: 'disabled', error: 'X Creator OS 已关闭，写稿无法使用它的 AI 设置。可在扩展设置页打开总开关，或在 XGuru 设置里改用「自定义 API」。' };
+    if (!enabled()) return { ok: false, code: 'disabled', error: 'X Creator OS 已关闭，写稿与拆解无法使用它的 AI 设置。可在扩展设置页打开总开关，或在 XGuru 设置里改用「自定义 API」。' };
+    const kind = opts && opts.xcosKind === 'breakdown' ? 'breakdown' : 'draft';
     const ready = aiReadiness(await refreshAiStatus(true));
     if (!ready.ready) return { ok: false, code: ready.stale ? 'context_invalidated' : 'not_ready', error: ready.reason };
-    if (ready.mode === 'manual') return { ok: false, code: 'manual_mode', error: XD.sendScopeText({ id: 'xcos', mode: 'manual', aiEnabled: true }) };
-    const messages = XD.buildMessages(prompt, { handle, strategy });
+    if (ready.mode === 'manual') return { ok: false, code: 'manual_mode', error: XD.sendScopeText({ id: 'xcos', mode: 'manual', aiEnabled: true }, kind) };
+    const messages = XD.buildMessages(prompt, { handle, strategy, kind });
     const res = await sendMessage({ type: 'xcos:ai-chat', requestId: makeRequestId(), messages, json: false, maxTokens: XD.MAX_TOKENS });
     if (!res || !res.ok) return { ok: false, code: (res && res.code) || 'error', error: XD.errorText(res) };
     const text = String(res.text || '');
-    if (!text.trim()) return { ok: false, code: 'empty', error: res.finishReason === 'length' ? 'AI 输出被截断，没有得到草稿：推理型模型可能把输出额度用在了内部推理上，可调低推理强度或换用非推理型模型' : 'AI 没有返回内容，请重试' };
+    if (!text.trim()) return { ok: false, code: 'empty', error: res.finishReason === 'length' ? 'AI 输出被截断，没有得到结果：推理型模型可能把输出额度用在了内部推理上，可调低推理强度或换用非推理型模型' : 'AI 没有返回内容，请重试' };
     return { ok: true, text, model: res.model || '', channel: res.channel === 'chatgpt' ? 'chatgpt' : 'api' };
   }
 

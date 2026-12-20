@@ -320,17 +320,31 @@ test('扩展重新加载后：面板只提示刷新页面；页内控制器停�
   assert.match(src, /st\.code === 'context_invalidated'/);
 });
 
-test('帮我写稿：上游引擎被关闭时改走 X Creator OS 网关，只在用户点击生成时调用，不自动填入或发布', () => {
+test('帮我写稿与爆款拆解：上游引擎被关闭时改走 X Creator OS 网关，只在用户点击生成时调用，不自动填入或发布', () => {
   const main = read('src', 'content', 'main.js');
   assert.match(main, /xcosDraft: XD \} = window\.XP;/);
   assert.match(main, /sharedAiBrain\.registerProvider\('xcos', \{[\s\S]*?xcosCall\('aiGenerate', prompt, o\)/);
-  const route = main.slice(main.indexOf('function callDraftAi('), main.indexOf('function cacheCurrentCopilotDraft('));
+  const route = main.slice(main.indexOf('function callCopilotAi('), main.indexOf('function cacheCurrentCopilotDraft('));
   assert.match(route, /XD\.currentEngine\(settings, SAFE\)/);
   assert.match(route, /providerId: 'xcos'/);
-  // 只用于写稿：其他上游 AI 功能（拆解、回复守卫、风格卡、爆款公式）不改道
-  assert.equal((main.match(/callDraftAi\(/g) || []).length, 2, '定义 1 处 + generateCopilotDraft 调用 1 处');
+  // 只用于写稿与爆款拆解：其他上游 AI 功能（回复守卫、风格卡、爆款公式）不改道
+  assert.equal((main.match(/callCopilotAi\(/g) || []).length, 3, '定义 1 处 + 写稿 1 处 + 拆解 1 处');
   const gen = main.slice(main.indexOf('async function generateCopilotDraft('), main.indexOf("window.addEventListener('message'"));
-  assert.match(gen, /await callDraftAi\(prompt,/);
+  assert.match(gen, /await callCopilotAi\(prompt,/);
+  const bdGen = main.slice(main.indexOf('async function generateCopilotBreakdown('), main.indexOf('function formatBreakdownCopyText('));
+  assert.match(bdGen, /await callCopilotAi\(prompt, \{\n\s+xcosKind: 'breakdown',/);
+  assert.match(bdGen, /cp\.awaitStart = false;/);
+  for (const fn of ['extractStyleCardForBenchmark', 'maybeRefreshTopFormula', 'runReplyGuardScan', 'regenerateOneReplyGuardCard']) {
+    const start = main.indexOf(`async function ${fn}(`);
+    const body = main.slice(start, main.indexOf('\n  }\n', start));
+    assert.ok(start > 0 && !/callCopilotAi/.test(body), `${fn} 不改道`);
+  }
+  // 爆款拆解：X Creator OS 引擎时先显示引擎与发送范围，点「开始拆解」才生成
+  const bdOpen = main.slice(main.indexOf('function openBreakdownForSource('), main.indexOf('async function generateCopilotBreakdown('));
+  assert.match(bdOpen, /const waitForStart = !cached && Boolean\(xcosEngine && xcosEngine\.id === 'xcos'\);/);
+  assert.match(bdOpen, /loading: !cached && !waitForStart,\n\s+awaitStart: waitForStart,/);
+  assert.match(bdOpen, /if \(!cached && !waitForStart\) generateCopilotBreakdown\(false\);/);
+  assert.match(main, /act === 'copilot-breakdown-start'\) \{\n\s+if \(!ui\.copilot \|\| ui\.copilot\.loading \|\| ui\.copilot\.mode !== 'breakdown'\) return;\n\s+generateCopilotBreakdown\(false\);/);
   // 「用这个角度写稿」只打开面板并预填思路，不生成、不填入、不发布
   assert.match(main, /openDraft: \(src, o\) => openDraftFromXcos\(src, o\)/);
   const open = main.slice(main.indexOf('function openDraftFromXcos('), main.indexOf('/* X Creator OS：上游首次引导弹窗'));
@@ -343,7 +357,8 @@ test('帮我写稿：上游引擎被关闭时改走 X Creator OS 网关，只在
 
   const cos = read('src', 'content', 'creator-os.js');
   const gen2 = cos.slice(cos.indexOf('async function aiGenerate('), cos.indexOf('function draftFromAngle('));
-  assert.match(gen2, /XD\.buildMessages\(prompt, \{ handle, strategy \}\)/);
+  assert.match(gen2, /const kind = opts && opts\.xcosKind === 'breakdown' \? 'breakdown' : 'draft';/);
+  assert.match(gen2, /XD\.buildMessages\(prompt, \{ handle, strategy, kind \}\)/);
   assert.match(gen2, /type: 'xcos:ai-chat', requestId: makeRequestId\(\), messages, json: false, maxTokens: XD\.MAX_TOKENS/);
   assert.match(gen2, /if \(!enabled\(\)\)/);
   assert.match(gen2, /ready\.mode === 'manual'/, '手动转交模式不发请求，给出明确提示');
@@ -353,8 +368,10 @@ test('帮我写稿：上游引擎被关闭时改走 X Creator OS 网关，只在
   assert.match(cos, /aiGenerate,\n\s+openOptions: \(\) => sendMessage\(\{ type: 'xcos:open-options' \}\)/);
 
   const view = read('src', 'content', 'view.js');
-  assert.match(view, /\$\{renderCopilotXcosEngineNote\(m, isReplyMode\)\}\$\{footHtml\}/, '引擎与发送范围显示在生成按钮旁');
-  assert.match(view, /XD\.sendScopeText\(eng, isReplyMode \? 'reply' : 'post'\)/);
+  assert.match(view, /\$\{renderCopilotXcosEngineNote\(m, isReplyMode \? 'reply' : 'post'\)\}\$\{footHtml\}/, '引擎与发送范围显示在生成按钮旁');
+  assert.match(view, /XD\.sendScopeText\(eng, kind\)/);
+  assert.match(view, /cp\.awaitStart && !bdItems\.length && !cp\.error\) \{\n\s+mainHtml = `\$\{renderCopilotXcosEngineNote\(m, 'breakdown'\)\}/, '拆解开始前显示引擎与发送范围');
+  assert.match(view, /data-act="copilot-breakdown-start"/);
   assert.match(view, /data-act="xcos-open-options"/);
   assert.match(view, /data-xcos-engine-note="1"/, 'XGuru 设置的 AI 引擎处写明改用 X Creator OS');
   assert.match(view, /点选后填入/, '发布按钮关闭时不提示「点选发布」');

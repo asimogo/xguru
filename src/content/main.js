@@ -1327,6 +1327,9 @@
     if (!srcObj || !C) return;
     const tid = srcObj.id ? String(srcObj.id) : '';
     const cached = tid ? breakdownCache.get(tid) : null;
+    /* X Creator OS 引擎：先显示引擎与发送范围，用户点「开始拆解」后才生成（上游引擎照旧立即生成） */
+    const xcosEngine = XD ? XD.currentEngine(settings, SAFE) : null;
+    const waitForStart = !cached && Boolean(xcosEngine && xcosEngine.id === 'xcos');
     ui.copilot = {
       open: true,
       mode: 'breakdown',
@@ -1354,7 +1357,8 @@
       generatedIdea: '',
       topic: '',
       generatedTopic: '',
-      loading: !cached,
+      loading: !cached && !waitForStart,
+      awaitStart: waitForStart,
       text: '',
       drafts: [],
       angles: [],
@@ -1374,7 +1378,7 @@
     if (!isPanelAllowed() || !handle || !acct || !settings) {
       renderCopilotPortal();
     }
-    if (!cached) generateCopilotBreakdown(false);
+    if (!cached && !waitForStart) generateCopilotBreakdown(false);
     if (!settings || (settings.aiProvider !== 'openai-compatible' && settings.aiProvider !== 'xguru-pro')) {
       refreshGrokQuota(false);
     }
@@ -1394,6 +1398,7 @@
     const lang = V.resolveLang(settings && settings.lang);
     const reqId = ++copilotReqSeq;
     cp.reqId = reqId;
+    cp.awaitStart = false;
     cp.loading = true;
     cp.error = '';
     cp.needWarmup = false;
@@ -1407,7 +1412,8 @@
       insight: cp.insight,
       lang,
     });
-    const res = await callAiProvider(prompt, {
+    const res = await callCopilotAi(prompt, {
+      xcosKind: 'breakdown',
       timeoutMs: 45000,
       onProgress: (partialText) => {
         if (!ui.copilot || ui.copilot.reqId !== reqId || ui.copilot.mode !== 'breakdown' || !C) return;
@@ -1539,7 +1545,7 @@
     return Promise.resolve({ ok: false, error: V.L('AI 大脑模块未就绪', 'AI Brain unavailable') });
   }
 
-  /* X Creator OS：上游选中的 X Grok / Pro 云端被安全策略关闭时，写稿改走 X Creator OS 的 AI 网关
+  /* X Creator OS：上游选中的 X Grok / Pro 云端被安全策略关闭时，写稿与爆款拆解改走 X Creator OS 的 AI 网关
      （creator-os.js 加系统规则与账号战略后交给后台）；面板里已写明引擎与发送范围 */
   if (sharedAiBrain && XD) {
     sharedAiBrain.registerProvider('xcos', {
@@ -1551,7 +1557,8 @@
     });
   }
 
-  function callDraftAi(prompt, opts) {
+  /** 写稿与爆款拆解专用；opts.xcosKind：'draft'（默认）| 'breakdown' */
+  function callCopilotAi(prompt, opts) {
     const eng = XD ? XD.currentEngine(settings, SAFE) : null;
     if (eng && eng.id === 'xcos') return callAiProvider(prompt, Object.assign({}, opts, { providerId: 'xcos' }));
     return callAiProvider(prompt, opts);
@@ -2119,7 +2126,7 @@
       customPrompt: (settings && settings.copilotPersona) || '',
     });
 
-    const res = await callDraftAi(prompt, {
+    const res = await callCopilotAi(prompt, {
       timeoutMs: 45000,
       onProgress: (partialText) => {
         if (!ui.copilot || ui.copilot.reqId !== reqId || ui.copilot.userEdited || !C) return;
@@ -5380,6 +5387,10 @@
     } else if (act === 'copilot-breakdown-regen') {
       if (!ui.copilot || ui.copilot.loading) return;
       generateCopilotBreakdown(true);
+      return;
+    } else if (act === 'copilot-breakdown-start') {
+      if (!ui.copilot || ui.copilot.loading || ui.copilot.mode !== 'breakdown') return;
+      generateCopilotBreakdown(false);
       return;
     } else if (act === 'copilot-breakdown-copy') {
       if (!ui.copilot || !ui.copilot.breakdown) return;

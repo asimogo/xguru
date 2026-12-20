@@ -1691,12 +1691,13 @@
     return XD && typeof XD.currentEngine === 'function' ? XD.currentEngine(settings, root.XP.safety) : null;
   }
 
-  function renderCopilotXcosEngineNote(m, isReplyMode) {
+  /** kind：'post' | 'reply' | 'breakdown' */
+  function renderCopilotXcosEngineNote(m, kind) {
     const eng = xcosEngineFor(m && m.settings);
     if (!eng || eng.id !== 'xcos') return '';
     const XD = root.XP.xcosDraft;
     const warn = eng.mode === 'manual' || !eng.aiEnabled;
-    return `<div class="cp-xcos-note${warn ? ' warn' : ''}" data-xcos-engine="${esc(eng.mode)}"><b>${esc(L('AI 引擎：', 'AI engine: '))}${esc(eng.label)}</b><span>${esc(XD.sendScopeText(eng, isReplyMode ? 'reply' : 'post'))}</span></div>`;
+    return `<div class="cp-xcos-note${warn ? ' warn' : ''}" data-xcos-engine="${esc(eng.mode)}"><b>${esc(L('AI 引擎：', 'AI engine: '))}${esc(eng.label)}</b><span>${esc(XD.sendScopeText(eng, kind))}</span></div>`;
   }
 
   function renderCopilotGrokQuotaNotice(m) {
@@ -1990,7 +1991,7 @@
               const eng = [engFor('x-grok'), engFor('xguru-pro')].find((e) => e && e.id === 'xcos');
               if (!eng) return '';
               const cur = xcosEngineFor(s);
-              return `<div class="set-xcos-engine-note${cur && cur.id === 'xcos' ? '' : ' hidden'}" data-xcos-engine-note="1">${esc(L(`当前选中的引擎已按 X Creator OS 安全策略关闭。「帮我写稿 / 帮我评价」改用扩展设置页「AI 模型」的调用方式：${eng.label}；爆款拆解、回复守卫等其他 AI 功能仍不可用。选「自定义 API」则全部改用这里填写的接口。`, `The selected engine is disabled by the X Creator OS safety policy. Draft / Reply now use the extension's AI settings (${eng.label}); other AI features stay unavailable.`))}</div>`;
+              return `<div class="set-xcos-engine-note${cur && cur.id === 'xcos' ? '' : ' hidden'}" data-xcos-engine-note="1">${esc(L(`当前选中的引擎已按 X Creator OS 安全策略关闭。「帮我写稿 / 帮我评价」与爆款拆解改用扩展设置页「AI 模型」的调用方式：${eng.label}；回复守卫、风格卡提取、爆款公式解读仍不可用。选「自定义 API」则全部改用这里填写的接口。`, `The selected engine is disabled by the X Creator OS safety policy. Draft / Reply and breakdowns now use the extension's AI settings (${eng.label}); reply guard, style cards and formula insights stay unavailable.`))}</div>`;
             })()}
             <div class="set-grok-quota-box${s.aiProvider !== 'openai-compatible' && s.aiProvider !== 'xguru-pro' ? '' : ' hidden'}" data-grok-quota-box="1">
               ${renderGrokQuotaBoxInner(m, ui)}
@@ -3063,12 +3064,21 @@
           <div class="ld-edge ld-edge-crisp" aria-hidden="true"></div>
           <div class="ld-copy"><span class="cp-spin" aria-hidden="true"></span><span>${L('小精灵正在拆解爆款结构…', 'Spirit is dissecting this post…')}</span></div>
         </div>`;
+      } else if (cp.awaitStart && !bdItems.length && !cp.error) {
+        mainHtml = `${renderCopilotXcosEngineNote(m, 'breakdown')}
+          <div class="cp-foot-stack">
+            <div class="cp-foot-pri">
+              <button type="button" class="cp-btn pri" data-act="copilot-breakdown-start">${L('开始拆解', 'Start breakdown')}</button>
+            </div>
+          </div>`;
       } else if (cp.error && !bdItems.length) {
         mainHtml = `<div class="cp-err">
           <div>${esc(cp.error)}</div>
           <div class="cp-err-acts">
             ${cp.needWarmup ? `<a class="chip-xs pri" href="https://x.com/i/grok" target="_blank" rel="noopener">${L('打开一次 Grok', 'Open Grok once')}</a>` : ''}
-            <button type="button" class="chip-xs" data-act="settings">${L('切到自定义 API', 'Use Custom API')}</button>
+            ${xcosEngineFor(m.settings) && xcosEngineFor(m.settings).id === 'xcos'
+              ? `<button type="button" class="chip-xs" data-act="xcos-open-options">${L('打开扩展设置', 'Open settings')}</button>`
+              : `<button type="button" class="chip-xs" data-act="settings">${L('切到自定义 API', 'Use Custom API')}</button>`}
             <button type="button" class="chip-xs" data-act="copilot-breakdown-regen">${L('重试', 'Retry')}</button>
           </div>
         </div>`;
@@ -3507,7 +3517,7 @@
           <span class="cp-cc-foil" aria-hidden="true"></span>
         </div>`
       : '';
-    const mainHtml = `${bodyHtml}${renderCopilotGrokQuotaNotice(m)}${renderCopilotXcosEngineNote(m, isReplyMode)}${footHtml}`;
+    const mainHtml = `${bodyHtml}${renderCopilotGrokQuotaNotice(m)}${renderCopilotXcosEngineNote(m, isReplyMode ? 'reply' : 'post')}${footHtml}`;
     return { headHtml, ideaHtml, personaHtml, mainHtml, isCasting: Boolean(cp.loading), castCardHtml, hasVoiceCard: Boolean(activeVoiceBm) };
   }
 
