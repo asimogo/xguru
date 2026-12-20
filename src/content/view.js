@@ -923,11 +923,18 @@
     const isBusy = Boolean(ui && ui.formulaBusyKey && ui.formulaBusyKey === m.topFormulaKey);
     const hasErr = Boolean(ui && ui.formulaError && ui.formulaErrorKey === m.topFormulaKey);
     const ai = m.aiFormula;
-    const providerLabel = (p) => (p === 'xguru-pro' ? L('Pro 云端', 'Pro Cloud') : (p === 'openai-compatible' ? L('自定义 API', 'Custom API') : 'Grok'));
-    const refreshTip = ai && ai.updatedAt
-      ? L(`用 AI 重新提炼（${providerLabel(ai.provider)} · ${fmtAgo(ai.updatedAt, m.now)}更新）`, `Re-analyze with AI (${providerLabel(ai.provider)} · ${fmtAgo(ai.updatedAt, m.now)})`)
-      : L('用 AI 提炼爆款公式', 'Analyze viral formula with AI');
-    const showInsight = m.top.length >= 3 && (ai || m.insights.length || isBusy);
+    const providerLabel = (p) => (p === 'xcos' ? 'X Creator OS' : (p === 'xguru-pro' ? L('Pro 云端', 'Pro Cloud') : (p === 'openai-compatible' ? L('自定义 API', 'Custom API') : 'Grok')));
+    // X Creator OS 引擎：点刷新先在卡片里写明引擎与发送范围，点「开始解读」才发送
+    const fEng = xcosEngineFor(s);
+    const fXcos = Boolean(fEng && fEng.id === 'xcos');
+    const confirming = fXcos && !isBusy && Boolean(ui && ui.formulaConfirmKey && ui.formulaConfirmKey === m.topFormulaKey);
+    const lastTip = ai && ai.updatedAt ? `${providerLabel(ai.provider)} · ${fmtAgo(ai.updatedAt, m.now)}更新` : '';
+    const refreshTip = fXcos
+      ? L(`用 X Creator OS 提炼爆款公式（先显示发送范围${lastTip ? `；上次：${lastTip}` : ''}）`, 'Analyze with X Creator OS (shows what is sent first)')
+      : (ai && ai.updatedAt
+        ? L(`用 AI 重新提炼（${lastTip}）`, `Re-analyze with AI (${providerLabel(ai.provider)} · ${fmtAgo(ai.updatedAt, m.now)})`)
+        : L('用 AI 提炼爆款公式', 'Analyze viral formula with AI'));
+    const showInsight = m.top.length >= 3 && (ai || m.insights.length || isBusy || confirming);
     let insBodyHtml = '';
     if (ai && ai.bullets && ai.bullets.length) {
       const topicsHtml = (ai.topics && ai.topics.length)
@@ -950,7 +957,17 @@
     const loadingStrip = isBusy
       ? `<div class="ins-loading"><span class="cp-spin" aria-hidden="true"></span><span>${L('博士小精灵正在提炼爆款公式…', 'Scholar Spirit is distilling your formula…')}</span></div>`
       : '';
-    const errStrip = hasErr ? `<div class="ins-err">${esc(ui.formulaError)}</div>` : '';
+    const errStrip = hasErr
+      ? `<div class="ins-err">${esc(ui.formulaError)}${fXcos ? ` <button type="button" class="chip-xs" data-act="xcos-open-options">${L('打开扩展设置', 'Open settings')}</button>` : ''}</div>`
+      : '';
+    const confirmStrip = confirming
+      ? `<div class="ins-confirm">${renderCopilotXcosEngineNote(m, 'topFormula', { count: m.top.length, rangeDays: s.range, article: s.tab === 'article' })}
+          <div class="ins-confirm-acts">
+            <button type="button" class="chip-xs" data-act="formula-cancel">${L('取消', 'Cancel')}</button>
+            <button type="button" class="chip-xs pri" data-act="formula-start">${L('开始解读', 'Start')}</button>
+          </div>
+        </div>`
+      : '';
     const ins = showInsight
       ? `<div class="insight${isBusy ? ' is-loading' : ''}">
           <div class="ins-h">
@@ -961,7 +978,7 @@
             </span>
             <button type="button" class="ins-refresh${isBusy ? ' spinning' : ''}" data-act="refresh-formula" title="${esc(refreshTip)}" aria-label="${esc(refreshTip)}"${isBusy ? ' disabled' : ''}>${ICONS.sync}</button>
           </div>
-          <div class="ins-b">${insBodyHtml}${loadingStrip}${errStrip}</div>
+          <div class="ins-b">${insBodyHtml}${confirmStrip}${loadingStrip}${errStrip}</div>
         </div>`
       : '';
     const rep = m.replyShare >= 0.15 ? `<div class="hint">${L(`最近 ${s.range} 天 ${fmtPct(m.replyShare)} 的曝光来自回复，回复不计入奖励。`, `${fmtPct(m.replyShare)} of views in the last ${s.range} days came from replies, which don't count toward rewards.`)}</div>` : '';
@@ -1691,7 +1708,7 @@
     return XD && typeof XD.currentEngine === 'function' ? XD.currentEngine(settings, root.XP.safety) : null;
   }
 
-  /** kind：'post' | 'reply' | 'breakdown' | 'replyGuard'（extra 为 { windowHours, batchLimit }）| 'styleCard'（extra 为 { handle, hasPosts, redo }） */
+  /** kind：'post' | 'reply' | 'breakdown' | 'replyGuard'（extra 为 { windowHours, batchLimit }）| 'styleCard'（extra 为 { handle, hasPosts, redo }）| 'topFormula'（extra 为 { count, rangeDays, article }） */
   function renderCopilotXcosEngineNote(m, kind, extra) {
     const eng = xcosEngineFor(m && m.settings);
     if (!eng || eng.id !== 'xcos') return '';
@@ -1991,7 +2008,7 @@
               const eng = [engFor('x-grok'), engFor('xguru-pro')].find((e) => e && e.id === 'xcos');
               if (!eng) return '';
               const cur = xcosEngineFor(s);
-              return `<div class="set-xcos-engine-note${cur && cur.id === 'xcos' ? '' : ' hidden'}" data-xcos-engine-note="1">${esc(L(`当前选中的引擎已按 X Creator OS 安全策略关闭。「帮我写稿 / 帮我评价」、爆款拆解、评论区巡检（手动）与风格卡提取改用扩展设置页「AI 模型」的调用方式：${eng.label}；自动巡检、爆款公式解读仍不可用。选「自定义 API」则全部改用这里填写的接口。`, `The selected engine is disabled by the X Creator OS safety policy. Draft / Reply, breakdowns, manual comment patrols and style cards now use the extension's AI settings (${eng.label}); auto patrol and formula insights stay unavailable.`))}</div>`;
+              return `<div class="set-xcos-engine-note${cur && cur.id === 'xcos' ? '' : ' hidden'}" data-xcos-engine-note="1">${esc(L(`当前选中的引擎已按 X Creator OS 安全策略关闭。「帮我写稿 / 帮我评价」、爆款拆解、评论区巡检、风格卡提取与爆款公式解读（都由你点击发起）改用扩展设置页「AI 模型」的调用方式：${eng.label}；自动巡检与爆款公式自动解读不使用它。选「自定义 API」则全部改用这里填写的接口。`, `The selected engine is disabled by the X Creator OS safety policy. Draft / Reply, breakdowns, comment patrols, style cards and formula insights you start yourself now use the extension's AI settings (${eng.label}); automatic patrols and formula refreshes do not use them.`))}</div>`;
             })()}
             <div class="set-grok-quota-box${s.aiProvider !== 'openai-compatible' && s.aiProvider !== 'xguru-pro' ? '' : ' hidden'}" data-grok-quota-box="1">
               ${renderGrokQuotaBoxInner(m, ui)}

@@ -224,6 +224,9 @@ b { font-weight: 700; }
 }
 .ins-loading .cp-spin { width: 12px; height: 12px; border-width: 1.8px; }
 .ins-err { margin-top: 5px; font-size: 11px; color: var(--bad); }
+.ins-confirm { margin-top: 6px; }
+.ins-confirm .cp-xcos-note { margin-top: 0; }
+.ins-confirm-acts { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
 .empty { color: var(--mute); padding: 10px 0 4px; }
 
 .foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 8px 10px 8px 12px; border-top: 1px solid var(--line); color: var(--mute); font-size: 11px; }

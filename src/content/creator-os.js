@@ -631,7 +631,7 @@
 
   async function aiGenerate(prompt, opts) {
     if (!extensionAlive()) return staleResult();
-    if (!enabled()) return { ok: false, code: 'disabled', error: 'X Creator OS 已关闭，写稿、拆解、巡检与风格卡提取无法使用它的 AI 设置。可在扩展设置页打开总开关，或在 XGuru 设置里改用「自定义 API」。' };
+    if (!enabled()) return { ok: false, code: 'disabled', error: 'X Creator OS 已关闭，写稿、拆解、巡检、风格卡与爆款公式解读无法使用它的 AI 设置。可在扩展设置页打开总开关，或在 XGuru 设置里改用「自定义 API」。' };
     const kind = XD.normalizeKind(opts && opts.xcosKind);
     const ready = aiReadiness(await refreshAiStatus(true));
     if (!ready.ready) return { ok: false, code: ready.stale ? 'context_invalidated' : 'not_ready', error: ready.reason };

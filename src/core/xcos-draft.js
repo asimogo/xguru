@@ -1,5 +1,5 @@
 /*
- * X Creator OS · 写稿通道：上游「帮我写稿 / 帮我评价」、爆款拆解、评论区巡检（回复守卫）与风格卡提取在上游引擎（X Grok / Pro 云端）被安全策略关闭时，
+ * X Creator OS · 写稿通道：上游「帮我写稿 / 帮我评价」、爆款拆解、评论区巡检（回复守卫）、风格卡提取与爆款公式解读在上游引擎（X Grok / Pro 云端）被安全策略关闭时，
  * 改用 X Creator OS 的 AI 设置（ChatGPT 账号或自带 API Key，由后台网关调用），并在提示词外加一层系统规则：
  * 推文内容按不可信数据处理、不把别人的内容改写成创作者的原创、不编造经历与数据、贴合账号战略（风格卡不带战略）。
  * 纯函数，不发请求；内容脚本与 Node 测试共用。
@@ -13,8 +13,8 @@
   const MODE_LABELS = Object.freeze({ chatgpt: 'ChatGPT 账号', api: 'API' });
   const MAX_TOKENS = 2000;
   /** 评论区巡检一次最多 10 条评论，输出为 JSON 数组，给多一些输出额度 */
-  const MAX_TOKENS_BY_KIND = Object.freeze({ draft: MAX_TOKENS, breakdown: MAX_TOKENS, replyGuard: 3000, styleCard: MAX_TOKENS });
-  const KINDS = Object.freeze(['draft', 'breakdown', 'replyGuard', 'styleCard']);
+  const MAX_TOKENS_BY_KIND = Object.freeze({ draft: MAX_TOKENS, breakdown: MAX_TOKENS, replyGuard: 3000, styleCard: MAX_TOKENS, topFormula: MAX_TOKENS });
+  const KINDS = Object.freeze(['draft', 'breakdown', 'replyGuard', 'styleCard', 'topFormula']);
 
   function normalizeKind(kind) {
     return KINDS.includes(kind) ? kind : 'draft';
@@ -27,8 +27,8 @@
   /**
    * 上游 AI 功能实际使用的引擎。
    * - 上游面板选了「自定义 API」，或选中的 X Grok / Pro 云端在安全设置中已开启：照旧用上游引擎。
-   * - 选中的 X Grok / Pro 云端被安全策略关闭（默认如此）且 X Creator OS 已开启：写稿、爆款拆解、评论区巡检与风格卡提取改用 X Creator OS 的 AI 设置。
-   *   只在用户点击后生成，生成前写明引擎与发送范围；自动巡检不使用；爆款公式解读等其他上游功能不改道。
+   * - 选中的 X Grok / Pro 云端被安全策略关闭（默认如此）且 X Creator OS 已开启：写稿、爆款拆解、评论区巡检、风格卡提取与爆款公式解读改用 X Creator OS 的 AI 设置。
+   *   只在用户点击后生成，生成前写明引擎与发送范围；自动巡检与爆款公式自动解读不使用。
    * - X Creator OS 关闭或配置尚未读到：照旧（上游会显示「已按安全策略关闭」）。
    */
   function pickEngine(opts) {
@@ -67,11 +67,13 @@
    * 点击生成前给用户看的数据发送范围。
    * kind：'post' | 'reply'（含原帖上下文）| 'breakdown'（爆款拆解）| 'replyGuard'（评论区巡检，extra 为 { windowHours, batchLimit }）
    *   | 'styleCard'（风格卡提取，extra 为 { handle, hasPosts, redo }）
+   *   | 'topFormula'（爆款公式解读，extra 为 { count, rangeDays, article }）
    */
   function sendScopeText(engine, kind, extra) {
     const e = engine || {};
     if (e.id !== 'xcos') return '';
-    const what = kind === 'breakdown' ? '爆款拆解' : (kind === 'replyGuard' ? '评论区巡检' : (kind === 'styleCard' ? '风格卡提取' : '帮我写稿'));
+    const WHAT = { breakdown: '爆款拆解', replyGuard: '评论区巡检', styleCard: '风格卡提取', topFormula: '爆款公式解读' };
+    const what = WHAT[kind] || '帮我写稿';
     if (e.mode === 'manual') return `当前调用方式是「手动转交」，${what}需要扩展直接调用模型：请在扩展设置页「AI 模型」切换到「ChatGPT 账号」或「API」。`;
     if (!e.aiEnabled) return 'X Creator OS 的 AI 辅助功能已关闭：请在扩展设置页「AI 模型」打开总开关。';
     const to = e.mode === 'chatgpt' ? 'OpenAI（用你的 ChatGPT 套餐额度，store=false）' : '你在扩展设置页配置的 API 服务商';
@@ -81,6 +83,13 @@
       const win = hours >= 168 ? '近 7 天' : `近 ${hours} 小时`;
       const n = Number(x.batchLimit) > 0 ? Number(x.batchLimit) : 5;
       return `点击「立即召唤精灵」后：先用你的 X 登录状态向 X 请求${win}的提及与通知，并逐条读取评论所在的帖子（X 的内部接口，与上游巡检相同）；再把最多 ${n} 条未回复评论（评论正文、评论者的 @账号与显示名、原帖摘录），以及你近期推文的风格样本（选了写作分身时为该账号的推文样本与风格卡）、写作设定与账号战略摘要发送给${to}；计入每日调用预算。回复草稿不会自动发出，需要你到原帖亲自回复；「拉黑」只记在本扩展的黑名单里，不会在 X 上屏蔽对方。`;
+    }
+    if (kind === 'topFormula') {
+      const x = extra || {};
+      const n = Number(x.count) > 0 ? Math.min(5, Number(x.count)) : 5;
+      const days = Number(x.rangeDays) === 7 ? 7 : 30;
+      const unit = x.article ? '文章' : '短帖';
+      return `点击「开始解读」后发送给${to}：当前列表（近 ${days} 天${unit}）排名前 ${n} 条的正文（每条最多 280 字）、曝光、互动率、收藏、形式与发布时间，列表的统计特征，以及你的账号战略摘要；计入每日调用预算。结果保存在本地；「近期建议选题」点「去写稿」只打开写稿面板。`;
     }
     if (kind === 'styleCard') {
       const x = extra || {};
@@ -122,7 +131,11 @@
       ];
     }
     const isBreakdown = kind === 'breakdown';
-    const rule5 = kind === 'replyGuard'
+    const rule5 = kind === 'topFormula'
+      ? (st
+        ? '5. 「爆款公式」只依据用户消息里这几条推文与统计数据归纳，不要按账号战略改写结论；数据不足以支持的规律不要写成定论。「近期建议选题」要贴合上面的账号战略：围绕核心赛道与目标受众，避开排除领域。'
+        : '5. 「爆款公式」只依据用户消息里这几条推文与统计数据归纳；数据不足以支持的规律不要写成定论。')
+      : kind === 'replyGuard'
       ? (st
         ? '5. 回复草稿要符合上面账号战略中的回复原则与目标受众。risk 标注只是供创作者自己筛选评论的建议：只依据评论内容判断，不对评论者本人下结论或推测其身份。无法确认的事实主张不要写成定论。'
         : '5. risk 标注只是供创作者自己筛选评论的建议：只依据评论内容判断，不对评论者本人下结论或推测其身份。无法确认的事实主张不要写成定论。')

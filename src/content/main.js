@@ -151,6 +151,7 @@
     proErr: false,
     grokQuotaBusy: false,
     formulaBusyKey: '',
+    formulaConfirmKey: '',
     formulaError: '',
     formulaErrorKey: '',
     copilot: {
@@ -1557,7 +1558,7 @@
     });
   }
 
-  /** 写稿、爆款拆解、评论区巡检与风格卡提取专用；opts.xcosKind：'draft'（默认）| 'breakdown' | 'replyGuard' | 'styleCard' */
+  /** 写稿、爆款拆解、评论区巡检、风格卡提取与爆款公式解读专用；opts.xcosKind：'draft'（默认）| 'breakdown' | 'replyGuard' | 'styleCard' | 'topFormula' */
   function callCopilotAi(prompt, opts) {
     const eng = XD ? XD.currentEngine(settings, SAFE) : null;
     if (eng && eng.id === 'xcos') return callAiProvider(prompt, Object.assign({}, opts, { providerId: 'xcos' }));
@@ -1929,6 +1930,11 @@
     return true;
   }
 
+  /** 爆款公式解读是否改用 X Creator OS（上游引擎被安全策略关闭时） */
+  function formulaUsesXcos() {
+    return Boolean(XD && XD.currentEngine(settings, SAFE).id === 'xcos');
+  }
+
   function scheduleTopFormulaCheck(delayMs) {
     clearTimeout(formulaDebounceTimer);
     formulaDebounceTimer = setTimeout(() => {
@@ -1944,6 +1950,8 @@
     if (ui.formulaBusyKey) return;
     if (!force) {
       if (!safetyAllows('autoTopFormula')) return;
+      // X Creator OS 只用于用户点击发起的解读（先显示发送范围），不做自动解读
+      if (formulaUsesXcos()) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (ui.collapsed || ui.showSettings || ui.showPro || ui.onboardModal || ui.celebrateModal || ui.exposureModal) return;
       if ((settings.panelTab || 'me') !== 'me' || acct.analyticsLocked) return;
@@ -1981,8 +1989,8 @@
       tz: m.tz || currentTz(),
     });
 
-    const provider = (settings && settings.aiProvider) || 'x-grok';
-    const res = await callAiProvider(prompt, { timeoutMs: 45000 });
+    const provider = formulaUsesXcos() ? 'xcos' : ((settings && settings.aiProvider) || 'x-grok');
+    const res = await callCopilotAi(prompt, { xcosKind: 'topFormula', timeoutMs: 45000 });
     if (ui.formulaBusyKey === sliceKey) ui.formulaBusyKey = '';
 
     if (!res || !res.ok) {
@@ -4626,8 +4634,26 @@
       settings = await S.saveSettings({ collapsed: ui.collapsed });
       if (!ui.collapsed) scheduleTopFormulaCheck(600);
     } else if (act === 'refresh-formula') {
+      if (formulaUsesXcos() && handle && acct && settings) {
+        // X Creator OS 引擎：先在卡片里写明引擎与发送范围，点「开始解读」才发送
+        const key = V.buildModel(acct, settings, Date.now()).topFormulaKey;
+        ui.formulaConfirmKey = ui.formulaConfirmKey === key ? '' : key;
+        ui.formulaError = '';
+        ui.formulaErrorKey = '';
+        renderSoon();
+        return;
+      }
       formulaFailUntil.clear();
       maybeRefreshTopFormula({ force: true });
+      return;
+    } else if (act === 'formula-start') {
+      ui.formulaConfirmKey = '';
+      formulaFailUntil.clear();
+      maybeRefreshTopFormula({ force: true });
+      return;
+    } else if (act === 'formula-cancel') {
+      ui.formulaConfirmKey = '';
+      renderSoon();
       return;
     } else if (act === 'formula-topic-draft') {
       if (!handle || !acct || !settings || !C) return;

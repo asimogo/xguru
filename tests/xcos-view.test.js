@@ -320,15 +320,15 @@ test('扩展重新加载后：面板只提示刷新页面；页内控制器停�
   assert.match(src, /st\.code === 'context_invalidated'/);
 });
 
-test('帮我写稿、爆款拆解、评论区巡检与风格卡：上游引擎被关闭时改走 X Creator OS 网关，只在用户点击时调用，不自动填入或发布', () => {
+test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式：上游引擎被关闭时改走 X Creator OS 网关，只在用户点击时调用，不自动填入或发布', () => {
   const main = read('src', 'content', 'main.js');
   assert.match(main, /xcosDraft: XD \} = window\.XP;/);
   assert.match(main, /sharedAiBrain\.registerProvider\('xcos', \{[\s\S]*?xcosCall\('aiGenerate', prompt, o\)/);
   const route = main.slice(main.indexOf('function callCopilotAi('), main.indexOf('function cacheCurrentCopilotDraft('));
   assert.match(route, /XD\.currentEngine\(settings, SAFE\)/);
   assert.match(route, /providerId: 'xcos'/);
-  // 只用于写稿、爆款拆解、评论区巡检与风格卡：爆款公式不改道
-  assert.equal((main.match(/callCopilotAi\(/g) || []).length, 6, '定义 1 处 + 写稿 + 拆解 + 巡检批量起草 + 巡检单条重写 + 风格卡');
+  assert.equal((main.match(/callCopilotAi\(/g) || []).length, 7, '定义 1 处 + 写稿 + 拆解 + 巡检批量起草 + 巡检单条重写 + 风格卡 + 爆款公式');
+  assert.equal((main.match(/callAiProvider\(/g) || []).length, 3, '只剩定义、callCopilotAi 内两处');
   const gen = main.slice(main.indexOf('async function generateCopilotDraft('), main.indexOf("window.addEventListener('message'"));
   assert.match(gen, /await callCopilotAi\(prompt,/);
   const bdGen = main.slice(main.indexOf('async function generateCopilotBreakdown('), main.indexOf('function formatBreakdownCopyText('));
@@ -339,7 +339,17 @@ test('帮我写稿、爆款拆解、评论区巡检与风格卡：上游引擎�
     assert.ok(start > 0, fn);
     return main.slice(start, main.indexOf('\n  }\n', start));
   };
-  assert.ok(!/callCopilotAi/.test(fnBody('maybeRefreshTopFormula')), '爆款公式解读不改道');
+  // 爆款公式：手动解读改道；自动解读不用 X Creator OS；点刷新先显示发送范围，点「开始解读」才发送；结果标为 X Creator OS
+  const formula = fnBody('maybeRefreshTopFormula');
+  assert.match(formula, /await callCopilotAi\(prompt, \{ xcosKind: 'topFormula', timeoutMs: 45000 \}\)/);
+  assert.match(formula, /if \(!safetyAllows\('autoTopFormula'\)\) return;\n[\s\S]*?if \(formulaUsesXcos\(\)\) return;\n[\s\S]*?if \(!isAiProviderAutoReady\(\)\) return;/);
+  assert.match(formula, /const provider = formulaUsesXcos\(\) \? 'xcos' :/);
+  assert.match(main, /function formulaUsesXcos\(\) \{\n\s+return Boolean\(XD && XD\.currentEngine\(settings, SAFE\)\.id === 'xcos'\);/);
+  const refresh = main.slice(main.indexOf("act === 'refresh-formula'"), main.indexOf("act === 'formula-topic-draft'"));
+  assert.match(refresh, /if \(formulaUsesXcos\(\) && handle && acct && settings\) \{[\s\S]*?ui\.formulaConfirmKey = [\s\S]*?renderSoon\(\);\n\s+return;\n\s+\}\n\s+formulaFailUntil\.clear\(\);\n\s+maybeRefreshTopFormula\(\{ force: true \}\);/);
+  assert.match(refresh, /act === 'formula-start'\) \{\n\s+ui\.formulaConfirmKey = '';\n\s+formulaFailUntil\.clear\(\);\n\s+maybeRefreshTopFormula\(\{ force: true \}\);/);
+  assert.match(refresh, /act === 'formula-cancel'\) \{\n\s+ui\.formulaConfirmKey = '';/);
+  assert.equal((main.match(/maybeRefreshTopFormula\(\{ force: true \}\)/g) || []).length, 2, '只有刷新（上游引擎）与「开始解读」两处强制解读');
   assert.match(fnBody('extractStyleCardForBenchmark'), /await callCopilotAi\(prompt, \{ xcosKind: 'styleCard', timeoutMs: 45000 \}\)/);
   assert.ok(!/callAiProvider/.test(fnBody('extractStyleCardForBenchmark')));
   // 风格卡：写稿面板与巡检设置里的「提炼风格卡」在 X Creator OS 引擎时不直接提炼，改为打开写明发送范围的对标详情页
@@ -398,6 +408,9 @@ test('帮我写稿、爆款拆解、评论区巡检与风格卡：上游引擎�
   assert.match(view, /data-xcos-engine-note="1"/, 'XGuru 设置的 AI 引擎处写明改用 X Creator OS');
   assert.match(view, /const scNote = renderCopilotXcosEngineNote\(m, 'styleCard', \{ handle: target\.handle, hasPosts: postCnt > 0, redo: Boolean\(styleCard\) \}\);/);
   assert.equal((view.match(/\$\{scNote\}/g) || []).length, 2, '首次提炼与重新提炼前都显示发送范围');
-  assert.match(view, /与风格卡提取改用扩展设置页「AI 模型」的调用方式：\$\{eng\.label\}；自动巡检、爆款公式解读仍不可用/);
+  assert.match(view, /风格卡提取与爆款公式解读（都由你点击发起）改用扩展设置页「AI 模型」的调用方式：\$\{eng\.label\}；自动巡检与爆款公式自动解读不使用它/);
+  assert.match(view, /const confirming = fXcos && !isBusy && Boolean\(ui && ui\.formulaConfirmKey && ui\.formulaConfirmKey === m\.topFormulaKey\);/);
+  assert.match(view, /renderCopilotXcosEngineNote\(m, 'topFormula', \{ count: m\.top\.length, rangeDays: s\.range, article: s\.tab === 'article' \}\)[\s\S]*?data-act="formula-cancel"[\s\S]*?data-act="formula-start"/, '爆款公式解读开始前显示引擎与发送范围');
+  assert.match(view, /p === 'xcos' \? 'X Creator OS'/, '结果标签不把 X Creator OS 的结果标成 Grok');
   assert.match(view, /点选后填入/, '发布按钮关闭时不提示「点选发布」');
 });
