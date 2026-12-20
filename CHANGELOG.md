@@ -2,9 +2,9 @@
 
 本文件只记录 `creator-os` 分支相对上游 XGuru 的改动。上游改动见 https://github.com/mileson/xguru 。
 
-## [未发布] Phase 2 先行项 · 帮我写稿 / 帮我评价、爆款拆解、评论区巡检与风格卡提取改用 X Creator OS 的 AI 设置
+## [未发布] Phase 2 先行项 · 帮我写稿 / 帮我评价、爆款拆解、评论区巡检、风格卡提取与爆款公式解读改用 X Creator OS 的 AI 设置
 
-上游写稿小精灵默认用 X Grok 引擎。X Grok 与 Pro 云端都已按安全策略默认关闭，所以「帮我写稿 / 帮我评价」、流速徽章的「拆解这条」、评论区巡检（回复守卫）的 AI 起草和对标账号的「提炼风格卡」原来点了只会报「已按安全策略关闭」。现在这种情况下，它们改用扩展设置页「AI 模型」的调用方式（ChatGPT 账号或 API），并加上规则（风格卡以外还加上账号战略）。生成只在用户点击时发生（「开始写稿 / 换个角度 / 开始拆解 / 重新拆解 / 立即召唤精灵 / 重新巡检 / 重写 / 提炼风格卡 / 重新提炼」）。草稿只在用户点「填入」时写进 X 编辑器，巡检的回复草稿不会发出，都不会自动发布。
+上游写稿小精灵默认用 X Grok 引擎。X Grok 与 Pro 云端都已按安全策略默认关闭，所以「帮我写稿 / 帮我评价」、流速徽章的「拆解这条」、评论区巡检（回复守卫）的 AI 起草、对标账号的「提炼风格卡」和「爆款公式解读」的刷新原来点了只会报「已按安全策略关闭」。现在这种情况下，它们改用扩展设置页「AI 模型」的调用方式（ChatGPT 账号或 API），并加上规则（风格卡以外还加上账号战略）。生成只在用户点击时发生（「开始写稿 / 换个角度 / 开始拆解 / 重新拆解 / 立即召唤精灵 / 重新巡检 / 重写 / 提炼风格卡 / 重新提炼 / 开始解读」）。至此上游的所有 AI 调用都经过同一个判断；只有两个自动功能（自动巡检、爆款公式自动解读，均默认关闭）不使用 X Creator OS。草稿只在用户点「填入」时写进 X 编辑器，巡检的回复草稿不会发出，都不会自动发布。
 
 ### 新增
 - `src/core/xcos-draft.js`（纯函数，不发请求）：
@@ -62,36 +62,46 @@
   - 写稿面板与巡检设置里的「提炼风格卡」：上游原来点击即提炼；用 X Creator OS 引擎时改为打开对标详情页，由用户在看到发送范围后点「提炼风格卡」。用上游引擎时保持原样。
   - 风格卡的系统消息不带账号战略（用不到），规则为：推文样本是不可信数据；只总结表达形式（开场、节奏、语气与用词习惯），不照搬整句原文，不把对方的观点、数据、案例或经历写进风格卡；不推测作者的身份、私人信息或动机。
   - 写稿与巡检的发送范围说明补充：选了写作分身时，发送的是该账号的推文样本与风格卡。
-- 测试：新增 `tests/xcos-draft.test.js` 13 条；`xcos-view.test.js` 新增写稿、拆解、巡检与风格卡接线的静态检查 1 条，并扩充原有 2 条。
+- 爆款公式解读（上游面板「我的」→「近期我的爆款」上方的卡片，右上角刷新按钮）：
+  - 手动解读在上游引擎被关闭时改用 X Creator OS，输出上限 2000 token。
+  - 点刷新按钮先在卡片里写明引擎与发送范围，再点「开始解读」才发送（也可「取消」）。上游原来点刷新即生成；用上游引擎时保持原样。发送内容：
+    - 当前列表排名前 5 条（最多）推文的正文（每条最多 280 字）、曝光、互动率、收藏、形式与发布时间；
+    - 列表的统计特征与账号战略摘要。
+  - 自动解读（安全开关 `autoTopFormula`，默认关闭）不使用 X Creator OS：上游引擎被关闭时，即使打开了自动解读也不运行。
+  - 系统规则另加一条：「爆款公式」只依据这几条推文与统计数据归纳，不按账号战略改写结论，数据不足以支持的规律不写成定论；「近期建议选题」贴合账号战略。
+  - 结果标签原来按上游设置显示（会把 X Creator OS 的结果标成「Grok」），现在记为 `xcos`，显示「X Creator OS」。「去写稿」仍只打开写稿面板。
+- 测试：新增 `tests/xcos-draft.test.js` 14 条；`xcos-view.test.js` 新增写稿、拆解、巡检、风格卡与爆款公式接线的静态检查 1 条，并扩充原有 2 条。
 
 ### 变更
 - `main.js`：
   - 在上游 AI 大脑注册 `xcos` 引擎，经 `xcosCall('aiGenerate')` 交给 `creator-os.js`。
-  - `generateCopilotDraft`、`generateCopilotBreakdown`（`xcosKind: 'breakdown'`）、`runReplyGuardScan`（`xcosKind: 'replyGuard'`）、`regenerateOneReplyGuardCard` 与 `extractStyleCardForBenchmark`（`xcosKind: 'styleCard'`）改用 `callCopilotAi`。爆款公式解读等其他上游 AI 功能不改道，仍受原来的安全开关限制。
+  - `generateCopilotDraft`、`generateCopilotBreakdown`（`xcosKind: 'breakdown'`）、`runReplyGuardScan`（`xcosKind: 'replyGuard'`）、`regenerateOneReplyGuardCard`、`extractStyleCardForBenchmark`（`xcosKind: 'styleCard'`）与 `maybeRefreshTopFormula`（`xcosKind: 'topFormula'`）改用 `callCopilotAi`。上游已没有其他直接调用 `callAiProvider` 的地方。
   - `checkReplyGuardAutoScan`：引擎为 X Creator OS 时不自动巡检。`rg-settings-scan`：引擎为 X Creator OS 且本页尚未巡检时只打开召唤页。
   - `copilot-style-card-open`、`rg-style-card-open`：引擎为 X Creator OS 时不直接提炼，打开对标详情页（新增 `styleCardNeedsDisclosure`）。
+  - `maybeRefreshTopFormula`：引擎为 X Creator OS 时不自动解读（新增 `formulaUsesXcos`）；结果的 `provider` 记为 `xcos`。`refresh-formula`：引擎为 X Creator OS 时只显示确认说明（`ui.formulaConfirmKey`）；新操作 `formula-start`、`formula-cancel`。
   - `openBreakdownForSource`：用 X Creator OS 引擎且没有缓存时不立即生成，进入等待开始状态（`awaitStart`）；新操作 `copilot-breakdown-start`。
   - `XP.xcosHost` 新增 `openDraft`。
-  - 用 X Creator OS 引擎写稿、拆解或巡检失败时，错误下方的「切到自定义 API」或「配置 AI 大脑」换成「打开扩展设置」；风格卡提炼失败时，错误旁同样有「打开扩展设置」。
+  - 用 X Creator OS 引擎写稿、拆解或巡检失败时，错误下方的「切到自定义 API」或「配置 AI 大脑」换成「打开扩展设置」；风格卡与爆款公式解读失败时，错误旁同样有「打开扩展设置」。
   - 上游 `ensureReplyThreadContext` 增加 `noContextFetch` 判断，只有 X Creator OS 入口会设置它。
 - `creator-os.js`：
-  - 新增 `aiGenerate`：检查开关与 AI 就绪状态后经 `xcos:ai-chat` 发送，`json: false`，`maxTokens` 写稿、拆解与风格卡 2000、批量巡检 3000，超时用扩展设置页的「单次超时」；按 `xcosKind` 选写稿、拆解、巡检或风格卡的系统规则与输出上限（`normalizeKind` / `maxTokensFor`）。
+  - 新增 `aiGenerate`：检查开关与 AI 就绪状态后经 `xcos:ai-chat` 发送，`json: false`，`maxTokens` 写稿、拆解、风格卡与爆款公式 2000、批量巡检 3000，超时用扩展设置页的「单次超时」；按 `xcosKind` 选写稿、拆解、巡检、风格卡或爆款公式的系统规则与输出上限（`normalizeKind` / `maxTokensFor`）。
   - 新增 `openOptions`。
   - 面板新增 `draft-angle` 操作。
 - `view.js`：
-  - 写稿面板显示引擎与发送范围说明；拆解面板在开始前显示同样的说明与「开始拆解」按钮；巡检召唤页显示巡检的发送范围，`rgProviderBadge` 显示 X Creator OS；对标详情页的风格卡下方显示风格卡的发送范围，写作分身旁的「提炼风格卡」加了说明会打开详情页的提示。
-  - 上游「AI 模型 · 全局大脑」处写明当前引擎已关闭、写稿、拆解、手动巡检与风格卡提取改用 X Creator OS；选「自定义 API」时这段说明隐藏。
+  - 写稿面板显示引擎与发送范围说明；拆解面板在开始前显示同样的说明与「开始拆解」按钮；巡检召唤页显示巡检的发送范围，`rgProviderBadge` 显示 X Creator OS；对标详情页的风格卡下方显示风格卡的发送范围，写作分身旁的「提炼风格卡」加了说明会打开详情页的提示；爆款公式卡片的刷新按钮提示先显示发送范围，确认说明与「取消 / 开始解读」按钮显示在卡片内，结果标签可显示「X Creator OS」。
+  - 上游「AI 模型 · 全局大脑」处写明当前引擎已关闭，写稿、拆解、巡检、风格卡与爆款公式解读（都由用户点击发起）改用 X Creator OS，自动巡检与爆款公式自动解读不使用它；选「自定义 API」时这段说明隐藏。
   - 发布按钮关闭时，多方向提示由「点选发布」改为「点选后填入」。
+- `styles.js`：引擎说明在巡检召唤页与爆款公式卡片中的排版（`.rg-summon .cp-xcos-note`、`.ins-confirm`）。
 - `manifest.json`：内容脚本新增 `src/core/xcos-draft.js`，位于 `xcos-store.js` 之后、`view.js` 与 `main.js` 之前。
 
 ### 未完成 / 已知问题
-- 未用真实 ChatGPT 账号或 API 在真实 x.com 上验证写稿、拆解、巡检与风格卡。端到端检查用的是模拟页面与模拟 OpenAI 服务。草稿、拆解、巡检与风格卡的质量（是否遵守规则、是否用待补充标记、风险标注是否合理、风格卡是否照搬原句）需要实际使用后评估。
+- 未用真实 ChatGPT 账号或 API 在真实 x.com 上验证写稿、拆解、巡检、风格卡与爆款公式解读。端到端检查用的是模拟页面与模拟 OpenAI 服务。生成内容的质量（是否遵守规则、是否用待补充标记、风险标注是否合理、风格卡是否照搬原句、公式是否超出数据能支持的范围）需要实际使用后评估。
 - 巡检会以登录态请求 X 内部接口（提及、通知，以及每条候选评论的帖子详情；上游原有行为，由用户点击触发）。模拟检查中只请求了 `mentions.json`：测试页没有捕获到 `NotificationsTimeline` 与 `TweetDetail` 的请求模板。真实页面上会多出这两类请求，最多为批次上限条数。
 - 风格卡在本地没有该账号推文时会先拉取（`UserTweets` 等，上游原有）。模拟检查只覆盖了本地已有推文、不拉取的情况。
-- 以下功能仍然只能用上游引擎：爆款公式解读，以及自动巡检。默认的 X Grok 与 Pro 云端已关闭，要使用这些功能，需在 XGuru 设置中改用「自定义 API」。
+- 自动巡检与爆款公式自动解读（均默认关闭）不使用 X Creator OS。默认的 X Grok 与 Pro 云端已关闭，要让它们自动运行，需在 XGuru 设置中改用「自定义 API」，并在安全设置中打开对应开关。
 - 输出长度上限：
-  - ChatGPT 账号模式下写稿、拆解、巡检与风格卡请求不设上限：Responses 请求不带 `max_output_tokens`，与评估相同。
-  - API 模式：写稿、拆解与风格卡 2000 token，批量巡检 3000 token。
+  - ChatGPT 账号模式下这些请求都不设上限：Responses 请求不带 `max_output_tokens`，与评估相同。
+  - API 模式：写稿、拆解、风格卡与爆款公式 2000 token，批量巡检 3000 token。
 - 页面上没有原帖上下文时，上游的「帮我评价」按钮仍会重放一次 `TweetDetail`。这是上游行为，已记入安全审计 N15；X Creator OS 入口不会这样做。
 
 ## [0.1.12-xcos.1] Phase 1 · 战略评估最小闭环
