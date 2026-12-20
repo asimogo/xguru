@@ -312,7 +312,7 @@
       h('h3', { text: '受众、语言与风格' }),
       h('div', { class: 'grid' }, [
         field('目标受众（每行一个）', audience, { wide: true }),
-        field('主要内容语言', primary),
+        field('主要内容语言', primary, { hint: '写稿的兜底语言：没有原推（如自由写作）时用这个语言写；原推是中文时按这里决定繁简。有原推时跟随原推的语言。' }),
         field('评估接受的内容语言（其他语言在初筛中提示「语言不匹配」）', contentLangs, { wide: true, group: true }),
         field('创作风格（每行一条）', style, { wide: true }),
       ]),

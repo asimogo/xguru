@@ -219,4 +219,6 @@ test('接线：只在 X Creator OS 开启时按原推语言写；巡检单条重
   assert.match(cop, /if \(t && !domLang && typeof tn\.getAttribute === 'function'\) domLang = String\(tn\.getAttribute\('lang'\) \|\| ''\);/);
   assert.match(cop, /lang: domLang,\n\s+originalText: \(cached && cached\.text\) \|\| '',\n\s+sourceLang: \(cached && cached\.sourceLang\) \|\| '',/);
   assert.equal(XD.sourceFromFacts({ id: '1', text: 'hola', lang: 'es' }).lang, 'es');
+  // 设置页：「主要内容语言」写明它在写稿中的作用（兜底语言、中文繁简；有原推时跟随原推）
+  assert.match(read('src/options/options.js'), /field\('主要内容语言', primary, \{ hint: '写稿的兜底语言：没有原推（如自由写作）时用这个语言写；原推是中文时按这里决定繁简。有原推时跟随原推的语言。' \}\)/);
 });
