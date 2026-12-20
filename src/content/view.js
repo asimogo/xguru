@@ -961,7 +961,7 @@
       ? `<div class="ins-err">${esc(ui.formulaError)}${fXcos ? ` <button type="button" class="chip-xs" data-act="xcos-open-options">${L('打开扩展设置', 'Open settings')}</button>` : ''}</div>`
       : '';
     const confirmStrip = confirming
-      ? `<div class="ins-confirm">${renderCopilotXcosEngineNote(m, 'topFormula', { count: m.top.length, rangeDays: s.range, article: s.tab === 'article' })}
+      ? `<div class="ins-confirm">${renderCopilotXcosEngineNote(m, 'topFormula', { count: m.top.length, rangeDays: s.range, article: s.tab === 'article' }, { full: true })}
           <div class="ins-confirm-acts">
             <button type="button" class="chip-xs" data-act="formula-cancel">${L('取消', 'Cancel')}</button>
             <button type="button" class="chip-xs pri" data-act="formula-start">${L('开始解读', 'Start')}</button>
@@ -1714,13 +1714,33 @@
     return XD && typeof XD.currentEngine === 'function' ? XD.currentEngine(settings, root.XP.safety) : null;
   }
 
-  /** kind：'post' | 'reply' | 'breakdown' | 'replyGuard'（extra 为 { windowHours, batchLimit }）| 'styleCard'（extra 为 { handle, hasPosts, redo }）| 'topFormula'（extra 为 { count, rangeDays, article }） */
-  function renderCopilotXcosEngineNote(m, kind, extra) {
+  /*
+   * 「AI 引擎」说明默认折叠为一行（引擎与调用方式），点「发送范围」展开完整说明；展开状态只在本页内存中记住，所有说明共用。
+   * 提示类说明（手动转交、AI 已关闭、X Creator OS 未开启）与专门的确认页（爆款公式、评论区巡检召唤页）始终展开。
+   * 折叠时完整说明仍在 DOM 中（hidden），读屏可通过按钮的 aria-expanded 得知。
+   */
+  let XCOS_NOTE_OPEN = false;
+  function setXcosNoteOpen(open) { XCOS_NOTE_OPEN = Boolean(open); }
+  function isXcosNoteOpen() { return XCOS_NOTE_OPEN; }
+
+  function xcosNoteHtml({ label, scope, warn, full, engAttr, coarse }) {
+    const head = `${L('AI 引擎：', 'AI engine: ')}${label}`;
+    const attrs = `data-xcos-engine="${esc(engAttr)}"${coarse ? ' data-xcos-coarse="1"' : ''}`;
+    if (warn || full) {
+      return `<div class="cp-xcos-note${warn ? ' warn' : ''}" ${attrs}><b>${esc(head)}</b><span>${esc(scope)}</span></div>`;
+    }
+    const open = XCOS_NOTE_OPEN;
+    const more = open ? L('收起', 'Hide') : L('发送范围', 'What is sent');
+    return `<div class="cp-xcos-note fold${open ? ' open' : ''}" ${attrs}><button type="button" class="cp-xn-sum" data-act="xcos-note-toggle" aria-expanded="${open ? 'true' : 'false'}" title="${esc(open ? L('收起发送范围说明', 'Hide details') : L('展开：点击生成后发送哪些内容、发给谁', 'Show what is sent and to whom'))}"><b>${esc(head)}</b><span class="cp-xn-more">${esc(more)}<svg class="cp-xn-chev" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span></button><span class="cp-xn-body"${open ? '' : ' hidden'}>${esc(scope)}</span></div>`;
+  }
+
+  /** kind：'post' | 'reply' | 'breakdown' | 'replyGuard'（extra 为 { windowHours, batchLimit }）| 'styleCard'（extra 为 { handle, hasPosts, redo }）| 'topFormula'（extra 为 { count, rangeDays, article }）；opts.full 为真时不折叠 */
+  function renderCopilotXcosEngineNote(m, kind, extra, opts) {
     const eng = xcosEngineFor(m && m.settings);
     if (!eng || eng.id !== 'xcos') return '';
     const XD = root.XP.xcosDraft;
     const warn = eng.mode === 'manual' || !eng.aiEnabled;
-    return `<div class="cp-xcos-note${warn ? ' warn' : ''}" data-xcos-engine="${esc(eng.mode)}"><b>${esc(L('AI 引擎：', 'AI engine: '))}${esc(eng.label)}</b><span>${esc(XD.sendScopeText(eng, kind, extra))}</span></div>`;
+    return xcosNoteHtml({ label: eng.label, scope: XD.sendScopeText(eng, kind, extra), warn, full: Boolean(opts && opts.full), engAttr: eng.mode });
   }
 
   /* ---------- X Creator OS · 粗鄙流（docs/COARSE_SATIRE_SPEC.md）：写稿面板里的风格卡片、选项、结果与迭代 ---------- */
@@ -1872,7 +1892,7 @@
     const on = eng.id === 'xcos';
     const warn = !on || eng.mode === 'manual' || !eng.aiEnabled;
     const label = on ? eng.label : L('X Creator OS（未开启）', 'X Creator OS (off)');
-    return `<div class="cp-xcos-note${warn ? ' warn' : ''}" data-xcos-engine="${esc(on ? eng.mode : 'off')}" data-xcos-coarse="1"><b>${esc(L('AI 引擎：', 'AI engine: '))}${esc(label)}</b><span>${esc(XC.sendScopeText(eng, isReply ? 'reply' : 'original'))}</span></div>`;
+    return xcosNoteHtml({ label, scope: XC.sendScopeText(eng, isReply ? 'reply' : 'original'), warn, engAttr: on ? eng.mode : 'off', coarse: true });
   }
 
   function renderCopilotGrokQuotaNotice(m) {
@@ -3755,10 +3775,12 @@
     return `<div class="cp-bubble${castCls}${voiceCastCls}" role="dialog" aria-label="${L('蓝V小精灵草稿建议', 'XGuru draft suggestion')}" data-stop="1">
       <div class="cp-cast-card${cardCls}"${hasVoiceCard ? ' data-has-voice="1"' : ''} aria-hidden="true">${parts.castCardHtml || ''}</div>
       <div class="cp-mascot${mascotCls}" aria-hidden="true">${MASCOT_CLOUD_SVG}</div>
-      <div class="cp-slot-head">${parts.headHtml}</div>
-      <div class="cp-slot-idea">${parts.ideaHtml}</div>
-      <div class="cp-slot-persona">${parts.personaHtml}</div>
-      <div class="cp-slot-main">${parts.mainHtml}</div>
+      <div class="cp-scroll">
+        <div class="cp-slot-head">${parts.headHtml}</div>
+        <div class="cp-slot-idea">${parts.ideaHtml}</div>
+        <div class="cp-slot-persona">${parts.personaHtml}</div>
+        <div class="cp-slot-main">${parts.mainHtml}</div>
+      </div>
     </div>`;
   }
 
@@ -4591,7 +4613,7 @@
         <div class="rg-summon-art" aria-hidden="true">${MASCOT_CLOUD_SVG}</div>
         <div class="rg-summon-title">${L('你可以召唤精灵帮你自动巡查评论区，并编写回复文案', 'Summon the Spirit to patrol your comments and draft replies')}</div>
         <div class="rg-summon-desc">${esc(L(`自动筛查${winText}未回复评论 · 单批最多 ${batchLimit} 条 · 自动跳过 AI 机器人与黑名单`, `Checks unreplied comments from the last ${winText} · up to ${batchLimit} cards · filters AI bots & blocklist`))}</div>
-        ${renderCopilotXcosEngineNote(m, 'replyGuard', { windowHours: winHours, batchLimit })}
+        ${renderCopilotXcosEngineNote(m, 'replyGuard', { windowHours: winHours, batchLimit }, { full: true })}
         <button type="button" class="rg-summon-btn" data-act="rg-rescan">${ICONS.sparkle}<span>${L('立即召唤精灵', 'Summon Spirit Now')}</span></button>
         <div class="rg-summon-meta">
           <span>${esc(L(`当前大脑：${providerLabelText}${rgVoiceName ? ` · 分身：${rgVoiceName}` : ''}`, `AI Brain: ${providerLabelText}${rgVoiceName ? ` · Voice: ${rgVoiceName}` : ''}`))}</span>
@@ -4887,7 +4909,7 @@
     return 'mounted';
   }
 
-  const api = { MASCOT_MINI_SVG, SCHOLAR_MASCOT_SVG, VELOCITY_MASCOT_SVGS, PRO_MASCOT_SVG, PRO_MASCOT_MINI_SVG, PRO_PERK_SPIRITS, AI_ENGINE_SPIRITS, PRO_PAY_LOGOS, FLAG_SVGS, renderGrokQuotaBoxInner, renderVelocityBadgeInner, renderVelocityPopover, buildModel, render, renderVoicePicker, renderCopilotBubble, renderCopilotParts, renderReplyGuardPeek, renderReplyGuardModal, renderReplyGuardSettingsModal, renderPackImportPreview, renderExposureModal, renderExposureModalInner, patchOverlayShell, resetOverlayShell, clampFloatingPos, fmtCount, fmtMoney, fmtDay, fmtAgo, esc, LINKS, STORE_ID, reviewUrl, resolveLang, setLang, resolveTimezone, setTimezone, getTimezone, L, brandName };
+  const api = { MASCOT_MINI_SVG, SCHOLAR_MASCOT_SVG, VELOCITY_MASCOT_SVGS, PRO_MASCOT_SVG, PRO_MASCOT_MINI_SVG, PRO_PERK_SPIRITS, AI_ENGINE_SPIRITS, PRO_PAY_LOGOS, FLAG_SVGS, renderGrokQuotaBoxInner, renderVelocityBadgeInner, renderVelocityPopover, buildModel, render, renderVoicePicker, renderCopilotBubble, renderCopilotParts, setXcosNoteOpen, isXcosNoteOpen, renderReplyGuardPeek, renderReplyGuardModal, renderReplyGuardSettingsModal, renderPackImportPreview, renderExposureModal, renderExposureModalInner, patchOverlayShell, resetOverlayShell, clampFloatingPos, fmtCount, fmtMoney, fmtDay, fmtAgo, esc, LINKS, STORE_ID, reviewUrl, resolveLang, setLang, resolveTimezone, setTimezone, getTimezone, L, brandName };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { view: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

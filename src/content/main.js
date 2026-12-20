@@ -3082,7 +3082,7 @@
 
   const AUTO_HIDE_SCROLL_SEL = [
     '.content', '.ob-modal > .ob', '.celeb-modal > .celeb-body', '.exp-list', '.rg-list', '.rg-set-body',
-    '.bm-preset-grid', '.cp-voice-strip', '.cp-carousel', '.cp-text', '.cp-bd-cards',
+    '.bm-preset-grid', '.cp-voice-strip', '.cp-carousel', '.cp-text', '.cp-bd-cards', '.cp-scroll',
     '.celeb-textarea', '.bm-pack-inp', '.bm-style-inp', '.cp-idea-inp', '.set-textarea', '.cp-persona-inp', '.rg-draft-inp',
   ].join(', ');
   function bindAutoHideScrollbars(root, delayMs = 1100) {
@@ -5621,6 +5621,11 @@
       ui.copilot.userEdited = false;
       selectCopilotDraft(rootScope, Number(v), act === 'copilot-pick');
       if (rootScope === copilotShadow) return;
+    } else if (act === 'xcos-note-toggle') {
+      // 「AI 引擎」说明的折叠 / 展开：只改显示，不调用模型
+      if (V && typeof V.setXcosNoteOpen === 'function') V.setXcosNoteOpen(!V.isXcosNoteOpen());
+      renderCopilotUi();
+      return;
     } else if (act === 'xcos-open-options') {
       xcosCall('openOptions');
       return;

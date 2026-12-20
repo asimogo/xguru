@@ -2098,6 +2098,21 @@ b { font-weight: 700; }
 .dark .set-xcos-engine-note { color: #8b98a5; }
 .set-xcos-engine-note.hidden { display: none; }
 .rg-summon .cp-xcos-note { margin-top: 14px; text-align: left; max-width: 420px; }
+/* 「AI 引擎」说明默认折叠为一行；点「发送范围」展开完整说明 */
+.cp-xcos-note.fold { padding: 0; }
+.cp-xn-sum {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; width: 100%; box-sizing: border-box;
+  padding: 7px 10px; margin: 0; border: 0; border-radius: 10px; background: none;
+  font: inherit; color: inherit; line-height: 1.45; text-align: left; cursor: pointer;
+}
+.cp-xcos-note.fold .cp-xn-sum b { display: block; margin: 0; min-width: 0; }
+.cp-xn-more { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--blue); font-weight: 600; white-space: nowrap; }
+.cp-xn-sum:hover .cp-xn-more { text-decoration: underline; }
+.cp-xn-sum:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.cp-xn-chev { display: block; transition: transform .15s ease; }
+.cp-xcos-note.open .cp-xn-chev { transform: rotate(180deg); }
+.cp-xn-body { display: block; padding: 0 10px 8px; }
+.cp-xn-body[hidden] { display: none; }
 .cp-tpl-row.has-coarse { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .cp-tpl-coarse-ic {
   display: inline-flex; align-items: center; justify-content: center; border-radius: 50%;
@@ -2634,6 +2649,28 @@ b { font-weight: 700; }
 .cp-portal-wrap .cp-bubble.positioned {
   transition: top .2s cubic-bezier(.2,.8,.2,1);
 }
+/* 写稿面板高于窗口时：内容在面板内滚动，底部操作按钮固定可见（小精灵、关闭按钮与分身卡在滚动区外） */
+.cp-portal-wrap .cp-bubble:not(.rg-peek) { display: flex; flex-direction: column; max-height: calc(100vh - 72px); }
+.cp-portal-wrap .cp-scroll {
+  flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain;
+  margin: 0 -14px; padding: 0 14px;
+}
+.cp-portal-wrap .cp-slot-main > .cp-foot,
+.cp-portal-wrap .cp-slot-main > .cp-foot-stack {
+  position: sticky; bottom: 0; z-index: 3; background: var(--bg); padding-top: 2px;
+}
+.cp-portal-wrap .cp-slot-main > .cp-foot::before,
+.cp-portal-wrap .cp-slot-main > .cp-foot-stack::before {
+  content: ''; position: absolute; left: 0; right: 0; top: -12px; height: 12px; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--bg));
+}
+.cp-scroll::-webkit-scrollbar { width: 5px; }
+.cp-scroll::-webkit-scrollbar-track { background: transparent; }
+.cp-scroll::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; }
+.cp-scroll.xp-scrolling::-webkit-scrollbar-thumb { background: rgba(83,100,113,.26); }
+.cp-scroll::-webkit-scrollbar-thumb:hover { background: rgba(83,100,113,.42); }
+.wrap.dark .cp-scroll.xp-scrolling::-webkit-scrollbar-thumb { background: rgba(139,152,165,.32); }
+.wrap.dark .cp-scroll::-webkit-scrollbar-thumb:hover { background: rgba(139,152,165,.48); }
 
 @media (max-width: 1080px) {
   .wrap:not(.cp-portal-wrap) .cp-bubble {

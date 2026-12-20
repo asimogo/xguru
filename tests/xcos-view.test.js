@@ -402,7 +402,7 @@ test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式�
   assert.match(view, /XD\.sendScopeText\(eng, kind, extra\)/);
   assert.match(view, /cp\.awaitStart && !bdItems\.length && !cp\.error\) \{\n\s+mainHtml = `\$\{renderCopilotXcosEngineNote\(m, 'breakdown'\)\}/, '拆解开始前显示引擎与发送范围');
   assert.match(view, /data-act="copilot-breakdown-start"/);
-  assert.match(view, /\$\{renderCopilotXcosEngineNote\(m, 'replyGuard', \{ windowHours: winHours, batchLimit \}\)\}\n\s+<button type="button" class="rg-summon-btn" data-act="rg-rescan">/, '巡检开始前显示引擎与发送范围');
+  assert.match(view, /\$\{renderCopilotXcosEngineNote\(m, 'replyGuard', \{ windowHours: winHours, batchLimit \}, \{ full: true \}\)\}\n\s+<button type="button" class="rg-summon-btn" data-act="rg-rescan">/, '巡检开始前显示引擎与发送范围');
   assert.match(view, /function rgProviderBadge\(settings\) \{\n\s+const eng = xcosEngineFor\(settings\);/);
   assert.match(view, /data-act="xcos-open-options"/);
   assert.match(view, /data-xcos-engine-note="1"/, 'XGuru 设置的 AI 引擎处写明改用 X Creator OS');
@@ -410,7 +410,7 @@ test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式�
   assert.equal((view.match(/\$\{scNote\}/g) || []).length, 2, '首次提炼与重新提炼前都显示发送范围');
   assert.match(view, /风格卡提取与爆款公式解读（都由你点击发起）改用扩展设置页「AI 模型」的调用方式：\$\{eng\.label\}；自动巡检与爆款公式自动解读不使用它/);
   assert.match(view, /const confirming = fXcos && !isBusy && Boolean\(ui && ui\.formulaConfirmKey && ui\.formulaConfirmKey === m\.topFormulaKey\);/);
-  assert.match(view, /renderCopilotXcosEngineNote\(m, 'topFormula', \{ count: m\.top\.length, rangeDays: s\.range, article: s\.tab === 'article' \}\)[\s\S]*?data-act="formula-cancel"[\s\S]*?data-act="formula-start"/, '爆款公式解读开始前显示引擎与发送范围');
+  assert.match(view, /renderCopilotXcosEngineNote\(m, 'topFormula', \{ count: m\.top\.length, rangeDays: s\.range, article: s\.tab === 'article' \}, \{ full: true \}\)[\s\S]*?data-act="formula-cancel"[\s\S]*?data-act="formula-start"/, '爆款公式解读开始前显示引擎与发送范围');
   assert.match(view, /p === 'xcos' \? 'X Creator OS'/, '结果标签不把 X Creator OS 的结果标成 Grok');
   assert.match(view, /点选后填入/, '发布按钮关闭时不提示「点选发布」');
 });

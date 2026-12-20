@@ -223,7 +223,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 ```
 用户点「帮我写稿 / 帮我评价」（信息流按钮）或详情面板「用这个角度写稿」（xcosHost.openDraft）
-        │ 只打开写稿面板；view.js 在生成按钮旁显示引擎与发送范围（xcosDraft.sendScopeText）
+        │ 只打开写稿面板；view.js 在生成按钮旁显示引擎与发送范围（xcosDraft.sendScopeText；默认折叠为一行，点开显示）
         │ 用户点「开始写稿 / 换个角度」
         ▼
 main.js generateCopilotDraft → copilot.buildDraftPrompt（上游，不变）→ callCopilotAi
