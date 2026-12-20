@@ -314,6 +314,7 @@
     MAX_EVALUATIONS,
     MAX_DECISIONS,
     FEEDBACK_TAGS,
+    FEEDBACK_TAG_IDS,
     emptyData,
     normalizeData,
     displayHandleOf,

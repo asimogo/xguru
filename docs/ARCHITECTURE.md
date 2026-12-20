@@ -121,8 +121,9 @@
 | `src/core/growth.js` | 内容脚本 / 后台 / Node | 续写与回看（[GROWTH_ENGINE.md](GROWTH_ENGINE.md)）：帖子链接解析、归属核对、写操作 `applyOp`、状态规范化、可比较性、确认候选、AI 协助提示词；纯函数 |
 | `src/content/growth-view.js` | 内容脚本 / Node | 「近期我的爆款」的「续写」按钮与列表下方入口；写稿面板的续篇主页 / 写稿 / 确认 / 回看视图 HTML，全部转义 |
 | `src/content/sequel.js` | 内容脚本 / Node | 续写面板的状态与操作（打开、输入、AI 协助、填入、确认、解除、账号切换、其他标签页写入后的同步）；写入只经后台 `xcos:growth-op` |
+| `src/core/xcos-pack.js` | 设置页 / Node | 账号包与导入（§7.9）：生成账号包（`xcos.account.v1`）；解析账号包、全量备份、旧版决策记录导出与战略导出；逐条校验导入记录（不合格的跳过并计数，链接只留 https 的 x.com / twitter.com）；合并评估缓存、决策记录与已处理状态（不删本机记录）；比较战略；应用设置的恢复计划；纯函数 |
 | `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、徽章注入、面板交互、评估流程（API / ChatGPT 账号 / 手动转交）、决策记录；写稿通道（`aiGenerate`）、粗鄙流（`coarseGenerate`）与「用这个角度写稿」 |
-| `src/options/*` | 扩展设置页 | 账号战略、内容评估、AI 模型、数据与隐私、决策记录 |
+| `src/options/*` | 扩展设置页 | 账号战略、内容评估、AI 模型、数据与隐私、决策记录；账号包导出、导入预览与合并 |
 
 战略引擎的规则见 [STRATEGY_ENGINE.md](STRATEGY_ENGINE.md)。
 
@@ -191,7 +192,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:chatgpt-remember` | 仅设置页 | 设置页保存「记住登录」开关后调用：开关打开且已登录时把当前续期令牌写入 `xcos:chatgptSaved`，关闭时立即删除 |
 | `xcos:chatgpt-ack-welcome` | 仅设置页 | 记录已看过「You’re using your ChatGPT plan」提示 |
 | `xcos:open-options` | 内容脚本 | 打开扩展设置页 |
-| `xcos:growth-op` | 内容脚本 | 续写与回看的唯一写入入口：检查账号名与功能开关（关闭时只接受 `clear`），按存储键排队，读 `xcos:growth:<handle>` 与 `acct:<handle>.posts` 核对帖子归属后执行 `growth.applyOp`，有变化才写入；返回 `{ ok, code, changed, state }` |
+| `xcos:growth-op` | 内容脚本、设置页 | 续写与回看的唯一写入入口：检查账号名与功能开关（关闭时只接受 `clear` 与 `merge`），按存储键排队，读 `xcos:growth:<handle>` 与 `acct:<handle>.posts` 核对帖子归属后执行 `growth.applyOp`，有变化才写入；返回 `{ ok, code, changed, state, counts }`。`merge`（导入，不核对帖子归属，见 §7.9）只接受本扩展页面 |
 
 调用方式为「ChatGPT 账号」时：`xcos:ai-chat` 依次检查已登录（内存中有令牌，或打开了「记住登录」且本机保存了续期令牌）、已授权订阅额度（`chatgpt.tokens.use.direct`）、本次会话未被判定为不符合条件、已选模型、已授权 api.openai.com 与每日预算，然后用 `chatgpt-plan.runResponses` 调用 `POST https://api.openai.com/v1/responses`（Bearer 访问令牌，快过期时先刷新，401 时强制刷新一次再试；内存中没有令牌时用本机保存的续期令牌换取），返回 `channel: 'chatgpt'`；额度用完时返回 `chatgpt_usage_limit` 与 `manageUsageUrl`。`xcos:ai-models` 改为 `GET https://api.openai.com/v1/models`。`xcos:ai-status` 增加 `chatgpt` 对象（是否登录、是否只是记住的登录（`restorable`，查询状态不发网络请求）、「记住登录」开关、是否授权订阅额度、令牌到期时间、是否有进行中的登录、最近错误、所选模型、权限），邮箱只返回给设置页。
 
@@ -219,7 +220,9 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:onboardDismissed` | 内容脚本（`main.js`） | 上游首次引导弹窗的关闭时间；存在时不再弹出（所有账号通用） |
 | `xcos:growth:<handle 小写>` | 后台（`xcos:growth-op`） | 续写与回看：已确认的关联（按续篇 ID）与草稿；不含评论、素材与 AI 回复；进备份，随「清除评估、决策与续写记录」删除。结构见 [GROWTH_ENGINE.md](GROWTH_ENGINE.md) §4 |
 
-上游面板的「清空数据」（`store.clearAll`）只删除不以 `xcos:` 开头的键，上表中的数据全部保留；它们由扩展设置页「数据与隐私」单独导出或清除。
+上游面板的「清空数据」（`store.clearAll`）只删除不以 `xcos:` 开头的键，上表中的数据全部保留；它们由扩展设置页导出、导入或清除（§7.9）。
+
+应用级与账号级：`xcos:config`（AI 模型、X Creator OS 与续写开关、上游高风险功能开关）所有账号共用；`xcos:strategy:*`、`xcos:data:*`、`xcos:growth:*` 按账号分开，一起进账号包。
 
 ### 7.5 内容脚本加载顺序
 
@@ -340,3 +343,38 @@ chrome.runtime.sendMessage('xcos:growth-op') → background.handleGrowthOp
         ▼
 chrome.storage.onChanged → 各标签页的 sequel.js 刷新面板
 ```
+
+### 7.9 账号包与导入
+
+一个账号的账号级数据可以一次导出、一次导入。AI 模型与「数据与隐私」的开关是应用级设置，所有账号共用，不在账号包里。
+
+| 文件 | 格式 | 内容 | 入口 |
+|---|---|---|---|
+| 账号包 `xcos-account-<账号>-<时间>.json` | `xcos.account.v1` | 一个账号的战略（含内容评估设置）、评估缓存、决策记录、已处理状态、续写关联与草稿 | 「账号战略」每张战略卡的「导出账号包」；「决策记录」的「导出账号包」 |
+| 全量备份 `xcos-backup-<时间>.json` | `xcos.backup.v1` | 所有账号的上述数据 + 应用设置（`xcos:config`） | 「数据与隐私」的「导出全量备份」 |
+
+两种文件都不含 API Key、ChatGPT 令牌与登录信息、`xcos:usage`、`xcos:aiCompat` 与上游 XGuru 数据（`acct:*`）。
+
+导入入口：「账号战略」的「导入（账号包 / 备份 / 战略）」与「数据与隐私」的「从备份或账号包导入」，同一流程：
+
+```
+选择文件（≤20MB）→ xcosPack.parseImport
+        │ 识别：账号包 / 全量备份 / 旧版决策记录导出（xcos.data.export.v1）/ 战略导出；其他文件报「无法识别」
+        │ 逐条校验：不合格或重复的记录跳过并计数（预览里提示）；战略经 strategy.validateStrategy
+        ▼
+导入预览（不写入）：逐账号列出文件与本机的战略版本、记录数；战略不同时给「覆盖」选项（默认不勾选）；
+                   全量备份另有「同时恢复应用设置」（默认不勾选），列出变化与会被打开的上游高风险功能
+        │ 「导入所选」
+        ▼
+战略：本机没有 → 按文件保存（保留 id 与版本，评估缓存键仍然对得上）；内容相同 → 不动；
+      不同 → 默认保留本机，勾选覆盖才保存（沿用本机 id，版本 +1）
+记录：store.updateData → xcosPack.mergeData（决策按编号去重；评估同键保留较新的；已处理状态保留较新的；
+      本机记录一条不删；评估缓存仍按 600 条上限淘汰最旧的）
+续写：xcos:growth-op { type: 'merge' } → growth.mergeState（续篇已关联别的原帖时保留本机；会成环的跳过；
+      草稿按 id 补入）
+应用设置（勾选时）：会打开高风险功能先确认；safety.save；「记住登录」保持本机的值
+```
+
+导入是合并，可以重复导入：第二次导入同一文件，所有计数都是 +0。
+
+已知限制：记录合并在设置页按 `xcos:data:<handle>` 排队写入，与 x.com 标签页的写入不在同一个队列；两边恰好同时读写同一个账号时，后写的一方会覆盖先写的那次改动（与原有的设置页写入相同）。被覆盖的是导入的记录时，再导入一次即可补上；被覆盖的是 x.com 上同一时刻的改动（例如刚记下的一条决策）时，那条改动会丢失。建议导入时不要同时在 x.com 上操作同一个账号。续写记录经后台排队写入，没有这个问题。

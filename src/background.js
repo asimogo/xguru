@@ -1030,7 +1030,8 @@
     const handle = Growth.hk(msg && msg.handle);
     if (!/^[a-z0-9_]{1,15}$/.test(handle)) return { ok: false, code: 'bad_handle' };
     const op = msg && msg.op && typeof msg.op === 'object' ? msg.op : {};
-    if (op.type !== 'clear' && !Growth.featureOn(await readSafetyConfig(area))) return { ok: false, code: 'disabled' };
+    // 功能关闭时只接受清除与导入（设置页的数据管理操作），页面上的写入一律拒绝
+    if (op.type !== 'clear' && op.type !== 'merge' && !Growth.featureOn(await readSafetyConfig(area))) return { ok: false, code: 'disabled' };
     const key = Growth.storageKey(handle);
     return growthQueued(key, async () => {
       const acctKey = `acct:${handle}`;
@@ -1041,7 +1042,7 @@
       const now = typeof d.now === 'function' ? d.now() : Date.now();
       const res = Growth.applyOp(r[key], op, { handle, posts, now });
       if (res.ok && res.changed) await area.set({ [key]: res.state });
-      return { ok: res.ok, code: res.code || '', changed: !!res.changed, state: res.state, draftId: res.draftId || '' };
+      return { ok: res.ok, code: res.code || '', changed: !!res.changed, state: res.state, draftId: res.draftId || '', counts: res.counts || null };
     });
   }
 
@@ -1106,6 +1107,11 @@
       const rt = d.runtime || (typeof chrome !== 'undefined' && chrome.runtime);
       if (!isTrustedXcosSender(sender, rt)) {
         sendResponse({ ok: false, code: 'untrusted_sender', error: '拒绝来自未知来源的请求' });
+        return false;
+      }
+      // 导入不核对帖子归属（恢复的关联可能早于本机同步），只接受扩展设置页
+      if (msg.op && msg.op.type === 'merge' && !isExtensionPageSender(sender, rt)) {
+        sendResponse({ ok: false, code: 'untrusted_sender', error: '导入只能在扩展设置页进行' });
         return false;
       }
       handleGrowthOp(msg, d).then(sendResponse, (err) => sendResponse({ ok: false, code: 'error', error: (err && err.message) || '续写记录保存失败' }));

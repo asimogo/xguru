@@ -614,6 +614,7 @@
     createEmptyStrategy,
     validateStrategy,
     prepareForSave,
+    fingerprint,
     copyStrategy,
     exportStrategies,
     importStrategies,

@@ -334,6 +334,40 @@
     return st;
   }
 
+  /**
+   * 导入：把另一份续写记录并入本机，不删除本机的任何记录。
+   * 关联：续篇在本机已有关联时保留本机的（不改绑，记为冲突）；并入后会成环的跳过。草稿：本机没有的才加入。
+   * 返回 { state, counts: { links, drafts, conflicts, skipped } }。
+   */
+  function mergeState(localRaw, incomingRaw, handle) {
+    const st = normalizeState(localRaw, handle);
+    const inc = normalizeState(incomingRaw, handle);
+    const counts = { links: 0, drafts: 0, conflicts: 0, skipped: 0 };
+    const incLinks = Object.values(inc.links).sort((a, b) => (a.confirmedAt - b.confirmedAt) || (a.childId < b.childId ? -1 : 1));
+    for (const l of incLinks) {
+      const cur = st.links[l.childId];
+      if (cur) {
+        if (cur.parentId !== l.parentId) counts.conflicts++;
+        continue;
+      }
+      if (ancestors(st.links, l.parentId).has(l.childId)) {
+        counts.skipped++;
+        continue;
+      }
+      st.links[l.childId] = l;
+      counts.links++;
+    }
+    for (const d of Object.values(inc.drafts)) {
+      if (st.drafts[d.id]) continue;
+      st.drafts[d.id] = d;
+      counts.drafts++;
+    }
+    // 再规范化一次：套用条数上限
+    const out = normalizeState(st, handle);
+    out.updatedAt = st.updatedAt;
+    return { state: out, counts };
+  }
+
   /* ---------- 写入（只在后台串行执行） ---------- */
 
   function postMap(posts) {
@@ -364,6 +398,7 @@
    *      同一对重复确认不新增；续篇已关联到别的原帖时拒绝（先解除，不静默改绑）；拒绝自连与成环
    *  - unlink { childId, parentId }：只解除与界面上看到的一致的那条关联
    *  - clear {}：清除该账号的续写记录
+   *  - merge { state }：导入另一份续写记录（mergeState；不删本机记录、不改绑）
    */
   function applyOp(raw, op, ctx) {
     const c = ctx || {};
@@ -474,6 +509,13 @@
 
     if (o.type === 'clear') {
       return done(emptyState(c.handle), now);
+    }
+
+    if (o.type === 'merge') {
+      if (!o.state || typeof o.state !== 'object') return fail(st, 'bad_op');
+      const m = mergeState(st, o.state, c.handle);
+      if (!m.counts.links && !m.counts.drafts) return { ok: true, state: st, changed: false, counts: m.counts };
+      return done(m.state, now, { counts: m.counts });
     }
 
     return fail(st, 'bad_op');
@@ -669,6 +711,7 @@
     SOURCES,
     hk,
     storageKey,
+    mergeState,
     validId,
     validDraftId,
     valueType,

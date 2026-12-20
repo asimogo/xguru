@@ -2,6 +2,8 @@
  * X Creator OS 扩展设置页（运行在扩展自身源，不在 x.com 页面内）。
  * 所有界面用 DOM API 构建，用户数据一律通过 textContent / value 写入，不拼接 HTML。
  * 分区：账号战略、内容评估、AI 模型、数据与隐私、决策记录。
+ * 应用级（所有账号共用）：AI 模型、数据与隐私里的开关；账号级：战略（含内容评估设置）、评估缓存、决策记录、续写记录，
+ * 可按账号一次导出为账号包、一次导入（xcos-pack.js）。
  */
 (function () {
   'use strict';
@@ -12,6 +14,7 @@
   const CJ = XP.contentJudge;
   const DL = XP.decisionLog;
   const XS = XP.xcosStore;
+  const Pack = XP.xcosPack;
   const Plan = XP.chatgptPlan;
   const store = XS && typeof chrome !== 'undefined' && chrome.storage ? XS.createStore(chrome.storage.local) : null;
 
@@ -29,6 +32,7 @@
     chatgptModels: null, // { at, models: [{ id, name }] }，ChatGPT 账号可用的模型，只在本页内存中保留
     callbackUrl: '', // 手动粘贴的登录回调网址（只在本页内存中）
     logHandle: '',
+    importPreview: null, // 导入预览：{ kind, exportedAt, rows, plan, restoreConfig, errors, warnings, busy }
   };
 
   /* ---------- DOM 工具 ---------- */
@@ -84,13 +88,14 @@
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 
-  function pickFile(accept) {
+  function pickFile(accept, maxBytes) {
+    const limit = Number(maxBytes) > 0 ? Number(maxBytes) : 2 * 1024 * 1024;
     return new Promise((resolve) => {
       const input = h('input', { type: 'file', accept: accept || 'application/json,.json' });
       input.addEventListener('change', () => {
         const f = input.files && input.files[0];
         if (!f) { resolve(null); return; }
-        if (f.size > 2 * 1024 * 1024) { setStatus('文件过大（上限 2MB）', true); resolve(null); return; }
+        if (f.size > limit) { setStatus(`文件过大（上限 ${Math.round(limit / 1024 / 1024)}MB）`, true); resolve(null); return; }
         f.text().then(resolve, () => resolve(null));
       });
       input.click();
@@ -115,6 +120,7 @@
     if (!m) return null;
     const nodes = [];
     if (m.ok) nodes.push(h('div', { class: 'notice ok', text: m.ok }));
+    for (const t of m.okList || []) nodes.push(h('div', { class: 'notice ok', text: t }));
     for (const e of m.errors || []) nodes.push(h('div', { class: 'notice err-notice', text: `错误：${e}` }));
     for (const w of m.warnings || []) nodes.push(h('div', { class: 'notice', text: `提示：${w}` }));
     return h('div', {}, nodes);
@@ -357,22 +363,194 @@
     render();
   }
 
-  async function importFromFile() {
-    const text = await pickFile();
+  /* ---------- 账号包与导入（xcos-pack.js） ---------- */
+
+  async function readRaw(keys) {
+    return (await chrome.storage.local.get(keys)) || {};
+  }
+
+  /** 导出一个账号的全部账号级数据：战略（含内容评估设置）、评估缓存、决策记录与续写记录 */
+  async function exportAccountPack(key, display) {
+    try {
+      const k = ST.handleKey(key);
+      const raw = await readRaw([XS.DATA_PREFIX + k, XS.GROWTH_PREFIX + k]);
+      const strategy = await store.loadStrategy(k);
+      const pack = Pack.buildAccountPack({ handle: display || k, strategy, data: raw[XS.DATA_PREFIX + k], growth: raw[XS.GROWTH_PREFIX + k] });
+      download(Pack.fileName(pack.account, stamp()), JSON.stringify(pack, null, 2));
+      setStatus(`已导出 @${pack.account} 的账号包（不含 AI 设置与 API Key）`);
+    } catch (e) {
+      setStatus(`导出失败：${(e && e.message) || e}`, true);
+    }
+  }
+
+  /** 选文件 → 校验 → 显示预览；确认前不写入任何数据 */
+  async function startImport() {
+    const text = await pickFile('application/json,.json', Pack.MAX_FILE_BYTES);
     if (text === null) return;
-    const res = ST.importStrategies(text);
-    let saved = 0;
-    for (const item of res.items) {
-      const k = ST.handleKey(item.accountHandle);
-      if (state.strategies.some((s) => ST.handleKey(s.accountHandle) === k) && !window.confirm(`@${item.accountHandle} 已有战略配置，确定覆盖？`)) continue;
-      const r = await store.saveStrategy(item);
-      if (r.ok) saved++;
-      else res.errors.push(...r.errors.map((e) => `@${item.accountHandle}：${e}`));
+    const parsed = Pack.parseImport(text);
+    if (!parsed.ok) {
+      state.importPreview = null;
+      state.messages = { errors: parsed.errors, warnings: parsed.warnings };
+      setStatus('没有可以导入的内容', true);
+      render();
+      return;
+    }
+    const keys = parsed.accounts.map((a) => a.key);
+    const raw = keys.length ? await readRaw(keys.flatMap((k) => [XS.DATA_PREFIX + k, XS.GROWTH_PREFIX + k])) : {};
+    const rows = parsed.accounts.map((entry) => {
+      const local = state.strategies.find((x) => ST.handleKey(x.accountHandle) === entry.key) || null;
+      const data = DL.normalizeData(raw[XS.DATA_PREFIX + entry.key], entry.key);
+      const g = raw[XS.GROWTH_PREFIX + entry.key];
+      return {
+        entry,
+        include: true,
+        relation: Pack.strategyRelation(local, entry.strategy),
+        overwrite: false,
+        localVersion: local ? local.version : null,
+        local: {
+          decisions: data.decisions.length,
+          evaluations: Object.keys(data.evaluations).length,
+          links: g && g.links && typeof g.links === 'object' ? Object.keys(g.links).length : 0,
+        },
+      };
+    });
+    state.importPreview = {
+      kind: parsed.kind,
+      exportedAt: parsed.exportedAt,
+      rows,
+      plan: parsed.config ? Pack.configPlan(state.config, parsed.config) : null,
+      restoreConfig: false,
+      errors: parsed.errors,
+      warnings: parsed.warnings,
+      busy: false,
+    };
+    state.messages = null;
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  const hasData = (d) => Boolean(d && (Object.keys(d.evaluations).length || d.decisions.length || Object.keys(d.handled).length));
+
+  /** 按预览中的选择写入：战略、评估与决策（合并）、续写记录（经后台合并）、应用设置（可选） */
+  async function applyImport() {
+    const pv = state.importPreview;
+    if (!pv || pv.busy) return;
+    const rows = pv.rows.filter((r) => r.include);
+    const withConfig = Boolean(pv.plan && pv.restoreConfig);
+    if (!rows.length && !withConfig) {
+      setStatus('没有选择要导入的内容', true);
+      return;
+    }
+    if (withConfig && pv.plan.turnsOn.length && !window.confirm(`恢复应用设置会打开以下上游高风险功能：\n\n${pv.plan.turnsOn.join('\n')}\n\n确定恢复？`)) return;
+    pv.busy = true;
+    render();
+    const okList = [];
+    const errors = [];
+    for (const r of rows) {
+      const e = r.entry;
+      const parts = [];
+      try {
+        if (e.strategy) {
+          if (r.relation === 'none' || (r.relation === 'differs' && r.overwrite)) {
+            const res = await store.saveStrategy(e.strategy);
+            if (res.ok) parts.push(`${r.relation === 'none' ? '战略已导入' : '战略已覆盖'}（v${res.value.version}）`);
+            else errors.push(`@${e.display} 的战略：${res.errors.join('；')}`);
+          } else {
+            parts.push(r.relation === 'same' ? '战略与本机相同' : '保留本机战略');
+          }
+        }
+        if (hasData(e.data)) {
+          let c = null;
+          await store.updateData(e.display, (local) => {
+            const m = Pack.mergeData(local, e.data, e.display);
+            c = m.counts;
+            return m.data;
+          });
+          parts.push(`决策 +${c.decisions} 条、评估 +${c.evaluations} 条${c.evaluationsUpdated ? `（更新 ${c.evaluationsUpdated} 条）` : ''}`);
+        }
+        if (e.growth && (Object.keys(e.growth.links).length || Object.keys(e.growth.drafts).length)) {
+          const res = await sendMessage({ type: 'xcos:growth-op', handle: e.key, op: { type: 'merge', state: e.growth } });
+          if (res && res.ok) {
+            const c = res.counts || { links: 0, drafts: 0, conflicts: 0, skipped: 0 };
+            parts.push(`续写关联 +${c.links} 条、草稿 +${c.drafts} 份${c.conflicts ? `（${c.conflicts} 条与本机的关联冲突，保留本机）` : ''}${c.skipped ? `（${c.skipped} 条会形成循环，已跳过）` : ''}`);
+          } else {
+            errors.push(`@${e.display} 的续写记录：${(res && (res.error || res.code)) || '导入失败'}`);
+          }
+        }
+        okList.push(`@${e.display}：${parts.join('；') || '没有需要写入的内容'}`);
+      } catch (err) {
+        errors.push(`@${e.display}：${(err && err.message) || err}`);
+      }
+    }
+    if (withConfig) {
+      try {
+        state.config = await Safety.save(pv.plan.next);
+        okList.push('应用设置已恢复。API Key 与 ChatGPT 登录不在备份里：请在「AI 模型」重新填写 Key 并点「保存并授权」，或重新登录 ChatGPT。');
+      } catch (err) {
+        errors.push(`应用设置：${(err && err.message) || err}`);
+      }
     }
     await reloadStrategies();
-    state.messages = { ok: saved ? `已导入 ${saved} 个账号战略` : '', errors: res.errors, warnings: res.warnings };
-    setStatus(saved ? `已导入 ${saved} 个账号战略` : '没有导入任何战略', !saved);
+    state.importPreview = null;
+    state.messages = { ok: '导入完成（合并：本机原有的记录没有删除）', okList, errors, warnings: pv.warnings };
+    setStatus(errors.length ? '导入完成，部分内容失败' : '导入完成', errors.length > 0);
     render();
+  }
+
+  function importPreviewBlock() {
+    const pv = state.importPreview;
+    if (!pv) return null;
+    const KIND = { account: '账号包', backup: '全量备份', data: '决策记录导出（旧版）', strategy: '战略导出' };
+    const rows = pv.rows.map((r) => {
+      const e = r.entry;
+      const c = Pack.entryCounts(e);
+      const lines = [];
+      if (e.strategy) lines.push(`战略 v${c.strategyVersion}（本机：${r.localVersion ? `v${r.localVersion}` : '没有'}${r.relation === 'same' ? '，内容相同' : ''}）`);
+      if (hasData(e.data)) lines.push(`决策 ${c.decisions} 条、评估缓存 ${c.evaluations} 条（本机：决策 ${r.local.decisions} 条、评估 ${r.local.evaluations} 条）`);
+      if (e.growth) lines.push(`续写关联 ${c.links} 条、草稿 ${c.drafts} 份（本机关联 ${r.local.links} 条）`);
+      const pick = h('input', { type: 'checkbox', checked: r.include, disabled: pv.busy, 'aria-label': `导入 @${e.display}` });
+      pick.addEventListener('change', () => { r.include = pick.checked; render(); });
+      let over = null;
+      if (r.relation === 'differs') {
+        const box = h('input', { type: 'checkbox', checked: r.overwrite, disabled: pv.busy || !r.include });
+        box.addEventListener('change', () => { r.overwrite = box.checked; });
+        over = h('label', { class: 'inline' }, [box, ` 用文件中的战略覆盖本机的 v${r.localVersion}（不勾选则保留本机战略，只合并记录）`]);
+      }
+      return h('div', { class: 'row' }, [
+        pick,
+        h('div', { class: 'info' }, [
+          h('div', { class: 'title', text: `@${e.display}` }),
+          ...lines.map((t) => h('div', { class: 'desc', text: t })),
+          over,
+        ]),
+      ]);
+    });
+    let configBlock = null;
+    if (pv.plan) {
+      const box = h('input', { type: 'checkbox', checked: pv.restoreConfig, disabled: pv.busy });
+      box.addEventListener('change', () => { pv.restoreConfig = box.checked; });
+      configBlock = h('div', { class: 'row' }, [
+        box,
+        h('div', { class: 'info' }, [
+          h('div', { class: 'title', text: '同时恢复应用设置（所有账号共用）' }),
+          h('div', { class: 'desc', text: '包括 AI 模型与各项开关；不含 API Key、ChatGPT 登录与「记住登录」。' }),
+          ...(pv.plan.changes.length ? pv.plan.changes.map((t) => h('div', { class: 'desc', text: `· ${t}` })) : [h('div', { class: 'desc', text: '与本机设置相同。' })]),
+          pv.plan.turnsOn.length ? h('div', { class: 'notice err-notice', text: `会打开上游高风险功能：${pv.plan.turnsOn.join('、')}` }) : null,
+        ]),
+      ]);
+    }
+    return h('section', { class: 'card' }, [
+      h('h2', { text: `导入预览 · ${KIND[pv.kind] || '文件'}` }),
+      h('p', { class: 'hint', text: `${Date.parse(pv.exportedAt) ? `导出时间 ${fmtTime(Date.parse(pv.exportedAt))}。` : ''}导入是合并：决策按记录编号去重，评估缓存保留较新的，续写关联与本机冲突时保留本机；本机原有的记录不会被删除。确认前不会写入任何数据。` }),
+      ...(pv.errors || []).map((t) => h('div', { class: 'notice err-notice', text: `错误：${t}` })),
+      ...(pv.warnings || []).map((t) => h('div', { class: 'notice', text: `提示：${t}` })),
+      h('div', {}, rows),
+      configBlock,
+      h('div', { class: 'btns' }, [
+        h('button', { type: 'button', class: 'btn pri', text: pv.busy ? '正在导入…' : '导入所选', disabled: pv.busy, onclick: applyImport }),
+        h('button', { type: 'button', class: 'btn', text: '取消', disabled: pv.busy, onclick: () => { state.importPreview = null; render(); } }),
+      ]),
+    ]);
   }
 
   async function copyTo(s) {
@@ -413,7 +591,7 @@
         h('div', { class: 'btns tight' }, [
           h('button', { type: 'button', class: 'btn', text: '编辑', onclick: () => { state.draft = JSON.parse(JSON.stringify(s)); state.draftIsNew = false; state.messages = null; render(); } }),
           h('button', { type: 'button', class: 'btn', text: '复制到…', onclick: () => copyTo(s) }),
-          h('button', { type: 'button', class: 'btn', text: '导出', onclick: () => download(`xcos-strategy-${s.accountHandle}-${stamp()}.json`, ST.exportStrategies([s])) }),
+          h('button', { type: 'button', class: 'btn', text: '导出账号包', title: '战略（含内容评估设置）、评估缓存、决策记录与续写记录，一个文件', onclick: () => exportAccountPack(s.accountHandle, s.accountHandle) }),
           h('button', { type: 'button', class: 'btn danger', text: '删除', onclick: () => removeStrategy(s) }),
         ]),
       ]);
@@ -423,14 +601,14 @@
       messagesBlock(),
       h('section', { class: 'card' }, [
         h('h2', { text: '账号战略' }),
-        h('p', { class: 'hint', text: '每个 X 账号一份独立战略，按当前登录的账号自动切换。不同账号的战略、评估缓存与决策记录互不混用。' }),
+        h('p', { class: 'hint', text: '每个 X 账号一份独立战略，按当前登录的账号自动切换。不同账号的战略、评估缓存与决策记录互不混用。「导出账号包」把一个账号的战略（含内容评估设置）、评估缓存、决策记录与续写记录存成一个文件；「导入」接受账号包、全量备份与战略文件，先预览再合并。AI 模型与「数据与隐私」里的开关是所有账号共用的，不在账号包里。' }),
         state.strategies.length ? h('div', {}, rows) : h('div', { class: 'notice', text: '还没有任何账号战略。没有战略时，X 页面上的徽章只显示「战略 未配置」。' }),
         noExcluded.length ? h('div', { class: 'notice', text: `${noExcluded.join('、')} 尚未设置「禁止参与的领域」：初筛不会因领域直接降级。任务书未给出该清单，请按需补充。` }) : null,
         h('div', { class: 'btns' }, [
           h('button', { type: 'button', class: 'btn pri', text: '从觀筑先生预设创建', onclick: createFromPreset }),
           h('button', { type: 'button', class: 'btn', text: '新建空白战略', onclick: () => { state.draft = ST.createEmptyStrategy(''); state.draftIsNew = true; state.messages = null; render(); } }),
-          h('button', { type: 'button', class: 'btn', text: '导入 JSON', onclick: importFromFile }),
-          h('button', { type: 'button', class: 'btn', text: '导出全部', disabled: !state.strategies.length, onclick: () => download(`xcos-strategies-${stamp()}.json`, ST.exportStrategies(state.strategies)) }),
+          h('button', { type: 'button', class: 'btn', text: '导入（账号包 / 备份 / 战略）', onclick: startImport }),
+          h('button', { type: 'button', class: 'btn', text: '导出全部战略', title: '只含战略，便于在账号之间复用；要带上记录请用「导出账号包」或「数据与隐私」里的全量备份', disabled: !state.strategies.length, onclick: () => download(`xcos-strategies-${stamp()}.json`, ST.exportStrategies(state.strategies)) }),
         ]),
       ]),
     ];
@@ -1044,7 +1222,7 @@
     return [
       h('section', { class: 'card' }, [
         h('h2', { text: 'AI 模型' }),
-        h('p', { class: 'hint', text: '三种调用方式：用你自己的 OpenAI 兼容 API（自带 Key）；用 ChatGPT 账号登录，使用 ChatGPT 套餐的额度；或手动转交到 ChatGPT 等聊天工具。本插件不内置任何模型、价格或可用性信息；X Creator OS 的新功能不使用 X Grok，也不连接 XGuru Pro。' }),
+        h('p', { class: 'hint', text: '所有账号共用这一套 AI 设置。三种调用方式：用你自己的 OpenAI 兼容 API（自带 Key）；用 ChatGPT 账号登录，使用 ChatGPT 套餐的额度；或手动转交到 ChatGPT 等聊天工具。本插件不内置任何模型、价格或可用性信息；X Creator OS 的新功能不使用 X Grok，也不连接 XGuru Pro。' }),
         h('div', { class: 'row' }, [
           h('div', { class: 'info' }, [
             h('div', { class: 'title', text: 'AI 辅助功能总开关' }),
@@ -1164,7 +1342,7 @@
     async function onBackup() {
       const backup = await store.exportBackup();
       download(`xcos-backup-${stamp()}.json`, JSON.stringify(backup, null, 2));
-      setStatus('已导出本地备份（不含 API Key）');
+      setStatus('已导出全量备份（不含 API Key 与登录信息）');
     }
 
     async function onClear(scope) {
@@ -1179,8 +1357,10 @@
     }
 
     return [
+      messagesBlock(),
       h('section', { class: 'card' }, [
         h('h2', { text: 'X Creator OS' }),
+        h('p', { class: 'hint', text: '本页的开关对所有账号生效。' }),
         h('div', { class: 'row' }, [
           h('div', { class: 'info' }, [
             h('div', { class: 'title', text: '在 X 页面显示战略徽章与详情面板' }),
@@ -1212,9 +1392,10 @@
           }),
         ]),
         h('h3', { text: '本地数据' }),
-        h('p', { class: 'hint', text: '所有数据只保存在本机 chrome.storage.local；本插件没有遥测，不上传运营数据。' }),
+        h('p', { class: 'hint', text: '所有数据只保存在本机 chrome.storage.local；本插件没有遥测，不上传运营数据。全量备份包含所有账号的账号级数据与应用设置（不含 API Key 与登录信息），可在新电脑上一次导入；只要一个账号时，在「账号战略」或「决策记录」导出账号包。' }),
         h('div', { class: 'btns' }, [
-          h('button', { type: 'button', class: 'btn', text: '导出备份（JSON）', onclick: onBackup }),
+          h('button', { type: 'button', class: 'btn', text: '导出全量备份（JSON）', onclick: onBackup }),
+          h('button', { type: 'button', class: 'btn', text: '从备份或账号包导入', onclick: startImport }),
           h('button', { type: 'button', class: 'btn danger', text: '清除评估、决策与续写记录', onclick: () => onClear('data') }),
           h('button', { type: 'button', class: 'btn danger', text: '清除全部 X Creator OS 数据', onclick: () => onClear('all') }),
         ]),
@@ -1250,7 +1431,6 @@
     }
     if (!state.logHandle || !list.includes(state.logHandle)) state.logHandle = list[0];
     const data = await store.loadData(state.logHandle);
-    const strategy = await store.loadStrategy(state.logHandle);
     const sum = DL.summarize(data);
     const pct = (v) => (v === null ? '—（样本不足）' : `${Math.round(v * 100)}%`);
     const tagLabels = Object.fromEntries(DL.FEEDBACK_TAGS.map((t) => [t.id, t.label]));
@@ -1269,7 +1449,7 @@
     ]));
     container.appendChild(h('p', { class: 'hint', text: '采用比例与准确率只反映你的人工反馈，不代表实际运营效果；账号整体数据变化无法归因到单条回复或单次建议。' }));
     container.appendChild(h('div', { class: 'btns' }, [
-      h('button', { type: 'button', class: 'btn', text: '导出 JSON（含战略与评估）', onclick: () => download(`xcos-decisions-${display(state.logHandle)}-${stamp()}.json`, JSON.stringify(DL.exportData(data, strategy), null, 2)) }),
+      h('button', { type: 'button', class: 'btn', text: '导出账号包', title: '战略（含内容评估设置）、评估缓存、决策记录与续写记录，一个文件', onclick: () => exportAccountPack(state.logHandle, display(state.logHandle)) }),
       h('button', { type: 'button', class: 'btn', text: '导出决策 CSV', disabled: !data.decisions.length, onclick: () => download(`xcos-decisions-${display(state.logHandle)}-${stamp()}.csv`, DL.decisionsToCsv(data.decisions), 'text/csv;charset=utf-8') }),
     ]));
     const recent = data.decisions.slice(-30).reverse();
@@ -1330,6 +1510,8 @@
     const main = document.getElementById('main');
     main.textContent = '';
     const sec = SECTIONS.find((s) => s.id === state.section) || SECTIONS[0];
+    const preview = importPreviewBlock();
+    if (preview) main.appendChild(preview);
     const out = sec.render();
     for (const node of [].concat(out)) if (node) main.appendChild(node);
   }
