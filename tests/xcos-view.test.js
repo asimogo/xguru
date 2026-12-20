@@ -102,6 +102,10 @@ test('面板：三种来源分开标注；AI 文本全部转义；未知指标�
   assert.ok(html.includes('按建议：优先回复'));
   assert.ok(html.includes('标记误判'));
   assert.ok(html.includes('不会在 X 上执行任何操作'));
+  assert.ok(html.includes('data-act="draft-angle" data-idx="0"'), '原创角度可打开写稿面板');
+  assert.ok(html.includes('data-act="copy-angle" data-idx="0"'));
+  assert.match(html, /用这个角度写稿/);
+  assert.match(html, /点「开始写稿」后才会调用 AI/);
 });
 
 test('面板：未评估时显示分析按钮与数据发送范围；AI 未就绪时引导设置；失败时显示原因', () => {
@@ -184,6 +188,8 @@ test('manifest 与设置页：脚本顺序、最小权限、设置页无内联�
   assert.ok(idx('src/core/content-judge.js') < idx('src/core/decision-log.js'));
   assert.ok(idx('src/core/decision-log.js') < idx('src/core/xcos-store.js'));
   assert.ok(idx('src/content/main.js') < idx('src/content/creator-os.js'), 'creator-os 在 main.js 之后加载');
+  assert.ok(idx('src/core/strategy.js') < idx('src/core/xcos-draft.js'), 'xcos-draft 依赖 strategy');
+  assert.ok(idx('src/core/xcos-draft.js') >= 0 && idx('src/core/xcos-draft.js') < idx('src/content/view.js') && idx('src/core/xcos-draft.js') < idx('src/content/main.js'), 'xcos-draft 在 view.js / main.js 之前加载');
   assert.equal(js[js.length - 1], 'src/content/creator-os.js');
   assert.deepEqual(manifest.permissions, ['storage']);
   assert.deepEqual(manifest.host_permissions, ['https://x.com/*', 'https://twitter.com/*', 'https://xguru.org/*']);
@@ -312,4 +318,44 @@ test('扩展重新加载后：面板只提示刷新页面；页内控制器停�
   assert.match(src, /function wantsTargets\(\) \{\s*return extensionAlive\(\) &&/);
   assert.match(src, /act === 'reload-page'[\s\S]{0,40}location\.reload\(\)/);
   assert.match(src, /st\.code === 'context_invalidated'/);
+});
+
+test('帮我写稿：上游引擎被关闭时改走 X Creator OS 网关，只在用户点击生成时调用，不自动填入或发布', () => {
+  const main = read('src', 'content', 'main.js');
+  assert.match(main, /xcosDraft: XD \} = window\.XP;/);
+  assert.match(main, /sharedAiBrain\.registerProvider\('xcos', \{[\s\S]*?xcosCall\('aiGenerate', prompt, o\)/);
+  const route = main.slice(main.indexOf('function callDraftAi('), main.indexOf('function cacheCurrentCopilotDraft('));
+  assert.match(route, /XD\.currentEngine\(settings, SAFE\)/);
+  assert.match(route, /providerId: 'xcos'/);
+  // 只用于写稿：其他上游 AI 功能（拆解、回复守卫、风格卡、爆款公式）不改道
+  assert.equal((main.match(/callDraftAi\(/g) || []).length, 2, '定义 1 处 + generateCopilotDraft 调用 1 处');
+  const gen = main.slice(main.indexOf('async function generateCopilotDraft('), main.indexOf("window.addEventListener('message'"));
+  assert.match(gen, /await callDraftAi\(prompt,/);
+  // 「用这个角度写稿」只打开面板并预填思路，不生成、不填入、不发布
+  assert.match(main, /openDraft: \(src, o\) => openDraftFromXcos\(src, o\)/);
+  const open = main.slice(main.indexOf('function openDraftFromXcos('), main.indexOf('/* X Creator OS：上游首次引导弹窗'));
+  assert.match(open, /openCopilotForSource\(source,/);
+  assert.match(open, /noContextFetch: true/, 'X Creator OS 入口不为原帖上下文重放 TweetDetail');
+  assert.match(main, /if \(!src\.id \|\| isRateLimited\(\) \|\| cp\.noContextFetch\) \{/);
+  assert.ok(!/generateCopilotDraft|copilot-fill|copilot-publish|fillCopilot|\.click\(\)/.test(open), '打开面板时不生成、不填入、不发布');
+  assert.match(main, /act === 'xcos-open-options'\) \{\n\s+xcosCall\('openOptions'\);/);
+  assert.match(main, /const autoPublish = act === 'copilot-publish' && safetyAllows\('autoPublishClick'\);/, '发布按钮仍受安全开关控制（默认关闭）');
+
+  const cos = read('src', 'content', 'creator-os.js');
+  const gen2 = cos.slice(cos.indexOf('async function aiGenerate('), cos.indexOf('function draftFromAngle('));
+  assert.match(gen2, /XD\.buildMessages\(prompt, \{ handle, strategy \}\)/);
+  assert.match(gen2, /type: 'xcos:ai-chat', requestId: makeRequestId\(\), messages, json: false, maxTokens: XD\.MAX_TOKENS/);
+  assert.match(gen2, /if \(!enabled\(\)\)/);
+  assert.match(gen2, /ready\.mode === 'manual'/, '手动转交模式不发请求，给出明确提示');
+  const dfa = cos.slice(cos.indexOf('function draftFromAngle('), cos.indexOf('function cancel('));
+  assert.match(dfa, /h\.openDraft\(src, o\)/);
+  assert.match(cos, /act === 'draft-angle'\) draftFromAngle\(id, Number\(btn\.dataset\.idx\)\)/);
+  assert.match(cos, /aiGenerate,\n\s+openOptions: \(\) => sendMessage\(\{ type: 'xcos:open-options' \}\)/);
+
+  const view = read('src', 'content', 'view.js');
+  assert.match(view, /\$\{renderCopilotXcosEngineNote\(m, isReplyMode\)\}\$\{footHtml\}/, '引擎与发送范围显示在生成按钮旁');
+  assert.match(view, /XD\.sendScopeText\(eng, isReplyMode \? 'reply' : 'post'\)/);
+  assert.match(view, /data-act="xcos-open-options"/);
+  assert.match(view, /data-xcos-engine-note="1"/, 'XGuru 设置的 AI 引擎处写明改用 X Creator OS');
+  assert.match(view, /点选后填入/, '发布按钮关闭时不提示「点选发布」');
 });

@@ -154,7 +154,10 @@
     return `<ol class="angles">${angles.map((a, idx) => `<li>
       <div class="a-t">${esc(a.title)}${a.format ? `<span class="pill">${esc(fmt[a.format] || a.format)}</span>` : ''}</div>
       <div class="a-g">${esc(a.infoGain)}</div>
-      <button type="button" class="lnk" data-act="copy-angle" data-idx="${idx}">复制角度</button>
+      <div class="a-acts">
+        <button type="button" class="lnk" data-act="draft-angle" data-idx="${idx}" title="打开「帮我写稿」面板并预填这个角度；点「开始写稿」后才会调用 AI，草稿只在你点「填入」时写进编辑器">用这个角度写稿</button>
+        <button type="button" class="lnk" data-act="copy-angle" data-idx="${idx}">复制角度</button>
+      </div>
     </li>`).join('')}</ol>`;
   }
 
@@ -445,6 +448,7 @@
     .btn:hover { background: var(--soft); }
     .btn.pri { background: var(--pri); border-color: var(--pri); color: #fff; }
     .btn:disabled { opacity: .5; cursor: default; }
+    .a-acts { display: flex; gap: 14px; margin-top: 2px; }
     .lnk { border: 0; background: transparent; color: var(--pri); padding: 0; font: inherit; font-size: 12px; cursor: pointer; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }

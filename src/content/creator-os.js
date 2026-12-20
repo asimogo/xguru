@@ -18,6 +18,7 @@
   const R = XP.radar;
   const C = XP.copilot;
   const SAFE = XP.safety;
+  const XD = XP.xcosDraft;
   if (!TM || !ST || !CJ || !DL || !XS || !XV || !SAFE || typeof chrome === 'undefined' || !chrome.storage) return;
 
   const store = XS.createStore(chrome.storage.local);
@@ -626,6 +627,43 @@
     if (panel && panel.tweetId === tweetId) renderPanel();
   }
 
+  /* ---------- 写稿（上游写稿面板经 main.js 注册的 'xcos' 引擎调用；只在用户点「开始写稿 / 换个角度」时触发） ---------- */
+
+  async function aiGenerate(prompt) {
+    if (!extensionAlive()) return staleResult();
+    if (!enabled()) return { ok: false, code: 'disabled', error: 'X Creator OS 已关闭，写稿无法使用它的 AI 设置。可在扩展设置页打开总开关，或在 XGuru 设置里改用「自定义 API」。' };
+    const ready = aiReadiness(await refreshAiStatus(true));
+    if (!ready.ready) return { ok: false, code: ready.stale ? 'context_invalidated' : 'not_ready', error: ready.reason };
+    if (ready.mode === 'manual') return { ok: false, code: 'manual_mode', error: XD.sendScopeText({ id: 'xcos', mode: 'manual', aiEnabled: true }) };
+    const messages = XD.buildMessages(prompt, { handle, strategy });
+    const res = await sendMessage({ type: 'xcos:ai-chat', requestId: makeRequestId(), messages, json: false, maxTokens: XD.MAX_TOKENS });
+    if (!res || !res.ok) return { ok: false, code: (res && res.code) || 'error', error: XD.errorText(res) };
+    const text = String(res.text || '');
+    if (!text.trim()) return { ok: false, code: 'empty', error: res.finishReason === 'length' ? 'AI 输出被截断，没有得到草稿：推理型模型可能把输出额度用在了内部推理上，可调低推理强度或换用非推理型模型' : 'AI 没有返回内容，请重试' };
+    return { ok: true, text, model: res.model || '', channel: res.channel === 'chatgpt' ? 'chatgpt' : 'api' };
+  }
+
+  function draftFromAngle(tweetId, idx) {
+    const facts = currentFactsFor(tweetId) || (panel && panel.lastFacts);
+    const ev2 = facts && strategy ? evaluationFor(facts, screenFor(facts, Date.now())) : null;
+    const a = ev2 && ev2.originalAngles[idx];
+    if (!a) return;
+    const h = host();
+    const src = XD.sourceFromFacts(facts);
+    if (!src || !h || typeof h.openDraft !== 'function') {
+      setNotice(tweetId, '写稿面板未就绪，请刷新页面后重试；也可以先复制角度', true);
+      renderPanel();
+      return;
+    }
+    const o = Object.assign(XD.draftOptionsForAngle(a), { target: targetsById.get(tweetId) || null });
+    if (h.openDraft(src, o)) {
+      closePanel();
+    } else {
+      setNotice(tweetId, '没能打开写稿面板，请刷新页面后重试；也可以先复制角度', true);
+      renderPanel();
+    }
+  }
+
   function cancel(tweetId) {
     const s = stateFor(tweetId);
     if (s.requestId) sendMessage({ type: 'xcos:ai-abort', requestId: s.requestId });
@@ -872,6 +910,7 @@
       const noteEl = panel.box.querySelector('[data-role="note"]');
       record(id, { kind: 'feedback', verdict: 'misjudged', tags: s.feedbackTags.slice(), note: noteEl ? noteEl.value : '' });
     } else if (act === 'unhandle') unhandle(id);
+    else if (act === 'draft-angle') draftFromAngle(id, Number(btn.dataset.idx));
     else if (act === 'copy-angle') {
       const facts = currentFactsFor(id) || panel.lastFacts;
       const ev2 = facts && strategy ? evaluationFor(facts, screenFor(facts, Date.now())) : null;
@@ -934,7 +973,15 @@
     if (changes[XS.AI_KEY] || changes[XS.USAGE_KEY]) aiStatusAt = 0;
   });
 
-  const api = { setHandle, ingestJson, decorate, wantsTargets, onRouteChange };
+  const api = {
+    setHandle,
+    ingestJson,
+    decorate,
+    wantsTargets,
+    onRouteChange,
+    aiGenerate,
+    openOptions: () => sendMessage({ type: 'xcos:open-options' }),
+  };
   root.XP = Object.assign(root.XP || {}, { creatorOs: api });
 
   const h0 = host();

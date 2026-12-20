@@ -1685,6 +1685,20 @@
     </div>`;
   }
 
+  /** X Creator OS：上游选中的引擎被安全策略关闭时改用 X Creator OS 的 AI 设置；在生成按钮旁写明引擎与发送范围 */
+  function xcosEngineFor(settings) {
+    const XD = root.XP && root.XP.xcosDraft;
+    return XD && typeof XD.currentEngine === 'function' ? XD.currentEngine(settings, root.XP.safety) : null;
+  }
+
+  function renderCopilotXcosEngineNote(m, isReplyMode) {
+    const eng = xcosEngineFor(m && m.settings);
+    if (!eng || eng.id !== 'xcos') return '';
+    const XD = root.XP.xcosDraft;
+    const warn = eng.mode === 'manual' || !eng.aiEnabled;
+    return `<div class="cp-xcos-note${warn ? ' warn' : ''}" data-xcos-engine="${esc(eng.mode)}"><b>${esc(L('AI 引擎：', 'AI engine: '))}${esc(eng.label)}</b><span>${esc(XD.sendScopeText(eng, isReplyMode ? 'reply' : 'post'))}</span></div>`;
+  }
+
   function renderCopilotGrokQuotaNotice(m) {
     if (!m || !m.settings) return '';
     const provider = m.settings.aiProvider === 'openai-compatible'
@@ -1971,6 +1985,13 @@
                 <span class="ai-eng-sub">${L('自带 Key', 'BYO Key')}</span>
               </button>
             </div>
+            ${(() => {
+              const engFor = (p) => xcosEngineFor(Object.assign({}, s, { aiProvider: p }));
+              const eng = [engFor('x-grok'), engFor('xguru-pro')].find((e) => e && e.id === 'xcos');
+              if (!eng) return '';
+              const cur = xcosEngineFor(s);
+              return `<div class="set-xcos-engine-note${cur && cur.id === 'xcos' ? '' : ' hidden'}" data-xcos-engine-note="1">${esc(L(`当前选中的引擎已按 X Creator OS 安全策略关闭。「帮我写稿 / 帮我评价」改用扩展设置页「AI 模型」的调用方式：${eng.label}；爆款拆解、回复守卫等其他 AI 功能仍不可用。选「自定义 API」则全部改用这里填写的接口。`, `The selected engine is disabled by the X Creator OS safety policy. Draft / Reply now use the extension's AI settings (${eng.label}); other AI features stay unavailable.`))}</div>`;
+            })()}
             <div class="set-grok-quota-box${s.aiProvider !== 'openai-compatible' && s.aiProvider !== 'xguru-pro' ? '' : ' hidden'}" data-grok-quota-box="1">
               ${renderGrokQuotaBoxInner(m, ui)}
             </div>
@@ -3322,7 +3343,9 @@
         <div class="cp-err-acts">
           ${cp.needWarmup ? `<a class="chip-xs pri" href="https://x.com/i/grok" target="_blank" rel="noopener">${L('打开一次 Grok', 'Open Grok once')}</a>` : ''}
           ${activeVoiceBm ? `<button type="button" class="chip-xs" data-act="copilot-voice" data-v="">${L('切回我的风格', 'Switch to My Voice')}</button>` : ''}
-          <button type="button" class="chip-xs" data-act="settings">${L('切到自定义 API', 'Use Custom API')}</button>
+          ${xcosEngineFor(m.settings) && xcosEngineFor(m.settings).id === 'xcos'
+            ? `<button type="button" class="chip-xs" data-act="xcos-open-options">${L('打开扩展设置', 'Open settings')}</button>`
+            : `<button type="button" class="chip-xs" data-act="settings">${L('切到自定义 API', 'Use Custom API')}</button>`}
           <button type="button" class="chip-xs" data-act="copilot-regen">${L('重试', 'Retry')}</button>
         </div>
       </div>`;
@@ -3356,7 +3379,9 @@
         ).join('');
         const swipeTip = cachedVoiceSet.size >= 2
           ? L(`右滑看 ${items.length} 个方向 · 切换分身保留草稿`, `Swipe ${items.length} angles · Voices cached`)
-          : L(`右滑看 ${items.length} 个方向 · 点选发布`, `Swipe ${items.length} angles · Click to pick`);
+          : (root.XP && root.XP.safety && typeof root.XP.safety.allows === 'function' && !root.XP.safety.allows('autoPublishClick')
+            ? L(`右滑看 ${items.length} 个方向 · 点选后填入`, `Swipe ${items.length} angles · Pick, then fill`)
+            : L(`右滑看 ${items.length} 个方向 · 点选发布`, `Swipe ${items.length} angles · Click to pick`));
         metaHtml = `<div class="cp-carousel-meta"><span class="cp-dots">${dotsHtml}</span><span class="cp-swipe-tip">${esc(swipeTip)}</span></div>`;
       }
       const carouselCls = isReplyMode ? 'cp-carousel stack' : `cp-carousel${items.length > 1 ? ' multi' : ''}`;
@@ -3482,7 +3507,7 @@
           <span class="cp-cc-foil" aria-hidden="true"></span>
         </div>`
       : '';
-    const mainHtml = `${bodyHtml}${renderCopilotGrokQuotaNotice(m)}${footHtml}`;
+    const mainHtml = `${bodyHtml}${renderCopilotGrokQuotaNotice(m)}${renderCopilotXcosEngineNote(m, isReplyMode)}${footHtml}`;
     return { headHtml, ideaHtml, personaHtml, mainHtml, isCasting: Boolean(cp.loading), castCardHtml, hasVoiceCard: Boolean(activeVoiceBm) };
   }
 

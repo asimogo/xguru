@@ -9,7 +9,7 @@
   if (window.__xguruMain) return;
   window.__xguruMain = true;
 
-  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE } = window.XP;
+  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, xcosDraft: XD } = window.XP;
 
   /* X Creator OS：插件不通过内部接口代发任何内容（与 net-tap.js 的 ALLOW_API_POSTING 一致） */
   const API_POSTING_ENABLED = false;
@@ -41,8 +41,38 @@
     xcosHost: {
       requestScan: () => scheduleTimelineScan(),
       getHandle: () => handle,
+      /* X Creator OS 面板「用这个角度写稿」：只打开写稿面板并预填思路，生成仍需用户点「开始写稿」 */
+      openDraft: (src, o) => openDraftFromXcos(src, o),
     },
   });
+
+  /** 与信息流「帮我写稿 / 帮我评价」按钮相同：推文仍在页面上时按 DOM 重新提取素材（含回复上下文），否则用面板里的事实 */
+  function openDraftFromXcos(src, o) {
+    const opts = o || {};
+    if (!src || !src.id || !C) return false;
+    const isReply = opts.mode === 'reply';
+    const target = opts.target && opts.target.tweetContainer && opts.target.tweetContainer.isConnected ? opts.target : null;
+    let source = src;
+    if (target && typeof C.extractTweetFromContainer === 'function') {
+      const fromDom = C.extractTweetFromContainer(target, acct);
+      if (fromDom && String(fromDom.id) === String(src.id)) source = fromDom;
+    }
+    if (isReply) {
+      source = Object.assign({}, source, { isReply: true });
+      if (target && typeof C.extractThreadContextFromTargets === 'function' && typeof C.findFeedTweetTargets === 'function') {
+        const getStyle = typeof window.getComputedStyle === 'function' ? window.getComputedStyle : null;
+        const all = C.findFeedTweetTargets(document, getStyle, { pathname: location.pathname });
+        source.threadContext = C.extractThreadContextFromTargets(target, all, acct, { pathname: location.pathname });
+      }
+    }
+    openCopilotForSource(source, opts.templateId || '', {
+      mode: isReply ? 'reply' : 'post',
+      idea: opts.idea || '',
+      replyTargetEl: target ? target.tweetContainer : null,
+      noContextFetch: true,
+    });
+    return true;
+  }
 
   /* X Creator OS：上游首次引导弹窗关闭后持久保持关闭（上游只记在内存，刷新后会再次弹出） */
   const XCOS_ONBOARD_DISMISSED_KEY = 'xcos:onboardDismissed';
@@ -1147,7 +1177,8 @@
       cp.contextAttempted = true;
       return;
     }
-    if (!src.id || isRateLimited()) {
+    /* X Creator OS 入口只用页面上可见与已捕获的数据，不为补全原帖上下文重放 TweetDetail */
+    if (!src.id || isRateLimited() || cp.noContextFetch) {
       cp.contextAttempted = true;
       return;
     }
@@ -1236,6 +1267,7 @@
       fromBreakdown: Boolean(o.fromBreakdown),
       replyTargetEl: o.replyTargetEl || null,
       inlineComposerEl: o.inlineComposerEl || null,
+      noContextFetch: Boolean(o.noContextFetch),
       reqId: 0,
       source: srcObj,
       voiceHandle,
@@ -1505,6 +1537,24 @@
   function callAiProvider(prompt, opts) {
     if (sharedAiBrain) return sharedAiBrain.generate(prompt, opts);
     return Promise.resolve({ ok: false, error: V.L('AI 大脑模块未就绪', 'AI Brain unavailable') });
+  }
+
+  /* X Creator OS：上游选中的 X Grok / Pro 云端被安全策略关闭时，写稿改走 X Creator OS 的 AI 网关
+     （creator-os.js 加系统规则与账号战略后交给后台）；面板里已写明引擎与发送范围 */
+  if (sharedAiBrain && XD) {
+    sharedAiBrain.registerProvider('xcos', {
+      generate: (prompt, _s, o) => {
+        const pending = xcosCall('aiGenerate', prompt, o);
+        if (!pending) return Promise.resolve({ ok: false, error: V.L('X Creator OS 尚未就绪，请刷新页面后重试', 'X Creator OS is not ready; reload the page') });
+        return Promise.resolve(pending).catch((e) => ({ ok: false, error: (e && e.message) || V.L('写稿失败，请稍后重试', 'Draft failed, please retry') }));
+      },
+    });
+  }
+
+  function callDraftAi(prompt, opts) {
+    const eng = XD ? XD.currentEngine(settings, SAFE) : null;
+    if (eng && eng.id === 'xcos') return callAiProvider(prompt, Object.assign({}, opts, { providerId: 'xcos' }));
+    return callAiProvider(prompt, opts);
   }
 
   function cacheCurrentCopilotDraft() {
@@ -2069,7 +2119,7 @@
       customPrompt: (settings && settings.copilotPersona) || '',
     });
 
-    const res = await callAiProvider(prompt, {
+    const res = await callDraftAi(prompt, {
       timeoutMs: 45000,
       onProgress: (partialText) => {
         if (!ui.copilot || ui.copilot.reqId !== reqId || ui.copilot.userEdited || !C) return;
@@ -4800,6 +4850,8 @@
           if (proBox) proBox.classList.toggle('hidden', v !== 'xguru-pro');
           const grokBox = shadow.querySelector('[data-grok-quota-box]');
           if (grokBox) grokBox.classList.toggle('hidden', v === 'openai-compatible' || v === 'xguru-pro');
+          const xcosNote = shadow.querySelector('[data-xcos-engine-note]');
+          if (xcosNote && XD) xcosNote.classList.toggle('hidden', XD.currentEngine(Object.assign({}, settings, { aiProvider: v }), SAFE).id !== 'xcos');
           if (v === 'x-grok') refreshGrokQuota(false);
         }
       }
@@ -5305,6 +5357,9 @@
       ui.copilot.userEdited = false;
       selectCopilotDraft(rootScope, Number(v), act === 'copilot-pick');
       if (rootScope === copilotShadow) return;
+    } else if (act === 'xcos-open-options') {
+      xcosCall('openOptions');
+      return;
     } else if (act === 'copilot-regen') {
       const normIdea = C && typeof C.normalizeIdea === 'function'
         ? C.normalizeIdea
