@@ -619,7 +619,7 @@
 
   /* ---------- 请 AI 协助 ---------- */
 
-  /** 发送给 AI 的内容：原帖正文、新增方向与说明；素材只有作者勾选「可公开」时才附上 */
+  /** 发送给 AI 的内容：原帖正文、新增方向与说明；素材只有勾选「发给 AI 参考」时才附上（填写素材时默认勾选，作者可取消） */
   function sendParts(input) {
     const o = input || {};
     return {
@@ -693,7 +693,7 @@
     const p = sendParts(input);
     const en = lang === 'en';
     const items = [en ? 'the original post text' : '原帖正文', en ? 'the value you chose and your note' : '你选的新增方向与说明'];
-    if (p.material) items.push(en ? 'the material you marked public' : '你标为可公开的素材');
+    if (p.material) items.push(en ? 'this material' : '本次素材');
     return items;
   }
 

@@ -97,6 +97,7 @@
         valueNote: '',
         material: '',
         materialPublic: false,
+        materialPublicSet: false,
         text: '',
         touched: false,
         ai: emptyAi(),
@@ -168,6 +169,7 @@
       sq.valueNote = '';
       sq.material = '';
       sq.materialPublic = false;
+      sq.materialPublicSet = false;
       sq.text = '';
       sq.touched = false;
       sq.ai = emptyAi();
@@ -631,8 +633,12 @@
       if (!field || !INPUT_FIELDS.has(field)) return false;
       const sq = sqOf();
       if (!sq) return true;
-      if (field === 'materialPublic') sq.materialPublic = !!el.checked;
-      else sq[field] = String(el.value == null ? '' : el.value);
+      if (field === 'materialPublic') {
+        sq.materialPublic = !!el.checked;
+        sq.materialPublicSet = true; // 作者自己点过：之后不再自动勾选或取消
+      } else sq[field] = String(el.value == null ? '' : el.value);
+      // 素材从空变为有内容时自动勾选「发给 AI 参考」，清空时取消
+      if (field === 'material' && !sq.materialPublicSet) sq.materialPublic = Boolean(sq.material.trim());
       if (TOUCH_FIELDS.has(field)) sq.touched = true;
       if (field === 'parentTextInput') {
         const c = cp();
@@ -661,6 +667,11 @@
         // 选方向后的整页重绘若被输入框焦点挡住（重绘在下一帧），这里补上选中态与提示
         const need = scope.querySelector('[data-seq-needvalue]');
         if (need) need.hidden = ws.hasValue;
+        // 输入素材时自动勾选：重绘被焦点挡住时，补上勾选框与发送内容
+        const pub = scope.querySelector('[data-seq-field="materialPublic"]');
+        if (pub) pub.checked = Boolean(sq.materialPublic);
+        const scopeEl = scope.querySelector('[data-seq-scope]');
+        if (scopeEl) scopeEl.textContent = GV().scopeText(sq, lang());
         const chips = typeof scope.querySelectorAll === 'function' ? scope.querySelectorAll('[data-act="seq-value"]') : [];
         for (const b of chips) {
           const on = b.dataset.v === ws.value;

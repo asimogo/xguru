@@ -204,6 +204,14 @@
     };
   }
 
+  /** 「请 AI 协助」上方的发送内容（素材勾选「发给 AI 参考」且不为空时才列出）；输入时由 sequel.js 局部更新 */
+  function scopeText(sq, lang) {
+    const items = G().sendScopeItems({ parentText: sq.parentText || sq.parentTextInput, valueNote: sq.valueNote, material: sq.material, materialPublic: sq.materialPublic }, lang);
+    return lang === 'en'
+      ? `“Ask AI” sends only when you click: ${items.join(', ')}. Material and AI replies are not saved.`
+      : `「请 AI 协助」只在你点击时发送：${items.join('、')}。素材与 AI 回复都不保存。`;
+  }
+
   function renderWrite(m, sq, x) {
     const { L, esc } = x;
     const g = G();
@@ -232,7 +240,7 @@
     const material = `<div class="cp-idea-box seq-box">
         <div class="cp-idea-head"><span class="cp-idea-lbl">${esc(L('本次素材', 'Material for this post'))}</span><span class="cp-idea-opt">${esc(L('可选 · 不保存', 'Optional · not saved'))}</span></div>
         <textarea class="cp-idea-inp cp-seq-inp" rows="2" maxlength="${g.MAX_MATERIAL}" data-seq-field="material" placeholder="${esc(L('案例、数据、读者问题…；还没核实的写【待查】', 'Cases, data, reader questions… mark anything unverified [VERIFY]'))}">${esc(sq.material || '')}</textarea>
-        <label class="seq-check"><input type="checkbox" class="cp-seq-inp" data-seq-field="materialPublic"${sq.materialPublic ? ' checked' : ''}> ${esc(L('这些素材可以公开，允许发给 AI', 'This material is public; OK to send to AI'))}</label>
+        <label class="seq-check"><input type="checkbox" class="cp-seq-inp" data-seq-field="materialPublic"${sq.materialPublic ? ' checked' : ''}> ${esc(L('发给 AI 参考（不勾选则只留在本机）', 'Send to AI as reference (unchecked: stays on this device)'))}</label>
       </div>`;
     const count = [...String(sq.text || '')].length;
     const draft = `<div class="cp-idea-box seq-box">
@@ -242,7 +250,6 @@
         ${sq.undoText != null ? `<div class="seq-undo">${esc(L('已用 AI 版本替换草稿。', 'Draft replaced with the AI version.'))} <button type="button" class="cp-mute-act" data-act="seq-ai-undo">${esc(L('撤销', 'Undo'))}</button></div>` : ''}
       </div>`;
     const ai = sq.ai || {};
-    const scope = g.sendScopeItems({ parentText: sq.parentText || sq.parentTextInput, valueNote: sq.valueNote, material: sq.material, materialPublic: sq.materialPublic }, x.lang);
     const aiCards = Array.isArray(ai.drafts) && ai.drafts.length
       ? `<div class="seq-ai-list">${ai.drafts.map((t, i) => `<div class="seq-ai-card">
           ${ai.angles && ai.angles[i] ? `<div class="seq-ai-angle">${esc(ai.angles[i])}</div>` : ''}
@@ -252,8 +259,8 @@
         </div>`).join('')}</div>`
       : '';
     const aiHtml = `<div class="seq-ai">
-        <div class="seq-scope">${esc(L(`「请 AI 协助」只在你点击时发送：${scope.join('、')}。素材与 AI 回复都不保存。`, `“Ask AI” sends only when you click: ${scope.join(', ')}. Material and AI replies are not saved.`))}</div>
-        ${x.engineNote('sequel', { material: scope.length > 2 })}
+        <div class="seq-scope" data-seq-scope>${esc(scopeText(sq, x.lang))}</div>
+        ${x.engineNote('sequel', {})}
         ${ai.loading ? `<div class="seq-loading"><span class="cp-spin" aria-hidden="true"></span><span>${esc(L('正在请 AI 起草…', 'Asking AI…'))}</span></div>` : ''}
         ${ai.error ? `<div class="cp-err">${esc(ai.error)}</div>` : ''}
         ${aiCards}
@@ -392,7 +399,7 @@
     return { headHtml, ideaHtml: '', personaHtml: '', mainHtml: `<div class="seq-wrap">${body}</div>`, isCasting: false, castCardHtml: '', hasVoiceCard: false };
   }
 
-  const api = { enabled, topPostButton, topHomeLink, renderSequelParts, writeState, fmtTime };
+  const api = { enabled, topPostButton, topHomeLink, renderSequelParts, writeState, scopeText, fmtTime };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { growthView: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

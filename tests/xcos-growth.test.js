@@ -306,7 +306,7 @@ test('【待查】/【待补充】/ [VERIFY] 标记挡住填入；没有标记�
 
 /* ---------- 请 AI 协助的提示词 ---------- */
 
-test('续篇提示词：素材只有标为可公开时才发送；只存笔记时不生成提示词；输出格式可被上游解析', () => {
+test('续篇提示词：素材只有勾选「发给 AI 参考」时才发送；只存笔记时不生成提示词；输出格式可被上游解析', () => {
   const base = { parentText: '原帖：灯光设计费到底买的是什么', parentKind: 'reply', value: 'case', valueNote: '补一个住宅案例', material: '客户 A 的内部报价单', lang: 'zh' };
   const hidden = G.buildSequelPrompt(Object.assign({}, base, { materialPublic: false }));
   assert.ok(hidden.includes('原帖：灯光设计费到底买的是什么'));
@@ -324,6 +324,8 @@ test('续篇提示词：素材只有标为可公开时才发送；只存笔记�
   assert.deepEqual(parsed.drafts, ['续篇一：同一套住宅的报价拆开看', '续篇二：读者问得最多的三个问题']);
   assert.deepEqual(parsed.angles, ['案例', '答疑']);
   assert.deepEqual(G.sendScopeItems(Object.assign({}, base, { materialPublic: false }), 'zh'), ['原帖正文', '你选的新增方向与说明']);
+  assert.deepEqual(G.sendScopeItems(Object.assign({}, base, { materialPublic: true }), 'zh'), ['原帖正文', '你选的新增方向与说明', '本次素材']);
+  assert.deepEqual(G.sendScopeItems(Object.assign({}, base, { materialPublic: true, material: '  ' }), 'zh'), ['原帖正文', '你选的新增方向与说明'], '勾选但素材为空时不列');
 });
 
 test('X Creator OS 引擎：续写有自己的规则（原帖是本人的帖子）与发送范围说明', () => {
@@ -334,9 +336,9 @@ test('X Creator OS 引擎：续写有自己的规则（原帖是本人的帖子�
   assert.doesNotMatch(msgs[0].content, /不要照搬其中的观点、数据、案例或经历/);
   const draftMsgs = XD.buildMessages('PROMPT', { handle: 'ArchAsset', kind: 'draft' });
   assert.match(draftMsgs[0].content, /不要照搬其中的观点、数据、案例或经历/, '其他写稿规则不变');
-  const scope = XD.sendScopeText({ id: 'xcos', mode: 'api', aiEnabled: true }, 'sequel', { material: true });
+  const scope = XD.sendScopeText({ id: 'xcos', mode: 'api', aiEnabled: true }, 'sequel', {});
   assert.match(scope, /请 AI 协助/);
-  assert.match(scope, /标为可公开的素材/);
+  assert.match(scope, /你选的新增方向与说明（勾选了「发给 AI 参考」时还有本次素材）/, '不随勾选变化，写明条件');
   assert.match(scope, /不发送其他帖子/);
 });
 
@@ -631,7 +633,7 @@ test('切到另一个账号：面板关闭，迟到的 AI 回复丢弃且不写�
   assert.doesNotMatch(env.html, /觀筑先生的原帖/);
 });
 
-test('请 AI 协助：只在点击时调用；素材没标可公开时不发送；回复只放在内存，用哪版由作者选', async () => {
+test('请 AI 协助：只在点击时调用；素材取消勾选「发给 AI 参考」时不发送；回复只放在内存，用哪版由作者选', async () => {
   const a = post(0, { text: '原帖正文' });
   const env = makeEnv({ posts: [a] });
   env.ctl.open(a.id);
@@ -639,6 +641,7 @@ test('请 AI 协助：只在点击时调用；素材没标可公开时不发送�
   await env.ctl.onAction('seq-value', { v: 'data' });
   env.input('valueNote', '补上报价数字');
   env.input('material', '私下的报价单');
+  env.input('materialPublic', false);
   env.aiImpl = async () => ({ ok: true, text: 'WHY: 补了数据\nANGLE: 数字\n```text\n报价是【待查】元\n```\nANGLE: 对比\n```text\n两种报价各自包含的工作内容\n```' });
   await env.ctl.onAction('seq-ai', {});
   assert.equal(env.aiCalls.length, 1);
@@ -823,4 +826,57 @@ test('接线：manifest 加载顺序、main.js 挂钩、后台消息、设置页
   assert.match(opts, /Safety\.save\(\{ growth: \{ enabled: checked \} \}\)/);
   const pkg = JSON.parse(read('package.json'));
   for (const f of ['src/core/growth.js', 'src/content/growth-view.js', 'src/content/sequel.js']) assert.ok(pkg.scripts.check.includes(`node --check ${f}`), f);
+});
+
+test('本次素材：填写后自动勾选「发给 AI 参考」、清空后取消；作者点过就不再自动改；换原帖重置；局部更新勾选框与发送内容', async () => {
+  const a = post(0, { text: '原帖正文' });
+  const b = post(5, { text: '另一条' });
+  const env = makeEnv({ posts: [a, b] });
+  env.ctl.open(a.id);
+  await flush();
+  await env.ctl.onAction('seq-value', { v: 'case' });
+  env.render();
+  assert.match(env.html, /data-seq-field="materialPublic"> 发给 AI 参考（不勾选则只留在本机）<\/label>/, '默认不勾选');
+  assert.match(env.html, /data-seq-scope>「请 AI 协助」只在你点击时发送：原帖正文、你选的新增方向与说明。素材与 AI 回复都不保存。</);
+
+  // 重绘被输入框焦点挡住时，onInput 的局部更新补上勾选框与发送内容
+  const box = { checked: false };
+  const scopeEl = { textContent: '' };
+  const scope = { querySelector: (sel) => (sel === '[data-seq-field="materialPublic"]' ? box : (sel === '[data-seq-scope]' ? scopeEl : null)), querySelectorAll: () => [] };
+  const type = (value) => env.ctl.onInput({ dataset: { seqField: 'material' }, value }, scope);
+  type('读者');
+  assert.equal(env.sq().materialPublic, true, '有内容自动勾选');
+  assert.equal(box.checked, true);
+  assert.equal(scopeEl.textContent, '「请 AI 协助」只在你点击时发送：原帖正文、你选的新增方向与说明、本次素材。素材与 AI 回复都不保存。');
+  type('   ');
+  assert.equal(env.sq().materialPublic, false, '清空（只剩空白）时取消');
+  assert.equal(box.checked, false);
+  assert.equal(scopeEl.textContent, '「请 AI 协助」只在你点击时发送：原帖正文、你选的新增方向与说明。素材与 AI 回复都不保存。');
+
+  // 作者自己取消后，再输入也不自动勾选，素材不发送
+  type('客户 A 的内部报价');
+  env.ctl.onInput({ dataset: { seqField: 'materialPublic' }, checked: false }, scope);
+  type('客户 A 的内部报价单');
+  assert.equal(env.sq().materialPublic, false);
+  assert.equal(box.checked, false);
+  env.aiImpl = async () => ({ ok: true, text: 'WHY: x\nANGLE: a\n```text\n续篇草稿一条\n```' });
+  await env.ctl.onAction('seq-ai', {});
+  assert.ok(!env.aiCalls[0].prompt.includes('客户 A 的内部报价单'));
+  // 作者自己勾选后，清空也不自动取消
+  env.ctl.onInput({ dataset: { seqField: 'materialPublic' }, checked: true }, scope);
+  type('');
+  assert.equal(env.sq().materialPublic, true);
+  type('公开的案例数据');
+  await env.ctl.onAction('seq-ai', {});
+  assert.ok(env.aiCalls[1].prompt.includes('公开的案例数据'));
+
+  // 换一条原帖：素材与勾选重置，重新自动勾选
+  env.ctl.open(b.id);
+  await flush();
+  assert.equal(env.sq().material, '');
+  assert.equal(env.sq().materialPublic, false);
+  assert.equal(env.sq().materialPublicSet, false);
+  await env.ctl.onAction('seq-value', { v: 'case' });
+  env.input('material', '新素材');
+  assert.equal(env.sq().materialPublic, true);
 });
