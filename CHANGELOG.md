@@ -2,6 +2,12 @@
 
 本文件只记录 `creator-os` 分支相对上游 XGuru 的改动。上游改动见 https://github.com/mileson/xguru 。
 
+## [未发布] 修复 · 扩展重新加载后已打开页面的报错
+
+### 修复
+- 在 chrome://extensions 重新加载或更新扩展后，已打开的 x.com 页面里的旧脚本与扩展断开，上游定时检查账号、处理页面截获的数据与写日志时会报「Uncaught (in promise) Error: Extension context invalidated」（`store.js` 读账号数据、`log.js` 写日志）。现在 `store.js` 发现断开（`chrome.runtime.id` 变为 undefined）后不再读写存储，后续步骤停在这里，不报错、也不用空数据重绘；`log.js` 只记在内存。刷新页面后一切照常。X Creator OS 自己的脚本原来就会停下并提示刷新页面。
+- 测试：新增 `tests/xcos-orphan.test.js` 3 条（修改前的代码 2 条失败）。浏览器检查：断开后未捕获异常由 3 个变为 0 个（见 `ACCEPTANCE_TESTS.md` §5）。
+
 ## [未发布] 使用反馈 · 账号包导出与导入
 
 一个账号的账号级数据可以一次导出、一次导入（`ARCHITECTURE.md` §7.9）。AI 模型与「数据与隐私」的开关是应用级设置，所有账号共用，不在账号包里。没有新增权限。

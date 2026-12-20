@@ -289,17 +289,36 @@
 
   /* ---------- chrome.storage 封装（仅在扩展里用） ---------- */
 
+  /*
+   * 扩展被重新加载或更新后，已打开页面里的这份脚本与扩展断开：chrome.runtime 还在，但 id 变为 undefined，
+   * 之后读写存储会抛出「Extension context invalidated」（定时检查账号、页面截获数据时都会触发）。
+   * 这时不再读写，返回一个不会完成的 Promise，让后续步骤停在这里：不报错，也不用空数据重绘；刷新页面后恢复。
+   * 没有 chrome.runtime 的环境（Node 测试的替身）照常读写。
+   */
+  function extensionGone() {
+    try {
+      return typeof chrome !== 'undefined' && Boolean(chrome.runtime) && !chrome.runtime.id;
+    } catch (e) {
+      return true;
+    }
+  }
+  const stalled = () => new Promise(() => {});
+  const local = {
+    get: (k) => (extensionGone() ? stalled() : chrome.storage.local.get(k)),
+    set: (o) => (extensionGone() ? stalled() : chrome.storage.local.set(o)),
+  };
+
   const key = (handle) => 'acct:' + String(handle).toLowerCase();
   const updateQueues = new Map();
 
   async function load(handle) {
     const k = key(handle);
-    const r = await chrome.storage.local.get(k);
+    const r = await local.get(k);
     return r[k] || emptyAccount(handle);
   }
 
   async function save(acct) {
-    await chrome.storage.local.set({ [key(acct.handle)]: acct });
+    await local.set({ [key(acct.handle)]: acct });
   }
 
   function update(handle, fn) {
@@ -361,21 +380,21 @@
   };
 
   async function loadAiKey() {
-    const r = await chrome.storage.local.get('xguruAiKey');
+    const r = await local.get('xguruAiKey');
     return String(r.xguruAiKey || '').trim();
   }
 
   async function saveAiKey(apiKey) {
-    await chrome.storage.local.set({ xguruAiKey: String(apiKey || '').trim() });
+    await local.set({ xguruAiKey: String(apiKey || '').trim() });
   }
 
   async function loadProToken() {
-    const r = await chrome.storage.local.get('xguruProToken');
+    const r = await local.get('xguruProToken');
     return String(r.xguruProToken || '').trim();
   }
 
   async function saveProToken(token) {
-    await chrome.storage.local.set({ xguruProToken: String(token || '').trim() });
+    await local.set({ xguruProToken: String(token || '').trim() });
   }
 
   function sanitizeVoiceHandle(raw) {
@@ -396,7 +415,7 @@
   }
 
   async function loadSettings() {
-    const r = await chrome.storage.local.get('settings');
+    const r = await local.get('settings');
     const s = Object.assign({}, DEFAULT_SETTINGS, r.settings || {});
     if (s.range !== 7 && s.range !== 30) s.range = 30; // 旧版的 28 天统一改为近 30 天
     s.autoSync = true;
@@ -422,17 +441,17 @@
     s.replyGuardBatchLimit = [3, 5, 8, 10].includes(Number(s.replyGuardBatchLimit)) ? Number(s.replyGuardBatchLimit) : 5;
     s.replyGuardPeekFreq = s.replyGuardPeekFreq === 'low' ? 'low' : 'normal';
     s.replyGuardVoiceHandle = sanitizeVoiceHandle(s.replyGuardVoiceHandle);
-    await chrome.storage.local.set({ settings: s });
+    await local.set({ settings: s });
     return s;
   }
 
   async function loadLastHandle() {
-    const r = await chrome.storage.local.get('lastHandle');
+    const r = await local.get('lastHandle');
     return r.lastHandle || null;
   }
 
   async function saveLastHandle(h) {
-    if (h) await chrome.storage.local.set({ lastHandle: h });
+    if (h) await local.set({ lastHandle: h });
   }
 
   /** X Creator OS 的存储键前缀：账号战略、评估与决策记录、AI 设置与 Key、安全配置等 */
@@ -444,6 +463,7 @@
    * 返回被删除的键。
    */
   async function clearAll() {
+    if (extensionGone()) return stalled();
     const area = chrome.storage.local;
     const keys = typeof area.getKeys === 'function'
       ? await area.getKeys()

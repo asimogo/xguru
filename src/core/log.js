@@ -179,8 +179,14 @@
   let loadPromise = null;
   let flushTimer = null;
 
+  /** 扩展被重新加载后，已打开页面里的旧脚本与扩展断开（chrome.runtime.id 变为 undefined），读写会抛出 Extension context invalidated：此后只记在内存 */
   function hasStorage() {
-    return typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
+    try {
+      if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return false;
+      return !(chrome.runtime && !chrome.runtime.id);
+    } catch (e) {
+      return false;
+    }
   }
 
   async function loadLogs() {
@@ -213,8 +219,10 @@
     if (!hasStorage() || flushTimer) return;
     flushTimer = setTimeout(() => {
       flushTimer = null;
-      if (memLogs === null) return;
-      chrome.storage.local.set({ [STORAGE_KEY]: memLogs }).catch(() => {});
+      if (memLogs === null || !hasStorage()) return;
+      try {
+        chrome.storage.local.set({ [STORAGE_KEY]: memLogs }).catch(() => {});
+      } catch (e) { /* 定时器触发前扩展刚好断开：只留在内存 */ }
     }, 300);
   }
 
