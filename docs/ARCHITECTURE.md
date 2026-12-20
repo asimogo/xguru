@@ -112,12 +112,13 @@
 | `src/core/decision-log.js` | 内容脚本 / 设置页 / Node | 评估缓存、决策记录、已处理状态、导出（JSON / CSV）与脱敏 |
 | `src/core/xcos-store.js` | 内容脚本 / 设置页 | `chrome.storage.local` 适配与按键串行写入；备份与清除 |
 | `src/core/xcos-draft.js` | 内容脚本 / Node | 写稿、爆款拆解、评论区巡检、风格卡与爆款公式通道（Phase 2 先行项）：引擎选择、生成前的发送范围说明、写稿 / 拆解 / 巡检 / 风格卡 / 爆款公式消息（系统规则 + 账号战略摘要 + 上游提示词原文；风格卡不带战略）、推文事实转写稿素材、原创角度转写稿方式、各类输出上限（`maxTokensFor`）；纯函数 |
+| `src/core/xcos-coarse.js` | 内容脚本 / Node | 粗鄙流（Coarse Satire，`coarse_satire`）写作风格（Phase 2 先行项，规范见 [COARSE_SATIRE_SPEC.md](COARSE_SATIRE_SPEC.md)）：原创版 / 回复版提示词与示例（逐字取自规范）、选项与请求规范化、消息构建（素材 JSON 编码后放在 `<source_content>` 中）、结构化结果校验、结果转草稿卡片、采用记录的风格信息、发送范围说明；只经 X Creator OS 网关；纯函数 |
 | `src/core/radar.js`（扩展） | 内容脚本 / Node | `extractTweetFacts / extractTimelineFacts`：缺失字段保留 `null` |
 | `src/core/chatgpt-plan.js` | 后台 / 设置页 / Node | Sign in with ChatGPT：PKCE、授权网址、回调校验、换取 / 刷新 / 吊销令牌、ID 令牌验签（WebCrypto）、模型列表解析、`/v1/responses` 流式调用与错误映射；不读写存储 |
 | `src/core/ai-brain.js`（扩展） | 后台 / 内容脚本 / Node | `runChatCompletion`（超时、取消、重试、JSON 模式回退、参数自动调整与手动指定、推理强度）、并发闸门、每日预算 |
 | `src/background.js`（扩展） | 后台 | `xcos:ai-chat` / `xcos:ai-status` / `xcos:ai-abort` 网关，`xcos:ai-models` / `xcos:ai-compat-reset`（仅设置页）；ChatGPT 登录、令牌保存与刷新、登录标签页回调网址读取 |
 | `src/content/xcos-view.js` | 内容脚本 / Node | 徽章模型与面板 HTML，全部转义 |
-| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、徽章注入、面板交互、评估流程（API / ChatGPT 账号 / 手动转交）、决策记录；写稿通道（`aiGenerate`）与「用这个角度写稿」 |
+| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、徽章注入、面板交互、评估流程（API / ChatGPT 账号 / 手动转交）、决策记录；写稿通道（`aiGenerate`）、粗鄙流（`coarseGenerate`）与「用这个角度写稿」 |
 | `src/options/*` | 扩展设置页 | 账号战略、内容评估、AI 模型、数据与隐私、决策记录 |
 
 战略引擎的规则见 [STRATEGY_ENGINE.md](STRATEGY_ENGINE.md)。
@@ -162,6 +163,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `extractStyleCardForBenchmark`、`copilot-style-card-open`、`rg-style-card-open` | 风格卡经 `callCopilotAi(prompt, { xcosKind: 'styleCard' })`；引擎为 `xcos` 时写作分身旁的「提炼风格卡」只打开对标详情页（`styleCardNeedsDisclosure`） |
 | `maybeRefreshTopFormula`、`refresh-formula`、`formula-start` | 爆款公式经 `callCopilotAi(prompt, { xcosKind: 'topFormula' })`；引擎为 `xcos` 时不自动解读（`formulaUsesXcos`），点刷新只显示确认说明，点「开始解读」才生成；结果 `provider` 记为 `xcos` |
 | `openBreakdownForSource` | 用 X Creator OS 引擎且没有缓存时设 `awaitStart`，不立即生成；`copilot-breakdown-start` 开始 |
+| `generateCopilotDraft`（开头）、`copilot-tpl`、`coarse-*` 操作、`copilot-fill` | 写稿风格为粗鄙流时转给 `generateCoarseDraft` → `xcosCall('coarseGenerate', req)`；粗鄙流不保存为默认风格；填入时 `recordAdoptedDraft` 附带 `styleMeta` |
 | 写稿失败的按钮、XGuru 设置的引擎卡片 | `xcos-open-options` → `xcosCall('openOptions')`；切换引擎卡片时显示或隐藏 X Creator OS 说明 |
 | `openCopilotForSource` / `ensureReplyThreadContext` | 新选项 `noContextFetch`：为真时只用页面与已捕获的数据补全原帖上下文，不重放 `TweetDetail` |
 
@@ -213,7 +215,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 ### 7.5 内容脚本加载顺序
 
-`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
+`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
 
 ### 7.6 帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式（Phase 2 先行项）
 
@@ -248,3 +250,33 @@ copilot.parseDraftResponse（上游，不变）→ 草稿卡片；用户点「�
 爆款公式解读：「我的」面板的公式卡片，点刷新（`refresh-formula`）→ X Creator OS 引擎时卡片内显示 `sendScopeText(eng, 'topFormula', { count, rangeDays, article })` 与「取消 / 开始解读」→ 用户点「开始解读」（`formula-start`）→ `maybeRefreshTopFormula({ force: true })` → `copilot.buildTopFormulaPrompt`（上游，不变）→ `callCopilotAi(prompt, { xcosKind: 'topFormula' })` → `buildMessages(…, { kind: 'topFormula' })`（公式只依据数据、选题贴合战略）→ `xcos:ai-chat`（`maxTokens: 2000`）→ `copilot.parseTopFormulaResponse`（上游，不变）→ `store.saveTopFormula`（`provider: 'xcos'`）。自动解读（`autoTopFormula`）在引擎为 `xcos` 时直接返回。
 
 上游所有 AI 调用都经过 `callCopilotAi`；`callAiProvider` 只在其中使用。
+
+### 7.7 粗鄙流（Phase 2 先行项）
+
+粗鄙流是写稿面板里的一个写作风格（`xcos-coarse.js`，规范见 [COARSE_SATIRE_SPEC.md](COARSE_SATIRE_SPEC.md)）。它不经过上游的提示词与 AI 大脑，也不看上游选的引擎，只走 X Creator OS 网关，结果是结构化 JSON：
+
+```
+写稿面板选「粗鄙流」卡片（copilot-tpl；不保存为默认风格）
+        │ view.js 显示选项条与发送范围（xcosCoarse.sendScopeText）；改选项（coarse-opt）不调用
+        │ 用户点「开始写稿 / 分析角度 / 换个角度 / 重新生成」、「用这个角度写」、迭代按钮或「仍按粗鄙流写」
+        ▼
+main.js generateCopilotDraft → generateCoarseDraft
+        │ 请求：task（original / reply）、选项、source（推文正文）、thread（回复的原帖上下文）、选题、思路、
+        │       selectedAngle / previousDraft + revisionInstruction / avoidAngle
+        ▼
+xcosCall('coarseGenerate', req) → creator-os.js
+        │ 检查开关、请求（回复要有原推文）、AI 就绪状态；手动转交模式直接返回说明
+        │ xcosCoarse.buildMessages：system = 规范提示词（原创版或回复版）+ 附加规则 + 判定标准 + 示例 + 账号战略摘要
+        │                           user = 选项与要求 + <source_content>（JSON 编码、转义尖括号）+ 输出格式
+        ▼
+chrome.runtime.sendMessage('xcos:ai-chat', { maxTokens: 3000 }) → background.js（JSON 模式按设置；与评估相同的检查、预算与调用方式）
+        │
+        ▼
+xcosCoarse.parseResult：校验枚举、分数范围、按模式检查内容；normal 时丢弃正文
+        │
+        ▼
+面板：草稿卡片（只有正文，可编辑）+ 下方元数据；或角度列表；或「不建议用粗鄙流」
+        │ 用户点「填入」才写进 X 编辑器；recordAdoptedDraft 附带 styleMeta（xcosCoarse.adoptMeta）
+```
+
+状态只在内存中（`ui.copilot.coarse`：选项、最新结果、生成时的选项键、选角度前的角度列表、修改要求输入），关闭面板即丢弃；草稿缓存（`draftCache`）中的粗鄙流条目附带结果，切换风格再切回时恢复。没有新增存储键；`styleMeta` 写在上游账号数据的采用记录中，随上游数据一起导出或清除。
