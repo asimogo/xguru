@@ -1691,7 +1691,7 @@
     return XD && typeof XD.currentEngine === 'function' ? XD.currentEngine(settings, root.XP.safety) : null;
   }
 
-  /** kind：'post' | 'reply' | 'breakdown' | 'replyGuard'（extra 为 { windowHours, batchLimit }） */
+  /** kind：'post' | 'reply' | 'breakdown' | 'replyGuard'（extra 为 { windowHours, batchLimit }）| 'styleCard'（extra 为 { handle, hasPosts, redo }） */
   function renderCopilotXcosEngineNote(m, kind, extra) {
     const eng = xcosEngineFor(m && m.settings);
     if (!eng || eng.id !== 'xcos') return '';
@@ -1991,7 +1991,7 @@
               const eng = [engFor('x-grok'), engFor('xguru-pro')].find((e) => e && e.id === 'xcos');
               if (!eng) return '';
               const cur = xcosEngineFor(s);
-              return `<div class="set-xcos-engine-note${cur && cur.id === 'xcos' ? '' : ' hidden'}" data-xcos-engine-note="1">${esc(L(`当前选中的引擎已按 X Creator OS 安全策略关闭。「帮我写稿 / 帮我评价」、爆款拆解与评论区巡检（手动）改用扩展设置页「AI 模型」的调用方式：${eng.label}；自动巡检、风格卡提取、爆款公式解读仍不可用。选「自定义 API」则全部改用这里填写的接口。`, `The selected engine is disabled by the X Creator OS safety policy. Draft / Reply, breakdowns and manual comment patrols now use the extension's AI settings (${eng.label}); auto patrol, style cards and formula insights stay unavailable.`))}</div>`;
+              return `<div class="set-xcos-engine-note${cur && cur.id === 'xcos' ? '' : ' hidden'}" data-xcos-engine-note="1">${esc(L(`当前选中的引擎已按 X Creator OS 安全策略关闭。「帮我写稿 / 帮我评价」、爆款拆解、评论区巡检（手动）与风格卡提取改用扩展设置页「AI 模型」的调用方式：${eng.label}；自动巡检、爆款公式解读仍不可用。选「自定义 API」则全部改用这里填写的接口。`, `The selected engine is disabled by the X Creator OS safety policy. Draft / Reply, breakdowns, manual comment patrols and style cards now use the extension's AI settings (${eng.label}); auto patrol and formula insights stay unavailable.`))}</div>`;
             })()}
             <div class="set-grok-quota-box${s.aiProvider !== 'openai-compatible' && s.aiProvider !== 'xguru-pro' ? '' : ' hidden'}" data-grok-quota-box="1">
               ${renderGrokQuotaBoxInner(m, ui)}
@@ -2464,6 +2464,12 @@
       const isStyleBusy = Boolean(ui.bmStyleBusyHandle && ui.bmStyleBusyHandle.toLowerCase() === target.handle.toLowerCase());
       const isStyleEditing = Boolean(ui.bmStyleEditing);
       const styleCard = target.styleCard && String(target.styleCard.text || '').trim() ? target.styleCard : null;
+      const scEng = xcosEngineFor(s);
+      const scXcos = Boolean(scEng && scEng.id === 'xcos');
+      const scNote = renderCopilotXcosEngineNote(m, 'styleCard', { handle: target.handle, hasPosts: postCnt > 0, redo: Boolean(styleCard) });
+      const scErrHtml = ui.bmStyleError
+        ? `<div class="bm-err">${esc(ui.bmStyleError)}${scXcos ? ` <button type="button" class="chip-xs" data-act="xcos-open-options">${L('打开扩展设置', 'Open settings')}</button>` : ''}</div>`
+        : '';
 
       const header = `<div class="bm-dhead">
         <button type="button" class="back-btn" data-act="bm-back">${ICONS.back}<span>${L('对标近期爆款', 'Creator top posts')}</span></button>
@@ -2522,7 +2528,8 @@
           </div>
           <div class="bm-sc-body">${scLines}</div>
           <div class="bm-sc-note">${L('写稿时与近期推文共同生效，支持手动微调', 'Applied alongside recent posts when drafting — editable anytime')}</div>
-          ${ui.bmStyleError ? `<div class="bm-err">${esc(ui.bmStyleError)}</div>` : ''}
+          ${scNote}
+          ${scErrHtml}
         </div>`;
       } else {
         styleCardHtml = `<div class="bm-style-card empty">
@@ -2530,7 +2537,8 @@
             <span class="bm-sc-empty-txt">${L('提炼 3 条风格特征，与近期推文一起稳定复刻 TA 的写法', 'Distill 3 repeatable style traits to pair with recent posts')}</span>
             <button type="button" class="chip-xs pri" data-act="bm-style-extract" data-v="${esc(target.handle)}"${isStyleBusy ? ' disabled' : ''}>${ICONS.sparkle}<span>${isStyleBusy ? L('提炼中…', 'Distilling…') : L('提炼风格卡', 'Distill Card')}</span></button>
           </div>
-          ${ui.bmStyleError ? `<div class="bm-err">${esc(ui.bmStyleError)}</div>` : ''}
+          ${scNote}
+          ${scErrHtml}
         </div>`;
       }
 
@@ -2977,10 +2985,14 @@
       }
       const hasCard = Boolean(activeVoiceBm.styleCard && String(activeVoiceBm.styleCard.text || '').trim());
       const styleBusy = Boolean(o.styleBusyHandle && String(o.styleBusyHandle).toLowerCase() === activeVoiceHandle.toLowerCase());
+      const pillEng = xcosEngineFor(m && m.settings);
+      const pillTitle = !hasCard && pillEng && pillEng.id === 'xcos'
+        ? ` title="${esc(L('打开对标详情页：先查看发送范围，再点「提炼风格卡」', 'Opens the creator page: review what is sent, then distill'))}"`
+        : '';
       voiceMetaHtml = `<div class="cp-voice-meta">
         <span class="cp-vm-txt" title="${esc(statusTxt)}">${esc(statusTxt)}</span>
         <span class="cp-vm-acts">
-          ${acts.styleCard ? `<button type="button" class="cp-vm-pill${hasCard ? ' on' : ''}" data-act="${esc(acts.styleCard)}" data-v="${esc(activeVoiceHandle)}"${styleBusy ? ' disabled' : ''}>${styleBusy ? L('提炼中…', 'Distilling…') : (hasCard ? L('风格卡已启用', 'Style Card On') : L('提炼风格卡', 'Distill Card'))}</button>` : ''}
+          ${acts.styleCard ? `<button type="button" class="cp-vm-pill${hasCard ? ' on' : ''}" data-act="${esc(acts.styleCard)}" data-v="${esc(activeVoiceHandle)}"${pillTitle}${styleBusy ? ' disabled' : ''}>${styleBusy ? L('提炼中…', 'Distilling…') : (hasCard ? L('风格卡已启用', 'Style Card On') : L('提炼风格卡', 'Distill Card'))}</button>` : ''}
           ${acts.refresh ? `<button type="button" class="cp-vm-ref${fetchingVoice ? ' spinning' : ''}" data-act="${esc(acts.refresh)}" data-v="${esc(activeVoiceHandle)}" title="${L('刷新该分身近期推文', 'Refresh recent posts')}"${fetchingVoice ? ' disabled' : ''}>${ICONS.sync}</button>` : ''}
         </span>
       </div>`;

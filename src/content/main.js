@@ -1557,7 +1557,7 @@
     });
   }
 
-  /** 写稿、爆款拆解与评论区巡检专用；opts.xcosKind：'draft'（默认）| 'breakdown' | 'replyGuard' */
+  /** 写稿、爆款拆解、评论区巡检与风格卡提取专用；opts.xcosKind：'draft'（默认）| 'breakdown' | 'replyGuard' | 'styleCard' */
   function callCopilotAi(prompt, opts) {
     const eng = XD ? XD.currentEngine(settings, SAFE) : null;
     if (eng && eng.id === 'xcos') return callAiProvider(prompt, Object.assign({}, opts, { providerId: 'xcos' }));
@@ -1647,6 +1647,11 @@
     }
   }
 
+  /** 用 X Creator OS 引擎时，风格卡只在对标详情页（写明发送范围的地方）提炼 */
+  function styleCardNeedsDisclosure() {
+    return Boolean(XD && XD.currentEngine(settings, SAFE).id === 'xcos');
+  }
+
   async function extractStyleCardForBenchmark(bmHandle) {
     if (!handle || !acct || !B || !C || !bmHandle || ui.bmStyleBusyHandle) return;
     let bm = B.findBenchmark(acct, bmHandle);
@@ -1671,7 +1676,7 @@
     }
     const lang = V.resolveLang(settings && settings.lang);
     const prompt = C.buildStyleCardPrompt(bm, samplePack, lang);
-    const res = await callAiProvider(prompt, { timeoutMs: 45000 });
+    const res = await callCopilotAi(prompt, { xcosKind: 'styleCard', timeoutMs: 45000 });
     ui.bmStyleBusyHandle = null;
     if (!res || !res.ok) {
       ui.bmStyleError = (res && res.error) || V.L('风格卡提炼失败，请稍后重试', 'Style card extraction failed');
@@ -5315,7 +5320,8 @@
       const targetH = v || (ui.copilot && ui.copilot.voiceHandle);
       const bm = B && acct && targetH ? B.findBenchmark(acct, targetH) : null;
       if (!bm) return;
-      if (!bm.styleCard || !String(bm.styleCard.text || '').trim()) {
+      // X Creator OS 引擎：不在这里直接提炼，打开对标详情页，在「提炼风格卡」按钮旁先写明发送范围
+      if ((!bm.styleCard || !String(bm.styleCard.text || '').trim()) && !styleCardNeedsDisclosure()) {
         extractStyleCardForBenchmark(bm.handle);
         return;
       }
@@ -5727,7 +5733,7 @@
       const targetH = v || (settings && settings.replyGuardVoiceHandle);
       const bm = B && acct && targetH ? B.findBenchmark(acct, targetH) : null;
       if (!bm) return;
-      if (!bm.styleCard || !String(bm.styleCard.text || '').trim()) {
+      if ((!bm.styleCard || !String(bm.styleCard.text || '').trim()) && !styleCardNeedsDisclosure()) {
         extractStyleCardForBenchmark(bm.handle);
         return;
       }

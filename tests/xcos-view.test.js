@@ -320,15 +320,15 @@ test('扩展重新加载后：面板只提示刷新页面；页内控制器停�
   assert.match(src, /st\.code === 'context_invalidated'/);
 });
 
-test('帮我写稿、爆款拆解与评论区巡检：上游引擎被关闭时改走 X Creator OS 网关，只在用户点击时调用，不自动填入或发布', () => {
+test('帮我写稿、爆款拆解、评论区巡检与风格卡：上游引擎被关闭时改走 X Creator OS 网关，只在用户点击时调用，不自动填入或发布', () => {
   const main = read('src', 'content', 'main.js');
   assert.match(main, /xcosDraft: XD \} = window\.XP;/);
   assert.match(main, /sharedAiBrain\.registerProvider\('xcos', \{[\s\S]*?xcosCall\('aiGenerate', prompt, o\)/);
   const route = main.slice(main.indexOf('function callCopilotAi('), main.indexOf('function cacheCurrentCopilotDraft('));
   assert.match(route, /XD\.currentEngine\(settings, SAFE\)/);
   assert.match(route, /providerId: 'xcos'/);
-  // 只用于写稿、爆款拆解与评论区巡检：风格卡、爆款公式不改道
-  assert.equal((main.match(/callCopilotAi\(/g) || []).length, 5, '定义 1 处 + 写稿 + 拆解 + 巡检批量起草 + 巡检单条重写');
+  // 只用于写稿、爆款拆解、评论区巡检与风格卡：爆款公式不改道
+  assert.equal((main.match(/callCopilotAi\(/g) || []).length, 6, '定义 1 处 + 写稿 + 拆解 + 巡检批量起草 + 巡检单条重写 + 风格卡');
   const gen = main.slice(main.indexOf('async function generateCopilotDraft('), main.indexOf("window.addEventListener('message'"));
   assert.match(gen, /await callCopilotAi\(prompt,/);
   const bdGen = main.slice(main.indexOf('async function generateCopilotBreakdown('), main.indexOf('function formatBreakdownCopyText('));
@@ -339,9 +339,16 @@ test('帮我写稿、爆款拆解与评论区巡检：上游引擎被关闭时�
     assert.ok(start > 0, fn);
     return main.slice(start, main.indexOf('\n  }\n', start));
   };
-  for (const fn of ['extractStyleCardForBenchmark', 'maybeRefreshTopFormula']) {
-    assert.ok(!/callCopilotAi/.test(fnBody(fn)), `${fn} 不改道`);
+  assert.ok(!/callCopilotAi/.test(fnBody('maybeRefreshTopFormula')), '爆款公式解读不改道');
+  assert.match(fnBody('extractStyleCardForBenchmark'), /await callCopilotAi\(prompt, \{ xcosKind: 'styleCard', timeoutMs: 45000 \}\)/);
+  assert.ok(!/callAiProvider/.test(fnBody('extractStyleCardForBenchmark')));
+  // 风格卡：写稿面板与巡检设置里的「提炼风格卡」在 X Creator OS 引擎时不直接提炼，改为打开写明发送范围的对标详情页
+  assert.equal((main.match(/extractStyleCardForBenchmark\(/g) || []).length, 4, '定义 1 处 + 详情页按钮 + 两个分身入口');
+  for (const a of ['copilot-style-card-open', 'rg-style-card-open']) {
+    const seg = main.slice(main.indexOf(`act === '${a}'`), main.indexOf('return;\n    }', main.indexOf(`act === '${a}'`)));
+    assert.match(seg, /&& !styleCardNeedsDisclosure\(\)\) \{\n\s+extractStyleCardForBenchmark\(bm\.handle\);/, a);
   }
+  assert.match(main, /function styleCardNeedsDisclosure\(\) \{\n\s+return Boolean\(XD && XD\.currentEngine\(settings, SAFE\)\.id === 'xcos'\);/);
   assert.match(fnBody('runReplyGuardScan'), /await callCopilotAi\(prompt, \{ xcosKind: 'replyGuard', timeoutMs: 55000 \}\)/);
   assert.match(fnBody('regenerateOneReplyGuardCard'), /await callCopilotAi\(prompt, \{ timeoutMs: 45000 \}\)/);
   // 自动巡检不用 X Creator OS；设置弹窗的「立即巡检」在本页第一次时先停在召唤页（显示发送范围）
@@ -389,5 +396,8 @@ test('帮我写稿、爆款拆解与评论区巡检：上游引擎被关闭时�
   assert.match(view, /function rgProviderBadge\(settings\) \{\n\s+const eng = xcosEngineFor\(settings\);/);
   assert.match(view, /data-act="xcos-open-options"/);
   assert.match(view, /data-xcos-engine-note="1"/, 'XGuru 设置的 AI 引擎处写明改用 X Creator OS');
+  assert.match(view, /const scNote = renderCopilotXcosEngineNote\(m, 'styleCard', \{ handle: target\.handle, hasPosts: postCnt > 0, redo: Boolean\(styleCard\) \}\);/);
+  assert.equal((view.match(/\$\{scNote\}/g) || []).length, 2, '首次提炼与重新提炼前都显示发送范围');
+  assert.match(view, /与风格卡提取改用扩展设置页「AI 模型」的调用方式：\$\{eng\.label\}；自动巡检、爆款公式解读仍不可用/);
   assert.match(view, /点选后填入/, '发布按钮关闭时不提示「点选发布」');
 });
