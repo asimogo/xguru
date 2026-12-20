@@ -291,6 +291,9 @@ test('设置页：ChatGPT 登录按钮在点击的同步阶段申请权限；令
   assert.ok(rem.indexOf('Safety.save') < rem.indexOf("'xcos:chatgpt-remember'"), '先保存开关，再请后台写入或删除');
   // 「换用其他账号」说明会在「已连接应用」里多出一条
   assert.match(opts, /换用其他账号」还会丢掉本应用在 OpenAI 的注册/);
+  // 退出登录不会让「已连接应用」里的记录消失（OpenAI 文档）；未登录时可以「重新注册应用」
+  assert.match(opts, /吊销登录不会删除已注册的应用/);
+  assert.match(opts, /'data-act': 'chatgpt-reregister'/);
 });
 
 test('扩展重新加载后：面板只提示刷新页面；页内控制器停止读写扩展存储', () => {

@@ -167,6 +167,16 @@
    * 解析并校验回调网址。返回 { ok, code, clientId, scopes } 或 { ok:false, error:{ code, message } }。
    * 先核对 state；error=access_denied 时不换取令牌；新注册必须带回签发的 client_id；已注册时不得换成另一个 client_id。
    */
+  /**
+   * 用已签发的 client_id 登录时被拒绝为「应用无效」：多半是用户在 ChatGPT 设置里断开了本应用。
+   * OpenAI 文档只说吊销登录不会删除已注册的应用、用户可在 ChatGPT 设置中断开，没有说明断开后 client_id 是否失效，所以只给出提示。
+   */
+  const REREGISTER_HINT = '本应用在 OpenAI 的注册可能已在 ChatGPT 设置中断开：请在设置页点「重新注册应用」后再登录';
+
+  function isClientRejected(oauthError) {
+    return oauthError === 'invalid_client' || oauthError === 'unauthorized_client';
+  }
+
   function parseCallbackUrl(url, pending) {
     const fail = (code, message) => ({ ok: false, error: { code, message } });
     if (!isCallbackUrl(url, pending)) return fail('not_callback', '不是这次登录的回调网址（应以 http://127.0.0.1 开头，路径为 /auth/callback，端口与本次登录一致）');
@@ -175,6 +185,9 @@
     const iss = q.get('iss');
     if (iss && iss !== ISSUER) return fail('issuer_mismatch', `回调的签发方不是 ${ISSUER}`);
     const e = q.get('error');
+    if (e && !pending.isNew && isClientRejected(e)) {
+      return fail('client_rejected', `授权失败：${String(e).slice(0, 60)}。${REREGISTER_HINT}`);
+    }
     if (e) {
       return fail(e === 'access_denied' ? 'access_denied' : 'authorize_error', e === 'access_denied' ? '你在授权页取消了授权' : `授权失败：${String(e).slice(0, 60)}`);
     }
@@ -737,6 +750,8 @@
     startAuthorization,
     isCallbackUrl,
     parseCallbackUrl,
+    isClientRejected,
+    REREGISTER_HINT,
     parseTokenResponse,
     exchangeCode,
     refreshTokens,

@@ -592,13 +592,17 @@
     }
 
     async function onSignout(forget) {
-      if (forget && !window.confirm('退出并忘记这个 ChatGPT 账号？下次登录可以选择其他账号（需重新同意授权）。\n\n这会丢掉本应用在 OpenAI 的注册：下次登录会生成新的注册，ChatGPT 设置的「已连接应用」里会多出一条记录（旧的一条可在那里断开）。只想重新登录同一账号时，请用「退出登录」。')) return;
+      const ask = cg.signedIn
+        ? '退出并忘记这个 ChatGPT 账号？下次登录可以选择其他账号（需重新同意授权）。\n\n这会丢掉本应用在 OpenAI 的注册：下次登录会生成新的注册，ChatGPT 设置的「已连接应用」里会多出一条记录（旧的一条可在那里断开）。只想重新登录同一账号时，请用「退出登录」。'
+        : '忘记本机保存的应用注册？\n\n在 ChatGPT 设置里断开了 X Creator OS，或登录时提示应用无效时使用。下次登录会重新注册，ChatGPT 设置的「已连接应用」里会出现一条新记录。';
+      if (forget && !window.confirm(ask)) return;
       const res = await sendMessage({ type: 'xcos:chatgpt-signout', forget: !!forget });
       state.chatgptModels = null;
       await refreshAiStatus();
       if (!res.ok) setStatus(`退出失败：${res.error || res.code}`, true);
       else if (res.hadSession && !res.revoked) setStatus(`已在本机退出，但未能确认 OpenAI 已吊销登录（${res.revokeError || '未知原因'}）；可在 ChatGPT 设置中管理已授权的应用`, true);
-      else setStatus(forget ? '已退出并忘记该账号' : '已退出登录');
+      else if (forget) setStatus(res.hadSession ? '已退出并忘记该账号' : '已忘记应用注册：下次登录会重新注册');
+      else setStatus(`已退出登录${res.revoked ? '，OpenAI 已确认吊销这次登录' : ''}。ChatGPT 设置「已连接应用」里的 X Creator OS 不会因此消失，不再使用时请在那里断开`);
       render();
     }
 
@@ -724,7 +728,7 @@
     const pendingBlock = !signedIn && cg.pending
       ? h('div', { class: 'notice' }, [
         h('p', { text: '已在新标签页打开 ChatGPT 登录页。登录并同意授权后，该标签页会跳转到 http://127.0.0.1:端口/auth/callback，并显示「无法访问此网站」——这是正常的：本设置页会从地址栏读取授权码并自动完成登录，然后关闭该标签页。登录完成前请不要关闭本设置页。' }),
-        h('p', { text: '如果几秒后仍未完成，请把那个标签页地址栏中的完整网址复制粘贴到这里：' }),
+        h('p', { text: '如果几秒后仍未完成，请把那个标签页地址栏中的完整网址复制粘贴到这里（如果授权页提示应用无效或不存在，先点「取消登录」，再点「重新注册应用」）：' }),
         h('div', { class: 'inline-row' }, [pasteInput, h('button', { type: 'button', class: 'btn pri', text: '完成登录', onclick: onFinish })]),
         h('div', { class: 'btns' }, [h('button', { type: 'button', class: 'btn', text: '取消登录', onclick: onCancel })]),
       ])
@@ -734,10 +738,14 @@
       ? [
         h('button', { type: 'button', class: 'btn', text: '退出登录', onclick: () => onSignout(false) }),
         h('button', { type: 'button', class: 'btn', text: '换用其他账号', onclick: () => onSignout(true) }),
-        h('span', { class: 'hint', text: '「退出登录」会通知 OpenAI 吊销本次授权；「换用其他账号」还会丢掉本应用在 OpenAI 的注册，下次登录时 ChatGPT 设置的「已连接应用」里会多出一条记录（旧的一条可在那里断开）。' }),
+        h('span', { class: 'hint', text: '「退出登录」会通知 OpenAI 吊销这次登录，但 ChatGPT 设置「已连接应用」里的 X Creator OS 不会因此消失（OpenAI 文档：吊销登录不会删除已注册的应用），彻底断开要在那里操作。「换用其他账号」还会丢掉本应用在 OpenAI 的注册，下次登录时那里会多出一条新记录。' }),
       ]
       : cg.pending ? [] : [
         h('button', { type: 'button', class: 'btn pri siwc', 'data-oai-siwc-button': '', text: 'Continue with ChatGPT', disabled: !ai.enabled, title: ai.enabled ? null : '需先打开上方「AI 辅助功能总开关」', onclick: onSignin }),
+        ...(cg.registered ? [
+          h('button', { type: 'button', class: 'btn', text: '重新注册应用', 'data-act': 'chatgpt-reregister', onclick: () => onSignout(true) }),
+          h('span', { class: 'hint', text: '本机记着 OpenAI 发给本应用的注册，下次登录沿用它。如果你在 ChatGPT 设置里断开了 X Creator OS，或登录时提示应用无效，先点「重新注册应用」再登录（会出现一条新记录）。' }),
+        ] : []),
       ];
 
     return [
@@ -794,6 +802,7 @@
           '官方要求回调地址为本机 http://127.0.0.1:端口/auth/callback。浏览器扩展不能在本机开端口，所以由本设置页读取登录标签页跳转到的网址来取得授权码（OpenAI 文档未覆盖这种做法），因此登录时要保持本设置页打开；读不到时可手动粘贴网址。',
           '默认情况下登录令牌只保存在浏览器内存（chrome.storage.session），x.com 上的脚本都读不到，不写入硬盘、日志、备份或导出文件；关闭浏览器、重新加载或更新扩展时清除，之后需要重新登录。每次登录 OpenAI 都会发一封「某个应用对你账户的访问权限已更新」的通知邮件，ChatGPT 设置的「已连接应用」里也可能多出一条记录；扩展丢失内存中的令牌时来不及通知 OpenAI 吊销，旧记录需要在那里手动断开。',
           '打开「记住登录」后，续期令牌（refresh token）与 client_id、账号 ID、授权范围另存到本机存储（chrome.storage.local，与 API Key 同一存储区；扩展在 x.com 上的内容脚本也能读到，网页自身的脚本读不到），访问令牌仍只在内存；不进入备份与导出。续期令牌轮换时同步更新；关闭开关、退出登录、换用其他账号或续期被 OpenAI 拒绝时立即删除。OpenAI 建议不要把令牌放在浏览器存储中，这一选项偏离了该建议。',
+          '「退出登录」按 OpenAI 发布的吊销地址（auth.openai.com/api/accounts/oauth/revoke，与其 openid-configuration 一致）吊销续期令牌。OpenAI 文档说明吊销登录不会删除已注册的应用，ChatGPT 设置「已连接应用」里的记录要在那里断开（2026-12-20 实测退出后记录仍在）。',
           '本机长期保存：随机生成的本机标识、OpenAI 签发给本应用的 client_id、账号 ID（sub）与邮箱，用于下次登录时沿用同一个应用注册并核对是同一账号。client_id 在授权页跳回时就先记下（即使随后换取令牌失败），避免下次登录生成新的注册。',
           '调用 POST https://api.openai.com/v1/responses，固定 store=false、stream=true；不发送温度与输出上限参数（订阅额度调用不支持）。',
           '额度用完、账号不符合条件时会明确提示，不会自动改用 API Key 或其他计费方式。',

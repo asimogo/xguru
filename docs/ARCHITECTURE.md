@@ -170,7 +170,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:chatgpt-signin` | 仅设置页 | 要求 ChatGPT 账号模式与三个可选权限；生成 PKCE / state / nonce（存会话存储），在新标签页打开授权页 |
 | `xcos:chatgpt-finish` | 仅设置页 | 用户粘贴的回调网址（读不到登录标签页时的备用方式），处理同下 |
 | `xcos:chatgpt-cancel` | 仅设置页 | 放弃进行中的登录 |
-| `xcos:chatgpt-signout` | 仅设置页 | 吊销刷新令牌（会话中的与「记住登录」保存的；网络或服务端错误时各最多 3 次），清除内存与本机保存的令牌；`forget: true` 时同时忘记账号注册，保留本机标识 |
+| `xcos:chatgpt-signout` | 仅设置页 | 吊销刷新令牌（会话中的与「记住登录」保存的；网络或服务端错误时各最多 3 次），清除内存与本机保存的令牌；`forget: true` 时同时忘记账号注册，保留本机标识（未登录时也可用，即设置页的「重新注册应用」） |
 | `xcos:chatgpt-remember` | 仅设置页 | 设置页保存「记住登录」开关后调用：开关打开且已登录时把当前续期令牌写入 `xcos:chatgptSaved`，关闭时立即删除 |
 | `xcos:chatgpt-ack-welcome` | 仅设置页 | 记录已看过「You’re using your ChatGPT plan」提示 |
 | `xcos:open-options` | 内容脚本 | 打开扩展设置页 |

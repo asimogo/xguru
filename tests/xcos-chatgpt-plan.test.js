@@ -397,6 +397,7 @@ function fakeOpenAI(opts) {
     clientId: o.clientId || 'oaiapp_test',
     sub: o.sub || 'user-1',
     refreshError: '',
+    exchangeError: '',
     responses: o.responses || (() => sse(completedEvents('{"ok":true}'))),
     async fetchImpl(url, init) {
       const u = String(url);
@@ -406,6 +407,7 @@ function fakeOpenAI(opts) {
         const p = new URLSearchParams(init.body);
         entry.form = Object.fromEntries(p);
         if (p.get('grant_type') === 'refresh_token' && server.refreshError) return jsonRes(400, { error: server.refreshError });
+        if (p.get('grant_type') === 'authorization_code' && server.exchangeError) return jsonRes(401, { error: server.exchangeError });
         n++;
         const idToken = await signJwt(idClaims({ aud: server.clientId, sub: server.sub, nonce: server.nonce }));
         return jsonRes(200, { access_token: `AT-${n}`, refresh_token: `RT-${n}`, id_token: idToken, token_type: 'Bearer', expires_in: 3600, scope: o.scope || 'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct' });
@@ -863,4 +865,62 @@ test('记住登录：续期被拒时删除本机保存的令牌；退出登录�
   assert.ok(deps.storageArea.data[Bg.XCOS_CHATGPT_SAVED]);
   await call({ type: 'xcos:chatgpt-signout', forget: true }, EXT_PAGE, deps);
   assert.ok(!(Bg.XCOS_CHATGPT_SAVED in deps.storageArea.data));
+});
+
+/* ---------- 在 ChatGPT 设置里断开本应用之后 ---------- */
+
+test('应用注册被拒（invalid_client）时提示重新注册；未登录时也能忘记应用注册，下次登录重新注册', async () => {
+  const pending = { state: 's', redirectUri: 'http://127.0.0.1:1455/auth/callback', clientId: 'oaiapp_old', isNew: false };
+  const r1 = Plan.parseCallbackUrl('http://127.0.0.1:1455/auth/callback?error=invalid_client&state=s', pending);
+  assert.equal(r1.error.code, 'client_rejected');
+  assert.match(r1.error.message, /重新注册应用/);
+  const r2 = Plan.parseCallbackUrl('http://127.0.0.1:1455/auth/callback?error=invalid_client&state=s', Object.assign({}, pending, { isNew: true, clientId: 'dynamic_agent_client' }));
+  assert.equal(r2.error.code, 'authorize_error', '首次注册时不提示重新注册');
+  assert.equal(Plan.parseCallbackUrl('http://127.0.0.1:1455/auth/callback?error=access_denied&state=s', pending).error.code, 'access_denied');
+
+  const server = fakeOpenAI();
+  const deps = makeDeps(server);
+  await signIn(deps, server);
+  const hostId = deps.storageArea.data[Bg.XCOS_CHATGPT_KEY].hostId;
+  await call({ type: 'xcos:chatgpt-signout' }, EXT_PAGE, deps);
+
+  // 用户在 ChatGPT 设置里断开了本应用：用旧 client_id 换取令牌被拒
+  server.exchangeError = 'invalid_client';
+  const again = await signIn(deps, server);
+  assert.equal(again.done.code, 'client_rejected');
+  assert.match(again.done.error, /重新注册应用/);
+  let st = await call({ type: 'xcos:ai-status' }, EXT_PAGE, deps);
+  assert.equal(st.chatgpt.signedIn, false);
+  assert.equal(st.chatgpt.registered, true);
+  assert.match(st.chatgpt.lastError, /重新注册应用/);
+
+  // 未登录时「重新注册应用」：不发吊销请求，只忘记注册（保留本机标识）
+  const revokesBefore = server.log.filter((e) => e.url === Plan.REVOKE_URL).length;
+  const forgot = await call({ type: 'xcos:chatgpt-signout', forget: true }, EXT_PAGE, deps);
+  assert.deepEqual(forgot, { ok: true, hadSession: false, revoked: false, revokeError: '' });
+  assert.equal(server.log.filter((e) => e.url === Plan.REVOKE_URL).length, revokesBefore);
+  assert.deepEqual(deps.storageArea.data[Bg.XCOS_CHATGPT_KEY], { hostId });
+  st = await call({ type: 'xcos:ai-status' }, EXT_PAGE, deps);
+  assert.equal(st.chatgpt.registered, false);
+
+  // 下次登录重新动态注册
+  server.exchangeError = '';
+  const fresh = await signIn(deps, server);
+  assert.equal(fresh.done.ok, true, fresh.done.error);
+  const q = new URL(deps.tabsLog.created[deps.tabsLog.created.length - 1].url).searchParams;
+  assert.equal(q.get('client_id'), 'dynamic_agent_client');
+  assert.equal(q.get('agent_name_hint'), 'X Creator OS');
+  assert.equal(q.get('ext_agent_host_id'), hostId, '本机标识不变');
+
+  // 续期时被拒为 invalid_client：不删除令牌（可能是暂时的），访问令牌未过期时照常使用，同时提示重新注册
+  deps.sessionArea.data[Bg.XCOS_CHATGPT_TOKENS].expiresAt = Date.now() + 10_000;
+  server.refreshError = 'invalid_client';
+  const stillValid = await call({ type: 'xcos:ai-chat', messages: MESSAGES }, X_SENDER, deps);
+  assert.equal(stillValid.ok, true, stillValid.error);
+  assert.ok(deps.sessionArea.data[Bg.XCOS_CHATGPT_TOKENS]);
+  assert.match((await call({ type: 'xcos:ai-status' }, EXT_PAGE, deps)).chatgpt.lastError, /重新注册应用/);
+  deps.sessionArea.data[Bg.XCOS_CHATGPT_TOKENS].expiresAt = Date.now() - 1000;
+  const expired = await call({ type: 'xcos:ai-chat', messages: MESSAGES }, X_SENDER, deps);
+  assert.equal(expired.ok, false);
+  assert.match(expired.error, /重新注册应用/);
 });

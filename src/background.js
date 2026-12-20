@@ -737,11 +737,15 @@
           if (e && e.terminal) {
             await session.remove(XCOS_CHATGPT_TOKENS);
             await area.remove(XCOS_CHATGPT_SAVED);
-            await setChatgptState(session, { lastError: `${restoring ? '记住的' : ''}登录已失效（${e.oauthError || '刷新被拒绝'}），请重新登录` });
+            const hint = Plan.isClientRejected(e.oauthError) ? `；${Plan.REREGISTER_HINT}` : '';
+            await setChatgptState(session, { lastError: `${restoring ? '记住的' : ''}登录已失效（${e.oauthError || '刷新被拒绝'}），请重新登录${hint}` });
             throw chatgptErr('chatgpt_signed_out', 'ChatGPT 登录已失效，请在设置页「AI 模型」重新登录');
           }
+          // invalid_client 不当作终止性错误（不删除令牌），但多半是应用注册已在 ChatGPT 设置中断开：给出重新注册的提示
+          const rejectedHint = e && Plan.isClientRejected(e.oauthError) ? `；${Plan.REREGISTER_HINT}` : '';
+          if (rejectedHint) await setChatgptState(session, { lastError: `刷新登录被拒（${e.oauthError}）${rejectedHint}` });
           if (!restoring && !force && Date.now() < cur.expiresAt) return cur.accessToken;
-          throw chatgptErr(e && e.code === 'network' ? 'network' : 'refresh_failed', `刷新 ChatGPT 登录失败：${(e && e.message) || '未知错误'}`);
+          throw chatgptErr(e && e.code === 'network' ? 'network' : 'refresh_failed', `刷新 ChatGPT 登录失败：${(e && e.message) || '未知错误'}${rejectedHint}`);
         }
       })().finally(() => { chatgptRefreshing = null; });
     }
@@ -856,10 +860,12 @@
       closeTabQuietly(d, pending.tabId);
       return { ok: true, planUsage };
     } catch (e) {
+      const rejected = !pending.isNew && e && Plan.isClientRejected(e.oauthError);
+      const message = rejected ? `${e.message}。${Plan.REREGISTER_HINT}` : ((e && e.message) || '登录失败');
       await session.remove(XCOS_CHATGPT_PENDING);
-      await setChatgptState(session, { lastError: (e && e.message) || '登录失败' });
+      await setChatgptState(session, { lastError: message });
       closeTabQuietly(d, pending.tabId);
-      return { ok: false, code: (e && e.code) || 'error', error: (e && e.message) || '登录失败' };
+      return { ok: false, code: rejected ? 'client_rejected' : ((e && e.code) || 'error'), error: message };
     } finally {
       chatgptCallbackBusy = '';
     }
