@@ -197,6 +197,10 @@
     return `<p class="plan-ind"><span class="pill">Using ChatGPT plan</span><span class="muted">用你的 ChatGPT 订阅额度调用</span><a href="${CHATGPT_USAGE_URL}" target="_blank" rel="noopener noreferrer">Manage usage</a></p>`;
   }
 
+  /** 超时：多见于推理型模型（先思考、后输出），给出可操作的设置项 */
+  const TIMEOUT_HINT = `<p class="muted">推理型模型会先思考再输出，耗时可能超过「单次超时」。可在设置页「AI 模型」把单次超时调高（最长 120 秒），或把推理强度调低（如 low）后重试。</p>
+      <div class="btns"><button type="button" class="btn" data-act="open-options">打开设置页</button></div>`;
+
   /** ChatGPT 订阅额度用完：不重试，也不改用其他计费方式 */
   function renderUsageLimit(err) {
     return `<div class="limit" role="alert">
@@ -322,7 +326,7 @@
         if (limitHit) {
           aiBlock.push(renderUsageLimit(s.error));
         } else if (s.status === 'error' && s.error) {
-          aiBlock.push(`<p class="err">AI 评估失败：${esc(s.error.message)}</p>${list(s.error.details, 'errs')}<p class="muted">本地初筛结果不受影响。</p>`);
+          aiBlock.push(`<p class="err">AI 评估失败：${esc(s.error.message)}</p>${list(s.error.details, 'errs')}${s.error.code === 'timeout' ? TIMEOUT_HINT : ''}<p class="muted">本地初筛结果不受影响。</p>`);
         }
         if (s.ai && s.ai.ready) {
           if (viaPlan && !limitHit) aiBlock.push(renderPlanIndicator());

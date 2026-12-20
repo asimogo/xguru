@@ -46,6 +46,7 @@
   - 界面：「Continue with ChatGPT」登录按钮；「Use your ChatGPT plan」说明与 Learn more；首次登录后一次性提示「You’re using your ChatGPT plan」；模型选择处与推文面板「分析价值」旁显示「Using ChatGPT plan」与 Manage usage；模型列表由 `GET /v1/models` 按账号返回（只取 `visibility=list`）。
   - 新增模块 `src/core/chatgpt-plan.js`（只在后台与设置页加载，不注入 x.com）；新消息 `xcos:chatgpt-signin` / `-finish` / `-cancel` / `-signout` / `-ack-welcome`（只允许设置页）；`xcos:ai-status` 增加 `chatgpt` 状态（x.com 页面拿不到邮箱）。所需权限 `auth.openai.com`、`api.openai.com`、`127.0.0.1` 都是可选权限，点击登录时申请；必需权限仍只有 `storage`。
   - 评估记录的 `channel` 增加 `chatgpt`；决策记录 CSV 的「评估通道」显示「ChatGPT 账号」。手动转交的标题改为「手动转交（复制粘贴）」。
+- AI 请求超时时，面板说明推理型模型耗时较长，建议调高「单次超时」（最长 120 秒）或调低推理强度，并提供「打开设置页」按钮。旧版本保存的设置会保留原来的超时值（如 30 秒），不会被新的默认值 60 秒覆盖。
 - 上游「清空数据」（`store.clearAll`）：只删除上游数据（账号数据、设置、上游 Key 与 Pro Token、诊断日志等），保留所有 `xcos:` 前缀的 X Creator OS 数据（账号战略、评估与决策记录、AI 设置与 Key、安全配置、首次引导关闭记录）。原来调用 `chrome.storage.local.clear()` 会把它们一并删除。确认框写明保留范围；X Creator OS 数据在扩展设置页「数据与隐私」单独导出或清除。
 
 ### 未完成 / 已知问题

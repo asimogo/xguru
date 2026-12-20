@@ -118,6 +118,10 @@ test('面板：未评估时显示分析按钮与数据发送范围；AI 未就�
   assert.ok(failed.includes('缺少 reasons'));
   assert.ok(failed.includes('本地初筛结果不受影响'));
   assert.ok(!failed.includes('class="score"'), '失败时不展示任何分数');
+  assert.ok(!failed.includes('单次超时'), '非超时错误不显示超时建议');
+  const timedOut = XV.renderPanel(Object.assign({}, base, { ai: { ready: true, mode: 'chatgpt' }, status: 'error', error: { code: 'timeout', message: '请求超时（30 秒）', details: [] } }));
+  assert.ok(timedOut.includes('请求超时（30 秒）') && timedOut.includes('单次超时调高') && timedOut.includes('推理强度调低'));
+  assert.ok(timedOut.includes('data-act="open-options"') && timedOut.includes('data-act="analyze"'), '超时后可直接打开设置或重新分析');
   const loading = XV.renderPanel(Object.assign({}, base, { ai: { ready: true }, status: 'loading' }));
   assert.ok(loading.includes('data-act="cancel"'));
   const unconfigured = XV.renderPanel({ configured: false, handle: 'ArchAsset', presetAvailable: true });
