@@ -23,6 +23,7 @@
   const XVEL = XP.xcosVelocity;
   const XA = XP.xcosAuthor;
   const XM = XP.xcosMarkdown;
+  const XRP = XP.xcosReplyParent;
   if (!TM || !ST || !CJ || !DL || !XS || !XV || !SAFE || typeof chrome === 'undefined' || !chrome.storage) return;
 
   const store = XS.createStore(chrome.storage.local);
@@ -43,6 +44,9 @@
   const inflight = new Map();
   const targetsById = new Map();
   const TARGETS_MAX = 300;
+  // 通知页「被回复的原帖」：推文卡片 → { node, key }
+  const NOTIFICATIONS_RE = /^\/notifications(\/|$)/;
+  const replyParentRows = new Map();
 
   let handle = '';
   let strategy = null;
@@ -124,6 +128,85 @@
 
   function removeAllBadges() {
     document.querySelectorAll('[data-xcos-badge]').forEach((el) => el.remove());
+    clearReplyParents();
+  }
+
+  /* ---------- 通知页：被回复的原帖 ---------- */
+
+  function clearReplyParents() {
+    for (const row of replyParentRows.values()) row.node.remove();
+    replyParentRows.clear();
+  }
+
+  /** 回复正文（没有正文时是图片、视频、链接卡片或操作栏）所在的那一块：在它前面插入原帖 */
+  function replyParentAnchor(target) {
+    const card = target.tweetContainer;
+    if (!card || !target.headerRow || !card.contains(target.headerRow)) return null;
+    const sel = '[data-testid="tweetText"], [data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="card.wrapper"], [role="group"]';
+    for (const el of card.querySelectorAll(sel)) {
+      if (target.headerRow.contains(el) || el.contains(target.headerRow) || el.closest('[data-xcos-reply-parent]')) continue;
+      if (C && typeof C.isInsideQuotedCard === 'function' && C.isInsideQuotedCard(el, card)) continue;
+      let block = el;
+      while (block.parentElement && block.parentElement !== card && !block.parentElement.contains(target.headerRow)) block = block.parentElement;
+      return block.parentElement ? block : null;
+    }
+    return null;
+  }
+
+  function ownPostFor(id) {
+    const h = host();
+    try {
+      return h && typeof h.getOwnPost === 'function' ? h.getOwnPost(id) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function renderReplyParentNode(parent, dark) {
+    const node = document.createElement('div');
+    node.setAttribute('data-xcos-reply-parent', parent.id);
+    node.dataset.theme = dark ? 'dark' : 'light';
+    const shadow = node.attachShadow({ mode: 'closed' });
+    shadow.innerHTML = `<style>${XV.REPLY_PARENT_CSS}</style>${XV.renderReplyParent(parent)}`;
+    // 点击原帖链接只打开链接，不触发 X 整行跳到这条回复（链接的默认动作保留）
+    for (const type of ['click', 'auxclick', 'pointerdown', 'mousedown', 'mouseup', 'keydown']) {
+      shadow.addEventListener(type, (ev) => ev.stopPropagation());
+    }
+    return node;
+  }
+
+  /** 只在通知页：回复上方显示被回复的原帖（只用本页已收到的推文与本机已同步的本账号帖子，找不到就不显示） */
+  function decorateReplyParents(targets, now) {
+    if (!XRP || !NOTIFICATIONS_RE.test(location.pathname)) {
+      if (replyParentRows.size) clearReplyParents();
+      return;
+    }
+    const dark = isDarkTheme();
+    const keep = new Set();
+    const lookup = { facts: (id) => factsCache.get(id) || null, ownPost: ownPostFor };
+    for (const target of targets || []) {
+      if (!target || target.isQuoted || !target.linkInfo || !target.tweetContainer) continue;
+      const card = target.tweetContainer;
+      if (keep.has(card)) continue;
+      const facts = factsForTarget(target, now);
+      const parent = facts ? XRP.parentFor(facts, lookup, { selfHandle: handle }) : null;
+      const anchor = parent ? replyParentAnchor(target) : null;
+      if (!anchor) continue;
+      keep.add(card);
+      const key = `${facts.id}|${XRP.parentKey(parent, dark)}`;
+      const row = replyParentRows.get(card);
+      if (row && row.key === key && row.node.isConnected && row.node.nextSibling === anchor) continue;
+      if (row) row.node.remove();
+      const node = renderReplyParentNode(parent, dark);
+      anchor.parentNode.insertBefore(node, anchor);
+      replyParentRows.set(card, { node, key });
+    }
+    for (const [card, row] of replyParentRows) {
+      if (!keep.has(card) || !card.isConnected) {
+        row.node.remove();
+        replyParentRows.delete(card);
+      }
+    }
   }
 
   /* ---------- 账号与数据 ---------- */
@@ -421,6 +504,7 @@
       targetsById.set(facts.id, target);
       while (targetsById.size > TARGETS_MAX) targetsById.delete(targetsById.keys().next().value);
     }
+    decorateReplyParents(targets, now);
     if (panel && panel.tweetId && panel.anchor && !panel.anchor.isConnected) {
       const replacement = document.querySelector(`[data-xcos-badge][data-xcos-tweet="${CSS.escape(panel.tweetId)}"]`);
       if (replacement) panel.anchor = replacement;
@@ -1109,6 +1193,7 @@
 
   function onRouteChange() {
     closePanel();
+    if (!NOTIFICATIONS_RE.test(location.pathname)) clearReplyParents();
   }
 
   function wantsTargets() {

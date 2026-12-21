@@ -125,7 +125,8 @@
 | `src/core/xcos-velocity.js` | 内容脚本 / Node | 观测区间流速（§7.10）：记录同一条推文在本页先后读到的公开浏览数（1 分钟内合并、变小或迟到的读数不记、最多 8 次），取最新读数与至少相隔 5 分钟的最近一次读数算每小时增量，并与发布以来的平均流速对比；纯函数 |
 | `src/core/xcos-author.js` | 内容脚本 / Node | 作者底细（§7.10）：从接口响应中找出用户对象（新旧两种字段），整理为粉丝 / 关注数、注册时间、关注关系、认证类型、模仿 / 评论 / 粉丝账号标签、受保护、自填地区、网站、简介、职业分类、所属机构；缺失字段不猜；生成面板的行；纯函数 |
 | `src/core/xcos-markdown.js` | 内容脚本 / Node | 复制为 Markdown / 导出 .md（§7.10）：推文事实 → 带文件头的 Markdown（正文行首转义、图片与视频封面、被引用的推文）；X 文章阅读视图的正文 DOM → Markdown（只读基本的 DOM 属性）；纯函数 |
-| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、观测区间流速的读数与作者资料（只在内存）、「保存为素材」的 Markdown 与下载链接、徽章注入、面板交互、评估流程（API / ChatGPT 账号 / 手动转交）、决策记录；写稿通道（`aiGenerate`）、粗鄙流（`coarseGenerate`）与「用这个角度写稿」 |
+| `src/core/xcos-reply-parent.js` | 内容脚本 / Node | 通知页被回复的原帖（§7.10）：按回复的 `inReplyToStatusId` 在本页推文事实或本账号已同步的帖子里找原帖，整理为作者、链接、文字（去 t.co、最多 280 字）、文章与媒体标记；找不到返回 null；纯函数 |
+| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、观测区间流速的读数与作者资料（只在内存）、「保存为素材」的 Markdown 与下载链接、通知页被回复的原帖、徽章注入、面板交互、评估流程（API / ChatGPT 账号 / 手动转交）、决策记录；写稿通道（`aiGenerate`）、粗鄙流（`coarseGenerate`）与「用这个角度写稿」 |
 | `src/options/*` | 扩展设置页 | 账号战略、内容评估、AI 模型、数据与隐私、决策记录；账号包导出、导入预览与合并 |
 
 战略引擎的规则见 [STRATEGY_ENGINE.md](STRATEGY_ENGINE.md)。
@@ -177,7 +178,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `openCopilotForSource` / `ensureReplyThreadContext` | 新选项 `noContextFetch`：为真时只用页面与已捕获的数据补全原帖上下文，不重放 `TweetDetail` |
 | `setHandle`、`handleCopilotInput`、写稿面板的 `keydown` 与点击处理、`renderCopilotPortal` | 续写与回看：`sequelCall('onHandle', h)`；带 `data-seq-field` 的输入转给 `onInput` / `onKey`；`seq-` 开头的操作转给 `onAction`；输入框 `cp-seq-inp` 有焦点时不重绘主区。`view.js` 的 `renderCopilotParts` 在 `cp.mode === 'sequel'` 时交给 `growthView.renderSequelParts`，`renderTop` 在功能开启时给每行加「续写」、列表下方加入口（关闭时输出与原来相同） |
 
-`xcosCall` 捕获异常并写诊断日志，X Creator OS 出错不会影响上游功能。反方向，`main.js` 暴露 `XP.xcosHost = { requestScan, getHandle, openDraft }`，以及续写用的 `XP.sequelHost = { getHandle, getAcct, getUi, render, lang, callAi, outputLang, fill }`（`fill` 只填入、不发布；`sequelCall` 同样捕获异常）。
+`xcosCall` 捕获异常并写诊断日志，X Creator OS 出错不会影响上游功能。反方向，`main.js` 暴露 `XP.xcosHost = { requestScan, getHandle, openDraft, getOwnPost }`（`getOwnPost` 只读本账号已同步的帖子，返回副本），以及续写用的 `XP.sequelHost = { getHandle, getAcct, getUi, render, lang, callAi, outputLang, fill }`（`fill` 只填入、不发布；`sequelCall` 同样捕获异常）。
 
 ### 7.3 后台消息
 
@@ -229,7 +230,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 ### 7.5 内容脚本加载顺序
 
-`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
+`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
 
 ### 7.6 帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式（Phase 2 先行项）
 
@@ -391,4 +392,6 @@ chrome.storage.onChanged → 各标签页的 sequel.js 刷新面板
 **作者底细**：`ingestJson` 同时用 `xcos-author.extractAuthors` 从每份响应里读出用户对象（推文作者、被引用与被转帖的作者、个人主页的用户资料），按账号名小写合并（新读到的非空字段覆盖，最多 3000 个，只在内存）。详情面板在「X 公开数据」之后加一块「作者底细 · @账号」，只列响应里有的字段；关注关系来自 X 返回的当前登录账号视角，作者是当前账号时不写；某一方向未知时只写已知的方向。面板打开时读到这位作者的新资料会刷新。不调用 `AboutAccountQuery`，因此没有上游 Pro 版的平台判定所在地、改名记录、客户端来源与认证时间。
 
 **复制为 Markdown / 导出 .md**：详情面板在「作者底细」之后加「保存为素材」。内容由 `xcos-markdown.postMarkdown` 用面板当前的推文事实生成：文件头（来源链接、作者、发布时间、类型、语言、此刻的公开数据与读取时间、导出时间；值一律 JSON 引号转义）、正文（行首会变成 Markdown 结构的写法加反斜杠）、`radar.extractTweetFacts` 新增的 `media`（https 的 twimg.com 图片与视频封面，最多 4 个）、被引用的推文。推文卡片里有 X 文章阅读视图（`[data-testid="twitterArticleRichTextView"]`，块元素带 `data-block="true"`）时，`readArticle` 把正文转成 Markdown，按文章导出并用标题命名；没有阅读视图的文章只有标题与摘要并写明。「复制为 Markdown」点击时生成并写入剪贴板；「导出 .md」是面板里的 `<a download>`，`renderPanel` 每次重绘时生成新的 Blob 地址（旧地址 30 秒后释放），由用户点击下载，`onPanelClick` 对它不拦默认动作。不发请求、不写入存储、不需要 `downloads` 权限。
+
+**通知页显示被回复的原帖**：`decorate` 在徽章之后调用 `decorateReplyParents`，只在 `/notifications` 路径工作。对每条推文卡片，用它的推文事实（接口响应里的 `in_reply_to_status_id_str`；只有 DOM 兜底时没有，不显示）经 `xcos-reply-parent.parentFor` 找原帖：先查本页的推文事实缓存，再经 `main.js` 的 `xcosHost.getOwnPost` 查本账号已同步的帖子（`acct:<handle>.posts`，按 ID 建索引，返回副本）。找到后在卡片里回复正文（没有正文时是图片、视频、链接卡片或操作栏）所在的那一块前面插入一个带封闭 Shadow DOM 的节点；节点按「回复 ID + 原帖内容 + 主题」记键，重绘时内容与位置不变就不动。Shadow 根上拦下 `click`、`auxclick`、`pointerdown`、`mousedown`、`mouseup`、`keydown` 的冒泡，因此点原帖链接只打开链接（新标签页），不触发 X 的整行跳转。卡片消失、离开通知页、X Creator OS 关闭时移除。
 

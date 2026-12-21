@@ -411,6 +411,37 @@
     return `${head}<div class="body">${notice}${sections.join('')}</div>`;
   }
 
+  /**
+   * 通知页：回复上方的「被回复的原帖」一行（xcos-reply-parent.parentFor 的结果）。
+   * 整行是指向原帖的链接，在新标签页打开；文字最多两行。
+   */
+  function renderReplyParent(parent) {
+    const p = parent || {};
+    if (!p.id || !/^https:\/\/x\.com\//.test(String(p.url || ''))) return '';
+    const whose = p.mine ? '你的' : p.authorHandle ? ` @${esc(p.authorHandle)} 的` : '';
+    const kind = p.isArticle ? '文章' : '帖子';
+    const mediaNote = p.media === 'video' ? ' · 含视频' : p.media === 'image' ? ' · 含图片' : '';
+    const text = p.text ? esc(p.text) : (p.media === 'video' ? '［视频］' : '［图片］');
+    return `<a class="rp" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="在新标签页打开被回复的${kind}">
+      <span class="rp-lbl">回复了${whose}${kind}${mediaNote}</span><span class="rp-text" dir="auto">${text}</span></a>`;
+  }
+
+  const REPLY_PARENT_CSS = `
+    :host { display: block; margin: 4px 0 6px; min-width: 0; }
+    .rp { position: relative; display: block; padding: 1px 4px 1px 12px; border-radius: 4px; text-decoration: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #536471; }
+    .rp::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 0; width: 3px; border-radius: 3px; background: #1d9bf0; }
+    .rp-lbl { display: block; font-size: 12px; line-height: 16px; }
+    .rp-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+      font-size: 14px; line-height: 19px; }
+    .rp:hover, .rp:focus-visible { background: rgba(29, 155, 240, 0.06); }
+    .rp:hover .rp-text, .rp:focus-visible .rp-text { color: #1d9bf0; }
+    .rp:focus-visible { outline: 2px solid #1d9bf0; outline-offset: 1px; }
+    :host([data-theme="dark"]) .rp { color: #8b98a5; }
+    :host([data-theme="dark"]) .rp:hover .rp-text, :host([data-theme="dark"]) .rp:focus-visible .rp-text { color: #6cc4ff; }
+  `;
+
   const BADGE_CSS = `
     .xcos-badge {
       position: relative; z-index: 1;
@@ -515,6 +546,8 @@
     intervalText,
     renderAuthor,
     renderExport,
+    renderReplyParent,
+    REPLY_PARENT_CSS,
     colorForEvaluation,
     colorForScreen,
     CHOICE_BUTTONS,

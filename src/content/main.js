@@ -43,6 +43,8 @@
       getHandle: () => handle,
       /* X Creator OS 面板「用这个角度写稿」：只打开写稿面板并预填思路，生成仍需用户点「开始写稿」 */
       openDraft: (src, o) => openDraftFromXcos(src, o),
+      /* X Creator OS 通知页「被回复的原帖」：只读本机已同步的本账号帖子，返回副本 */
+      getOwnPost: (id) => ownPostById(id),
     },
   });
 
@@ -1128,6 +1130,15 @@
       if (oldestKey === undefined) break;
       tweetMetaCache.delete(oldestKey);
     }
+  }
+
+  let ownPostIndex = { src: null, map: null };
+  function ownPostById(id) {
+    const posts = acct && Array.isArray(acct.posts) ? acct.posts : null;
+    if (!posts || !id) return null;
+    if (ownPostIndex.src !== posts) ownPostIndex = { src: posts, map: new Map(posts.filter((p) => p && p.id).map((p) => [String(p.id), p])) };
+    const p = ownPostIndex.map.get(String(id));
+    return p ? { id: String(p.id), kind: p.kind, text: p.text || '', title: p.title || '', articleId: p.articleId || '', media: p.media || 'none' } : null;
   }
 
   function indexTweetGraphFromJson(json) {
