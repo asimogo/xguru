@@ -3483,7 +3483,10 @@
       srcPreviewHtml = `<div class="cp-parent-chip" title="${esc(compactParent)}"><i class="cp-parent-dot" aria-hidden="true"></i><span class="cp-parent-chip-txt">${esc(L(`已关联${compactParent}`, `Context · ${compactParent}`))}</span></div>`;
     }
 
-    const voiceSectionHtml = renderVoicePicker(m, {
+    // 粗鄙流不带入账号的个人特征（规范 V3.2）：不用写作分身，选中时不显示分身选择，改为一行说明
+    const voiceSectionHtml = isCoarse
+      ? `<div class="cp-co-noself" data-coarse-noself="1">${esc(L('粗鄙流用自己固定的写法，不带入账号的人设与文风：写作分身、账号战略与小精灵设定只用于其他写法。', 'Coarse Satire has its own fixed voice and does not carry your account\'s persona or writing style: Writing Voice, account strategy and spirit settings apply to the other styles only.'))}</div>`
+      : renderVoicePicker(m, {
       scope: 'copilot',
       label: L('写作分身', 'Writing Voice'),
       selectedHandle: activeVoiceHandle,
@@ -3497,7 +3500,7 @@
       syncing: Boolean(cp.voiceSyncing),
       fetchingHandle: ui.bmFetchingHandle,
       styleBusyHandle: ui.bmStyleBusyHandle,
-    });
+      });
 
     const buildTplCard = (t) => {
       const on = activeTpl === t.id;

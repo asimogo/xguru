@@ -137,7 +137,7 @@ test('解析：FIT 与 PICK 不进正文；方向标签照旧；PICK 序号按�
 });
 
 test('粗鄙流多版本：提示词要求每版 fit 与推荐序号；推荐字段不合法时不推荐、不拒绝结果；单稿模式没有推荐', () => {
-  assert.equal(XC.PROMPT_VERSION, 'coarse_satire@3.1.0');
+  assert.equal(XC.PROMPT_VERSION, 'coarse_satire@3.2.0');
   const u = (req) => XC.buildMessages(Object.assign({ task: 'original', topic: '物业 AI' }, req))[1].content;
   const v = u({ mode: 'variants', idea: '算成本', source: { text: SRC.text } });
   assert.match(v, /【版本说明与推荐】每个版本在 fit 里用一句话写这版适合什么情况、什么意图时用；在 recommendedVariant 填最建议用的那版的序号（从 1 开始），recommendReason 用一句话说明为什么：结合参考原推、创作选题、创作者的思路方向、所选的强度。只是建议，不要预测流量、曝光或互动，不要打分或打星。/);

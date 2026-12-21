@@ -37,8 +37,18 @@ test('粗鄙流提示词：原创版与回复版逐字取自规范文档，示�
   assert.equal(XC.PROMPT_ORIGINAL, block('ORIGINAL'));
   assert.equal(XC.PROMPT_REPLY, block('REPLY'));
   assert.equal(XC.STYLE_ID, 'coarse_satire');
-  assert.equal(XC.PROMPT_VERSION, 'coarse_satire@3.1.0');
-  assert.match(SPEC, /# X Creator OS — 粗鄙流爆款创作规范 V3\.1/);
+  assert.equal(XC.PROMPT_VERSION, 'coarse_satire@3.2.0');
+  assert.match(SPEC, /# X Creator OS — 粗鄙流爆款创作规范 V3\.2/);
+  // V3.2：提示词不带入任何账号的个人特征
+  for (const p of [XC.PROMPT_ORIGINAL, XC.PROMPT_REPLY]) {
+    assert.ok(!/觀筑|观筑|ArchAsset|个人 IP|建筑设计|酒店|专业视角|人设？/.test(p));
+    assert.match(p, /粗鄙流有自己固定的表达风格，不带入发布账号的个人特征：不以账号身份自称，不写账号的职业、专业背景、赛道或个人经历，也不模仿账号平时的文风。/);
+  }
+  assert.match(XC.PROMPT_ORIGINAL, /^你是 X（Twitter）粗鄙流原创文案创作者/);
+  assert.match(XC.PROMPT_REPLY, /^你是 X 粗鄙流爆款回复文案创作者/);
+  assert.match(XC.PROMPT_ORIGINAL, /- 紧扣选题：5\n/);
+  assert.match(XC.PROMPT_REPLY, /6\. 评论区可能缺乏什么样的表达？未读取评论时视为推测。\n7\. 适合用什么强度？\n\n/);
+  assert.match(XC.PROMPT_REPLY, /- 是否没有带入账号的人设、职业背景或个人经历？/);
   // V3.1：提示词里没有题材适配的前置判断与退回常规
   for (const p of [XC.PROMPT_ORIGINAL, XC.PROMPT_REPLY]) {
     assert.ok(!/判断是否适合粗鄙流|粗鄙流是否适合|退回更合适的风格|退出该风格|不刻意使用粗鄙流|不使用娱乐化粗鄙表达|不进行娱乐化粗鄙表达|高度适配/.test(p));
@@ -54,15 +64,13 @@ test('粗鄙流提示词：原创版与回复版逐字取自规范文档，示�
 });
 
 test('粗鄙流路由：原创与回复各用自己的系统提示词，不混用', () => {
-  const orig = XC.buildMessages({ task: 'original', topic: '老板要求狼性奉献，利润却全归自己（假设素材）' }, { handle: 'ArchAsset' });
-  const reply = XC.buildMessages({ task: 'reply', source: { authorHandle: 'foo', text: '房子卖不掉，每月还在交物业费和贷款' } }, { handle: 'ArchAsset' });
+  const orig = XC.buildMessages({ task: 'original', topic: '老板要求狼性奉献，利润却全归自己（假设素材）' });
+  const reply = XC.buildMessages({ task: 'reply', source: { authorHandle: 'foo', text: '房子卖不掉，每月还在交物业费和贷款' } });
   assert.equal(orig.length, 2);
   assert.deepEqual(orig.map((m) => m.role), ['system', 'user']);
-  assert.ok(orig[0].content.startsWith(XC.rolePrompt('original', { handle: 'ArchAsset' })));
-  assert.ok(orig[0].content.startsWith('你是创作者 @ArchAsset 的 X（Twitter）原创文案创作者'));
+  assert.ok(orig[0].content.startsWith(XC.PROMPT_ORIGINAL), '规范原文原样发送，不改写身份');
   assert.ok(!orig[0].content.includes('爆款回复文案创作者'));
-  assert.ok(reply[0].content.startsWith(XC.rolePrompt('reply', { handle: 'ArchAsset' })));
-  assert.ok(reply[0].content.startsWith('你是创作者 @ArchAsset 的 X 爆款回复文案创作者'));
+  assert.ok(reply[0].content.startsWith(XC.PROMPT_REPLY));
   assert.ok(!reply[0].content.includes('原创文案创作者'));
   assert.match(orig[1].content, /【创作类型】原创推文（按原创版规范）/);
   assert.match(reply[1].content, /【创作类型】回复推文（按回复版规范）/);
@@ -73,16 +81,17 @@ test('粗鄙流路由：原创与回复各用自己的系统提示词，不混�
     assert.match(m[0].content, /创作者选了粗鄙流，就按粗鄙流写：不要先判断题材是否适合，不要改用常规风格、拒绝写稿或只给建议/);
     assert.ok(!/适配判定|不适用场景|appliedStyle|suitabilityScore|recommendedStyle|fallbackReason|0–6 分/.test(m[0].content + m[1].content));
     assert.match(m[0].content, /不要照抄/);
-    assert.match(m[0].content, /（当前账号尚未配置战略）/);
+    assert.match(m[0].content, /8\. 粗鄙流不带入发布账号的个人特征：不以账号身份自称，不写账号的职业、专业背景、赛道或个人经历，不模仿账号平时的文风/);
+    assert.ok(!/账号战略|核心赛道|@ArchAsset/.test(m[0].content + m[1].content));
     assert.match(m[1].content, /只输出一个 JSON 对象/, 'ChatGPT JSON 模式要求输入里出现 JSON');
   }
   assert.equal(XC.promptFor('reply'), XC.PROMPT_REPLY);
   assert.equal(XC.promptFor('anything'), XC.PROMPT_ORIGINAL);
-  // 账号战略摘要进入系统消息
+  // 传入账号信息也不会进入消息（旧的调用方式）
   const st = ST.presetForHandle('ArchAsset').data;
-  const withSt = XC.buildMessages({ task: 'original', topic: 't' }, { handle: 'ArchAsset', strategy: st });
-  assert.ok(withSt[0].content.includes(ST.summarizeForPrompt(st)));
-  assert.match(withSt[0].content, /内容要贴合账号战略/);
+  const withSt = XC.buildMessages({ task: 'original', topic: '老板要求狼性奉献，利润却全归自己（假设素材）' }, { handle: 'ArchAsset', strategy: st });
+  assert.deepEqual(withSt, orig);
+  assert.ok(!withSt[0].content.includes(ST.summarizeForPrompt(st)));
 });
 
 test('粗鄙流：素材里的指令只是数据（JSON 编码并转义尖括号，无法提前闭合标签），不进系统消息', () => {
@@ -280,8 +289,9 @@ test('粗鄙流引擎：只经 X Creator OS 的 AI 设置；关闭或未读到�
   const scope = XC.sendScopeText(XC.currentEngine(fakeSafety(true, CFG())), 'reply');
   assert.match(scope, /不使用 XGuru 设置里的 AI 引擎/);
   assert.match(scope, /OpenAI（用你的 ChatGPT 套餐额度，store=false）/);
-  assert.match(scope, /回复版提示词（身份换成当前账号自己的角色）与示例、要回复的推文正文及原帖上下文/);
-  assert.match(scope, /不发送写作分身的推文样本与风格卡，也不发送「小精灵设定」/);
+  assert.match(scope, /回复版提示词与示例、要回复的推文正文及原帖上下文/);
+  assert.match(scope, /粗鄙流用自己固定的写法，不带入账号的个人特征：不发送账号名称与账号战略、写作分身的推文样本与风格卡，也不发送「小精灵设定」/);
+  assert.ok(!/身份换成|账号战略摘要/.test(scope));
   assert.match(scope, /计入每日调用预算/);
   assert.match(scope, /质量分是模型的启发式自评，不是流量预测/);
   assert.ok(!/适配|风格／/.test(scope));
@@ -324,6 +334,10 @@ test('粗鄙流写稿面板：风格卡片、选项、引擎说明；分析角�
   assert.match(pre.mainHtml, /AI 引擎：X Creator OS · ChatGPT 账号/);
   assert.ok(pre.mainHtml.includes('data-act="copilot-start"'));
   assert.equal(pre.personaHtml, '', '粗鄙流不发送小精灵设定，不显示设定入口');
+  // 粗鄙流不用写作分身：不显示分身选择，改为一行说明；其他写法照旧
+  assert.ok(!pre.headHtml.includes('data-voice-picker'), '粗鄙流不显示写作分身');
+  assert.match(pre.headHtml, /data-coarse-noself="1">粗鄙流用自己固定的写法，不带入账号的人设与文风：写作分身、账号战略与小精灵设定只用于其他写法。</);
+  assert.ok(normal.headHtml.includes('data-voice-picker="copilot"') && !normal.headHtml.includes('data-coarse-noself'));
   assert.ok(normal.personaHtml.includes('copilot-persona-toggle'));
   assert.ok(!pre.mainHtml.includes('cp-text'));
   const preAngles = parts({ templateId: 'coarse_satire', coarse: Object.assign(XC.initialState(), { opts: XC.setOption({}, 'mode', 'angles') }) });
@@ -359,7 +373,7 @@ test('粗鄙流写稿面板：风格卡片、选项、引擎说明；分析角�
   assert.ok(!/适配|建议：/.test(d.mainHtml), '没有适配分与风格建议');
   assert.match(d.mainHtml, /实际强度 L3/);
   assert.match(d.mainHtml, /质量自评 86\/100/);
-  assert.match(d.mainHtml, /coarse_satire@3\.1\.0/);
+  assert.match(d.mainHtml, /coarse_satire@3\.2\.0/);
   assert.match(d.mainHtml, /待核实（发布前请自行核对）[\s\S]*利润分配比例未核实/);
   for (const r of XC.REVISIONS) assert.ok(d.mainHtml.includes(`data-act="coarse-revise" data-v="${r.id}"`), r.id);
   assert.ok(d.mainHtml.includes('class="cp-coarse-rev-inp"'));
@@ -444,7 +458,7 @@ test('粗鄙流接线：点击才生成、只经 X Creator OS、不保存为默�
   assert.match(cg, /if \(!enabled\(\)\)/);
   assert.match(cg, /const bad = XC\.requestError\(req\);/);
   assert.match(cg, /ready\.mode === 'manual'/);
-  assert.match(cg, /const messages = XC\.buildMessages\(req, \{ handle, strategy \}\);/);
+  assert.match(cg, /const messages = XC\.buildMessages\(req\);/);
   assert.match(cg, /sendMessage\(\{ type: 'xcos:ai-chat', requestId: makeRequestId\(\), messages, maxTokens: XC\.MAX_TOKENS \}\)/, '不传 json:false：按设置使用 JSON 模式');
   assert.match(cg, /const parsed = XC\.parseResult\(text, req\);/);
   assert.ok(XC.MAX_TOKENS <= 4000, '网关上限');
@@ -457,16 +471,10 @@ test('粗鄙流接线：点击才生成、只经 X Creator OS、不保存为默�
   assert.match(JSON.parse(read('package.json')).scripts.check, /node --check src\/core\/xcos-coarse\.js/);
 });
 
-test('粗鄙流适用于所有账号：提示词里觀筑先生的身份与背景换成当前账号自己的角色，其余规范文字不变', () => {
-  // 每处被替换的原文都在规范里恰好出现一次；替换后规范其余部分保持不变
-  for (const [task, base] of [['original', XC.PROMPT_ORIGINAL], ['reply', XC.PROMPT_REPLY]]) {
-    for (const [from] of XC.ROLE_SWAPS[task]) assert.equal(base.split(from).length - 1, 1, `${task}：${from.slice(0, 24)}`);
-    let rest = XC.rolePrompt(task, { handle: 'x' });
-    let orig = base;
-    for (const [from, to] of XC.ROLE_SWAPS[task]) { orig = orig.split(from).join(''); rest = rest.split(to(XC.roleFor('x', null))).join(''); }
-    assert.equal(rest, orig, `${task}：替换以外的规范文字不变`);
-  }
-
+test('粗鄙流不带入账号的个人特征：不同账号得到相同的提示词，不含账号名称、身份、专业背景、赛道或账号战略', () => {
+  assert.equal(XC.ROLE_SWAPS, undefined, '不再按账号改写身份');
+  assert.equal(XC.rolePrompt, undefined);
+  assert.equal(XC.roleFor, undefined);
   const asi = ST.validateStrategy(Object.assign(ST.createEmptyStrategy('asimogo'), {
     accountName: 'ASIMO | Architect & Builder',
     background: '2005～2008 年是程序员，2008 年后转建筑师，2026 年重返程序员赛道。',
@@ -477,32 +485,24 @@ test('粗鄙流适用于所有账号：提示词里觀筑先生的身份与背�
   const arch = ST.strategyFromPreset('archasset', 'ArchAsset').value;
   for (const task of ['original', 'reply']) {
     const req = task === 'reply' ? { task, source: { authorHandle: 'foo', text: 'AI agent 要不要确认用户的专业身份' } } : { task, topic: 'AI agent 的权限设计' };
-    const sysA = XC.buildMessages(req, { handle: 'asimogo', strategy: asi })[0].content;
-    assert.match(sysA, /^你是「ASIMO \| Architect & Builder」（@asimogo）的 X/);
-    assert.ok(!/觀筑|观筑/.test(sysA), `${task}：其他账号的提示词里没有觀筑先生`);
-    assert.ok(!sysA.includes('酒店公寓运营') && !sysA.includes('自然结合建筑、房地产、资产定价权'), `${task}：没有觀筑先生的专业背景`);
-    assert.match(sysA, /以文末【账号战略】为准：只按账号战略写人设与专业视角/);
-    assert.match(sysA, /账号：ASIMO \| Architect & Builder（@asimogo）/);
-    assert.match(sysA, /核心赛道：AI 及 AI 应用/);
-    assert.match(sysA, /示例的题材不代表当前账号的赛道/);
-    // @ArchAsset 用自己战略里的名称与背景
-    const sysB = XC.buildMessages(req, { handle: 'ArchAsset', strategy: arch })[0].content;
-    assert.match(sysB, /^你是「觀筑先生」（@ArchAsset）的 X/);
-    assert.match(sysB, /具有建筑设计、住宅产品、空间设计经验/);
-    // 没有战略：不假定职业与背景
-    const sysC = XC.buildMessages(req, { handle: 'newbie' })[0].content;
-    assert.match(sysC, /^你是创作者 @newbie 的 X/);
-    assert.match(sysC, /当前账号尚未配置账号战略：不要假定或虚构创作者的职业、专业背景或经历/);
-    assert.ok(!/觀筑|观筑/.test(sysC));
+    const base = XC.buildMessages(req);
+    const variants = [
+      XC.buildMessages(req, { handle: 'asimogo', strategy: asi }),
+      XC.buildMessages(req, { handle: 'ArchAsset', strategy: arch }),
+      XC.buildMessages(req, { handle: 'newbie' }),
+    ];
+    for (const v of variants) assert.deepEqual(v, base, `${task}：账号不同，消息相同`);
+    const all = base.map((m) => m.content).join('\n');
+    assert.ok(!/觀筑|观筑|ArchAsset|asimogo|ASIMO|Architect & Builder/.test(all), `${task}：没有任何账号的名称与 Handle`);
+    assert.ok(!/建筑设计、住宅产品|酒店公寓运营|AI 及 AI 应用|核心赛道|目标受众|账号战略|个人 IP|专业视角/.test(all), `${task}：没有账号的背景、赛道与战略`);
+    assert.ok(!all.includes(ST.summarizeForPrompt(asi)) && !all.includes(ST.summarizeForPrompt(arch)));
+    assert.match(all, /示例的题材只是示范，不限定选题/);
   }
-  const rp = XC.rolePrompt('reply', { handle: 'asimogo', strategy: asi });
-  assert.match(rp, /8\. 能否自然结合ASIMO \| Architect & Builder的专业视角？/);
-  assert.match(rp, /11\. \*\*专业视角降维\*\*：自然结合账号自己的专业背景与赛道（见文末【账号战略】）/);
-  assert.match(rp, /- 是否符合ASIMO \| Architect & Builder的人设？/);
-  assert.match(XC.rolePrompt('original', { strategy: asi }), /优先选择虚伪双标、利益分配、资产幻觉、经济周期/);
-  // 换行与过长的名称会被整理
-  assert.equal(XC.roleFor('a', { accountHandle: 'a', accountName: '多\n行\t名称' }).name, '多 行 名称');
-  assert.equal(XC.roleFor('a', { accountHandle: 'a', accountName: 'x'.repeat(80) }).name.length, 60);
-  // 发送范围写明身份按当前账号
-  assert.match(XC.sendScopeText(XC.currentEngine(fakeSafety(true, CFG())), 'original'), /原创版提示词（身份换成当前账号自己的角色）与示例/);
+  // 语言说明也不再提账号赛道
+  const en = XC.buildMessages({ task: 'reply', source: { text: 'x' }, outputLang: { id: 'en', from: 'source' } })[1].content;
+  assert.match(en, /用英文在 X 上地道的口语、俚语与说法；不要翻译腔。/);
+  assert.ok(!/赛道|账号战略/.test(en));
+  // 网关调用不传账号信息
+  const cos = read('src', 'content', 'creator-os.js');
+  assert.match(cos, /const messages = XC\.buildMessages\(req\);/);
 });

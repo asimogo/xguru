@@ -801,7 +801,8 @@
     const ready = aiReadiness(await refreshAiStatus(true));
     if (!ready.ready) return { ok: false, code: ready.stale ? 'context_invalidated' : 'not_ready', error: ready.reason };
     if (ready.mode === 'manual') return { ok: false, code: 'manual_mode', error: XC.sendScopeText({ id: 'xcos', mode: 'manual', aiEnabled: true }, task) };
-    const messages = XC.buildMessages(req, { handle, strategy });
+    // 粗鄙流不带入账号的个人特征（规范 V3.2）：不传账号名称与账号战略
+    const messages = XC.buildMessages(req);
     const res = await sendMessage({ type: 'xcos:ai-chat', requestId: makeRequestId(), messages, maxTokens: XC.MAX_TOKENS });
     if (!res || !res.ok) return { ok: false, code: (res && res.code) || 'error', error: XD.errorText(res) };
     const text = String(res.text || '');

@@ -156,7 +156,7 @@ test('粗鄙流：语言默认「跟随原推」，按 X Creator OS 判断的语
   assert.match(msg, /【语言】英文（跟随参考原推；创作者在思路方向里明确要求其他语言时，服从创作者）。/);
   assert.match(msg, /用英文写正文时，按该语言母语者在 X 上的俚语、梗、粗口与讽刺习惯来写，不要把中文的梗、粗口和示例直译/);
   assert.match(msg, /角度标题与理由、factCheckNotes 仍用中文写/);
-  assert.match(msg, /用英文在 X 上地道的说法：贴近账号核心赛道（见系统消息末尾的【账号战略】）圈内常用、惯用的表达与术语/);
+  assert.match(msg, /用英文在 X 上地道的口语、俚语与说法；不要翻译腔。/);
   assert.match(u({ task: 'reply', source: { text: EN }, outputLang: XD.outputLanguage({ source: { text: EN }, reply: true }) }), /【语言】英文（跟随要回复的推文；/);
   // 中文：按账号的繁简；判断不出简繁时用规范默认的繁体；不加非中文的说明
   const zh = u({ source: { text: ZH_HANS }, outputLang: XD.outputLanguage({ source: { text: ZH_HANS }, primaryLanguage: 'zh-Hant' }) });
@@ -176,7 +176,7 @@ test('粗鄙流：语言默认「跟随原推」，按 X Creator OS 判断的语
   const meta = XC.adoptMeta(r.result, {});
   assert.equal(meta.lang, 'auto');
   assert.equal(meta.outputLang, 'en');
-  assert.equal(meta.promptVersion, 'coarse_satire@3.1.0');
+  assert.equal(meta.promptVersion, 'coarse_satire@3.2.0');
 });
 
 test('写稿面板：思路方向旁显示输出语言（转义）；粗鄙流的语言选项有「跟随原推」', () => {

@@ -2140,6 +2140,7 @@ b { font-weight: 700; }
 .cp-tpl-compact .cp-tpl { flex-direction: row; justify-content: flex-start; gap: 4px; padding: 5px 5px 5px 6px; border-radius: 11px; }
 .cp-tpl-compact .cp-tpl-ic { width: 20px; height: 20px; flex: none; }
 .cp-tpl-compact .cp-tpl-lb { min-width: 0; overflow: hidden; text-align: left; font-size: 10.5px; line-height: 1.15; white-space: normal; text-overflow: clip; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.cp-co-noself { margin: 9px 0 6px; padding: 6px 9px; border-radius: 9px; background: var(--soft); color: var(--mute); font-size: 11px; line-height: 1.45; }
 .cp-coarse-opts { display: flex; flex-direction: column; gap: 5px; margin: 2px 0 8px; padding: 8px 9px; border-radius: 11px; background: var(--soft); }
 .cp-co-seg, .cp-co-rev-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .cp-co-k { flex: none; min-width: 30px; margin-right: 2px; font-size: 11px; font-weight: 700; color: var(--mute); }

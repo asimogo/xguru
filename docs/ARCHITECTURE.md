@@ -112,7 +112,7 @@
 | `src/core/decision-log.js` | 内容脚本 / 设置页 / Node | 评估缓存、决策记录、已处理状态、导出（JSON / CSV）与脱敏 |
 | `src/core/xcos-store.js` | 内容脚本 / 设置页 | `chrome.storage.local` 适配与按键串行写入；备份与清除 |
 | `src/core/xcos-draft.js` | 内容脚本 / Node | 写稿、爆款拆解、评论区巡检、风格卡与爆款公式通道（Phase 2 先行项）：引擎选择、生成前的发送范围说明、写稿 / 拆解 / 巡检 / 风格卡 / 爆款公式消息（系统规则 + 账号战略摘要 + 上游提示词原文；风格卡不带战略）、推文事实转写稿素材、原创角度转写稿方式、各类输出上限（`maxTokensFor`：写稿与续写 16000 token，即 `LONG_DRAFT_TOKENS`，单条草稿最长 12000 字；拆解、风格卡、爆款公式 2000；批量巡检 3000）、写作输出语言（`outputLanguage` / `promptLanguage`：跟随原推，没有原推时按账号主要语言）；纯函数 |
-| `src/core/xcos-coarse.js` | 内容脚本 / Node | 粗鄙流（Coarse Satire，`coarse_satire`）写作风格（Phase 2 先行项，规范见 [COARSE_SATIRE_SPEC.md](COARSE_SATIRE_SPEC.md)）：原创版 / 回复版提示词与示例（逐字取自规范；发送前把写死觀筑先生身份与背景的几句换成当前账号的角色，`rolePrompt`）、选项与请求规范化（V3.1 起没有风格选项与题材适配判断：选了就直接起草，指定强度照写）、消息构建（素材 JSON 编码后放在 `<source_content>` 中）、结构化结果校验、结果转草稿卡片（多版本带每版的「适合」与推荐的那版）、采用记录的风格信息、发送范围说明、风格卡片与图标（`icons/tpl-coarse_satire.png`）；只经 X Creator OS 网关；纯函数 |
+| `src/core/xcos-coarse.js` | 内容脚本 / Node | 粗鄙流（Coarse Satire，`coarse_satire`）写作风格（Phase 2 先行项，规范见 [COARSE_SATIRE_SPEC.md](COARSE_SATIRE_SPEC.md)）：原创版 / 回复版提示词与示例（逐字取自规范原样发送；V3.2 起不带入账号的个人特征，不收账号名称、Handle 或账号战略，所有账号得到相同的消息）、选项与请求规范化（V3.1 起没有风格选项与题材适配判断：选了就直接起草，指定强度照写）、消息构建（素材 JSON 编码后放在 `<source_content>` 中）、结构化结果校验、结果转草稿卡片（多版本带每版的「适合」与推荐的那版）、采用记录的风格信息、发送范围说明、风格卡片与图标（`icons/tpl-coarse_satire.png`）；只经 X Creator OS 网关；纯函数 |
 | `src/core/radar.js`（扩展） | 内容脚本 / Node | `extractTweetFacts / extractTimelineFacts`：缺失字段保留 `null` |
 | `src/core/chatgpt-plan.js` | 后台 / 设置页 / Node | Sign in with ChatGPT：PKCE、授权网址、回调校验、换取 / 刷新 / 吊销令牌、ID 令牌验签（WebCrypto）、模型列表解析、`/v1/responses` 流式调用与错误映射；不读写存储 |
 | `src/core/ai-brain.js`（扩展） | 后台 / 内容脚本 / Node | `runChatCompletion`（超时与可选的总时限 `totalTimeoutMs`、取消、重试、JSON 模式回退、参数自动调整与手动指定、推理强度、服务商输出上限更低时按报错调低 `allowedOutputFrom`）、并发闸门、每日预算 |
@@ -313,7 +313,7 @@ main.js generateCopilotDraft → generateCoarseDraft
         ▼
 xcosCall('coarseGenerate', req) → creator-os.js
         │ 检查开关、请求（回复要有原推文）、AI 就绪状态；手动转交模式直接返回说明
-        │ xcosCoarse.buildMessages：system = 规范提示词（原创版或回复版，身份换成当前账号的角色）+ 附加规则（选了就照写，不判断题材）+ 示例 + 账号战略摘要
+        │ xcosCoarse.buildMessages(req)：system = 规范提示词（原创版或回复版，原样）+ 附加规则（选了就照写，不判断题材；不带入账号的个人特征）+ 示例；不收账号信息
         │                           user = 选项与要求（含【语言】：默认跟随原推）+ <source_content>（JSON 编码、转义尖括号）+ 输出格式
         ▼
 chrome.runtime.sendMessage('xcos:ai-chat', { maxTokens: 3000 }) → background.js（JSON 模式按设置；与评估相同的检查、预算与调用方式）
