@@ -141,6 +141,18 @@
       <p class="muted">来自页面已经收到的 X 数据，不另外请求；「自填地区」是作者自己填写的，不是 X 判定的所在地。</p></section>`;
   }
 
+  /** 保存为素材：复制为 Markdown / 导出 .md（xcos-markdown，在本机生成）；导出是真实的下载链接，由用户点击 */
+  function renderExport(facts, link) {
+    const f = facts || {};
+    const article = f.contentKind === 'article' || !!f.isArticle;
+    const dl = link && /^blob:/.test(String(link.href || ''))
+      ? `<a class="btn" data-act="md-download" href="${esc(link.href)}" download="${esc(link.filename || 'x-post.md')}">导出 .md</a>`
+      : '';
+    return `<section class="blk"><div class="blk-h"><span class="lvl">保存为素材</span></div>
+      <div class="btns"><button type="button" class="btn" data-act="md-copy">复制为 Markdown</button>${dl}</div>
+      <p class="muted">在本机生成：正文、图片链接、被引用的推文，加上来源链接和此刻的公开数据。不发请求、不保存。${article ? '这是 X 文章：在文章页打开全文后再导出才有完整正文，否则只有标题与摘要。' : ''}</p></section>`;
+  }
+
   function renderFacts(facts, viral, interval) {
     const f = facts || {};
     const kind = { post: '原帖', reply: '回复', quote: '引用帖', retweet: '转帖', article: 'X 长文' }[f.contentKind] || '未知';
@@ -390,6 +402,7 @@
     sections.push(renderFacts(s.facts, s.viral, s.interval));
     const authorHtml = renderAuthor(s.author, s.selfHandle, s.now);
     if (authorHtml) sections.push(authorHtml);
+    sections.push(renderExport(s.facts, s.markdownLink));
     if (s.evaluation && manual && !s.relay) {
       sections.push('<section class="blk"><div class="btns"><button type="button" class="btn" data-act="relay-start">重新转交（复制新的提示词）</button></div></section>');
     } else if (s.evaluation && !manual) {
@@ -501,6 +514,7 @@
     renderPanel,
     intervalText,
     renderAuthor,
+    renderExport,
     colorForEvaluation,
     colorForScreen,
     CHOICE_BUTTONS,

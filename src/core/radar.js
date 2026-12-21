@@ -263,6 +263,24 @@
   }
 
   /**
+   * 推文附带的图片 / 视频封面（X Creator OS 导出 Markdown 用）：只留 https 的 twimg.com 地址，最多 4 个；没有时为 null。
+   * 视频与动图只留封面图（media_url_https），不取视频文件地址。
+   */
+  function mediaRefs(media) {
+    const out = [];
+    for (const m of media) {
+      if (!m || out.length >= 4) continue;
+      const type = m.type === 'photo' ? 'photo' : m.type === 'video' ? 'video' : m.type === 'animated_gif' ? 'gif' : '';
+      const url = String(m.media_url_https || '');
+      if (!type || !/^https:\/\/([a-z0-9-]+\.)*twimg\.com\//i.test(url)) continue;
+      if (out.some((x) => x.url === url)) continue;
+      const alt = String(m.ext_alt_text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+      out.push(alt ? { type, url, alt } : { type, url });
+    }
+    return out.length ? out : null;
+  }
+
+  /**
    * 从单个 tweet_results.result 提取「推文事实」，供 X Creator OS 战略评估使用。
    * 与 extractTweetResult 的区别：浏览量 / 粉丝数 / 计数缺失时保留 null，不丢弃推文、不填 0；
    * 广告、回复、引用、转帖、媒体、链接都显式标注。opts.promoted 由 timeline entry 层传入。
@@ -357,6 +375,7 @@
       quotedAuthorHandle: quotedAuthorHandle || null,
       hasImage: media.some((m) => m && m.type === 'photo'),
       hasVideo: media.some((m) => m && (m.type === 'video' || m.type === 'animated_gif')),
+      media: mediaRefs(media),
       hasLink: urls.length > 0,
       source: 'graphql',
       observedAt: Number(o.now) || Date.now(),

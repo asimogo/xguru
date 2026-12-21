@@ -109,6 +109,7 @@
         "src/core/growth.js",
         "src/core/xcos-velocity.js",
         "src/core/xcos-author.js",
+        "src/core/xcos-markdown.js",
         "src/core/reply-guard.js",
         "src/core/store.js",
         "src/core/log.js",

@@ -22,6 +22,7 @@
   const XC = XP.xcosCoarse;
   const XVEL = XP.xcosVelocity;
   const XA = XP.xcosAuthor;
+  const XM = XP.xcosMarkdown;
   if (!TM || !ST || !CJ || !DL || !XS || !XV || !SAFE || typeof chrome === 'undefined' || !chrome.storage) return;
 
   const store = XS.createStore(chrome.storage.local);
@@ -467,6 +468,8 @@
     if (panel) {
       panel.tweetId = '';
       panel.anchor = null;
+      panel.markdown = null;
+      releaseMarkdownLink();
     }
   }
 
@@ -567,6 +570,7 @@
       interval,
       author: authorFor(facts),
       selfHandle: handle,
+      markdownLink: strategy && extensionAlive() ? markdownLinkFor(tweetId) : null,
       handled: data ? DL.isHandled(data, tweetId) : null,
       showDetails: s.showDetails,
       feedbackOpen: s.feedbackOpen,
@@ -942,6 +946,74 @@
     }
   }
 
+  /* ---------- 保存为素材（Markdown） ---------- */
+
+  /** 当前推文的 Markdown：正文来自已捕获的事实；X 文章的正文从推文卡片里的文章阅读视图读取（只读 DOM，不发请求） */
+  function markdownFor(tweetId) {
+    const facts = currentFactsFor(tweetId) || (panel && panel.lastFacts);
+    if (!facts || !XM) return null;
+    const target = targetsById.get(tweetId);
+    const card = target && target.tweetContainer && target.tweetContainer.isConnected ? target.tweetContainer : null;
+    let article = null;
+    try {
+      article = card ? XM.readArticle(card) : null;
+    } catch (e) {
+      article = null;
+    }
+    const out = XM.postMarkdown(facts, { article, now: Date.now() });
+    out.folded = !!(facts.source === 'dom' && card && card.querySelector('[data-testid="tweet-text-show-more-link"]'));
+    return out;
+  }
+
+  function markdownNotice(out, done) {
+    const extra = out.articleBody === false ? '这是 X 文章，但页面上没有读到全文，只导出了标题与摘要；在文章页打开全文后再导出。'
+      : out.folded ? '正文在页面上被折叠，没有捕获到全文，导出的是页面显示的部分。' : '';
+    return `${done}${extra ? ` ${extra}` : ''}`;
+  }
+
+  /**
+   * 「导出 .md」是面板里的真实下载链接（<a download>）：每次重绘时生成本机的 Blob 地址，由用户自己点击下载，
+   * 不模拟点击、不需要下载权限。旧地址在 30 秒后释放，避免正在开始的下载读不到文件。
+   */
+  function markdownLinkFor(tweetId) {
+    let out = null;
+    try {
+      out = markdownFor(tweetId);
+    } catch (e) {
+      out = null;
+    }
+    releaseMarkdownLink();
+    panel.markdown = out;
+    if (!out) return null;
+    panel.mdUrl = URL.createObjectURL(new Blob([out.markdown], { type: 'text/markdown;charset=utf-8' }));
+    return { href: panel.mdUrl, filename: out.filename };
+  }
+
+  function releaseMarkdownLink() {
+    if (!panel || !panel.mdUrl) return;
+    const old = panel.mdUrl;
+    panel.mdUrl = '';
+    setTimeout(() => URL.revokeObjectURL(old), 30000);
+  }
+
+  function copyMarkdown(tweetId) {
+    let out = null;
+    try {
+      out = markdownFor(tweetId);
+    } catch (e) {
+      out = null;
+    }
+    if (!out) {
+      setNotice(tweetId, '没有可导出的内容', true);
+      renderPanel();
+      return;
+    }
+    copyText(out.markdown).then((ok) => {
+      setNotice(tweetId, ok ? markdownNotice(out, '已复制 Markdown 到剪贴板。') : '复制失败，可以改用「导出 .md」', !ok);
+      renderPanel();
+    });
+  }
+
   function onPanelChange(ev) {
     const t = ev.target;
     if (!panel || !t || !t.dataset || !t.dataset.tag) return;
@@ -961,11 +1033,12 @@
   function onPanelClick(ev) {
     const btn = ev.target && ev.target.closest ? ev.target.closest('[data-act]') : null;
     if (!btn || !panel) return;
-    ev.preventDefault();
+    const act = btn.dataset.act;
+    // 「导出 .md」是真实的下载链接，保留浏览器的默认动作（下载），其余按钮都拦下默认动作
+    if (act !== 'md-download') ev.preventDefault();
     ev.stopPropagation();
     const id = panel.tweetId;
     const s = stateFor(id);
-    const act = btn.dataset.act;
     if (act === 'reload-page') {
       location.reload();
       return;
@@ -994,6 +1067,13 @@
       record(id, { kind: 'feedback', verdict: 'misjudged', tags: s.feedbackTags.slice(), note: noteEl ? noteEl.value : '' });
     } else if (act === 'unhandle') unhandle(id);
     else if (act === 'draft-angle') draftFromAngle(id, Number(btn.dataset.idx));
+    else if (act === 'md-copy') copyMarkdown(id);
+    else if (act === 'md-download') {
+      const out = panel.markdown;
+      setNotice(id, out ? markdownNotice(out, `已生成 ${out.filename}（浏览器会按下载设置保存）。`) : '没有可导出的内容', !out);
+      // 等浏览器开始下载后再重绘（重绘会换掉这个链接）
+      setTimeout(() => { if (panel && panel.tweetId === id) renderPanel(); }, 0);
+    }
     else if (act === 'copy-angle') {
       const facts = currentFactsFor(id) || panel.lastFacts;
       const ev2 = facts && strategy ? evaluationFor(facts, screenFor(facts, Date.now())) : null;
