@@ -1764,10 +1764,11 @@
     const t = XC.TEMPLATE;
     const lb = LANG === 'en' ? t.en : t.zh;
     const tip = LANG === 'en' ? t.descEn : t.descZh;
-    return `<button type="button" class="cp-tpl coarse${on ? ' on' : ''}" data-act="copilot-tpl" data-v="${esc(t.id)}" aria-pressed="${on ? 'true' : 'false'}" title="${esc(tip)}"><span class="cp-tpl-ic cp-tpl-coarse-ic" aria-hidden="true">粗</span><span class="cp-tpl-lb">${esc(lb)}</span></button>`;
+    const ic = copilotTplIconUrl(t);
+    return `<button type="button" class="cp-tpl coarse${on ? ' on' : ''}" data-act="copilot-tpl" data-v="${esc(t.id)}" aria-pressed="${on ? 'true' : 'false'}" title="${esc(tip)}">${ic ? `<img class="cp-tpl-ic" src="${esc(ic)}" alt="" aria-hidden="true">` : ''}<span class="cp-tpl-lb">${esc(lb)}</span></button>`;
   }
 
-  /** 风格（粗鄙流 / 自动判断）、强度（自动 / L1–L5）、输出模式、语言；改动后出现「重新生成」提示，不自动调用 */
+  /** 强度（自动 / L1–L5）、输出模式、语言；改动后出现「重新生成」提示，不自动调用（V3.1 起没有「自动判断」风格） */
   function renderCoarseOptions(opts, busy) {
     const XC = coarseApi();
     const dis = busy ? ' disabled' : '';
@@ -1776,12 +1777,8 @@
       return `<button type="button" class="cp-co-opt${on ? ' on' : ''}" data-act="coarse-opt" data-k="${key}" data-v="${esc(String(val))}" aria-pressed="${on ? 'true' : 'false'}" title="${esc(tip)}"${dis}>${esc(lb)}</button>`;
     }).join('')}</div>`;
     return `<div class="cp-coarse-opts">
-      ${seg('style', L('风格', 'Style'), [
-        ['coarse_satire', L('粗鄙流', 'Coarse'), L('显式选择粗鄙流：灾难、伤亡、技术教程、商务公告等不适用场景仍会退回常规', 'Use Coarse Satire; unsuitable topics still fall back')],
-        ['auto', L('自动判断', 'Auto'), L('先按 0–6 分判定适配度：适合才用粗鄙流，不适合建议常规风格', 'Score topic fit 0–6 first; suggest a normal style if unsuitable')],
-      ], opts.style)}
       ${seg('intensity', L('强度', 'Level'), [
-        ['auto', L('自动', 'Auto'), L('按题材决定：常规适配题材优先 L3，专业主题适度降低，不适合则退出', 'Decided by topic; L3 by default')],
+        ['auto', L('自动', 'Auto'), L('按题材决定：一般优先 L3，专业主题可适度降低', 'Decided by topic; L3 by default')],
         ...XC.LEVELS.map((n) => [n, `L${n}`, `L${n} ${XC.LEVEL_LABELS[n]}：${XC.LEVEL_DESC[n]}`]),
       ], opts.intensity)}
       ${seg('mode', L('输出', 'Output'), [
@@ -1801,13 +1798,12 @@
     const at = o.author ? ` @${String(o.author).replace(/^@+/, '')}` : '';
     if (o.isPreGen) {
       return o.isReplyMode
-        ? L(`用粗鄙流回复${at}：先判断题材是否适合，再按强度起草`, `Coarse Satire reply${at}: checks fit first, then drafts`)
-        : L('粗鄙流：先判断题材是否适合，再按强度起草；不适合会建议改用常规风格', 'Coarse Satire: checks topic fit first; suggests a normal style if unsuitable');
+        ? L(`用粗鄙流回复${at}：按所选强度直接起草`, `Coarse Satire reply${at}: drafted at the level you pick`)
+        : L('粗鄙流：按所选强度直接起草', 'Coarse Satire: drafted at the level you pick');
     }
     if (o.loading) return o.opts && o.opts.mode === 'angles' ? L('正在分析切入角度：', 'Finding angles:') : L('正在按粗鄙流规范起草：', 'Drafting in Coarse Satire:');
     const res = o.res;
     if (!res) return '';
-    if (res.appliedStyle === 'normal') return L('这条不建议用粗鄙流：', 'Coarse Satire not recommended here:');
     if (!o.hasItems && Array.isArray(res.angles) && res.angles.length) return L('可以从这几个角度切入，选一个直接写稿：', 'Pick an angle to draft:');
     if (Array.isArray(res.variants) && res.variants.length) return L(`粗鄙流 ${res.variants.length} 个版本，待你审核：`, `${res.variants.length} Coarse Satire versions for review:`);
     return L(`粗鄙流草稿${res.intensity ? ` · L${res.intensity}` : ''}，待你审核：`, `Coarse Satire draft${res.intensity ? ` · L${res.intensity}` : ''} for review:`);
@@ -1820,11 +1816,7 @@
 
   function coarsePills(res, withIntensity) {
     const XC = coarseApi();
-    const fit = res.suitabilityScore != null ? `${res.suitabilityScore}/6` : '—';
-    const pills = [
-      `<span class="cp-co-pill" title="${esc(L('规范 §2.3 的 0–6 分适配判定，由模型给出，只是启发式', 'Fit score 0–6 by the model; heuristic'))}">${esc(L(`适配 ${fit} · ${XC.suitabilityText(res.suitabilityScore)}`, `Fit ${fit}`))}</span>`,
-    ];
-    if (res.recommendedStyle) pills.push(`<span class="cp-co-pill">${esc(L(`建议：${res.recommendedStyle === 'coarse_satire' ? '粗鄙流' : '常规表达'}`, `Suggests: ${res.recommendedStyle === 'coarse_satire' ? 'Coarse' : 'Normal'}`))}</span>`);
+    const pills = [];
     if (withIntensity && res.intensity) pills.push(`<span class="cp-co-pill">${esc(L(`实际强度 L${res.intensity}`, `Level L${res.intensity}`))}</span>`);
     if (res.qualityScore != null) pills.push(`<span class="cp-co-pill" title="${esc(L('模型按规范 100 分量表的自评，只是启发式，不代表流量预测', 'Self-rated by the model; heuristic, not a traffic forecast'))}">${esc(L(`质量自评 ${res.qualityScore}/100`, `Self-rated ${res.qualityScore}/100`))}</span>`);
     pills.push(`<span class="cp-co-pill ver" title="${esc(L('提示词版本', 'Prompt version'))}">${esc(res.promptVersion || XC.PROMPT_VERSION)}</span>`);
@@ -1843,7 +1835,6 @@
     return `<div class="cp-co-meta" data-coarse-meta="1">
       <div class="cp-co-pills">${coarsePills(res, single)}</div>
       <div class="cp-co-sep">${esc(L('以上评分与说明只在这里显示，不会填入 X', 'Scores and notes stay here and are never filled into X'))}</div>
-      ${res.fallbackReason ? `<div class="cp-co-why">${esc(res.fallbackReason)}</div>` : ''}
       ${coarseFacts(res)}
     </div>`;
   }
@@ -1860,20 +1851,6 @@
         <button type="button" class="chip-xs" data-act="coarse-revise" data-v="custom"${busy || !revVal.trim() ? ' disabled' : ''}>${esc(L('按要求改', 'Revise'))}</button>
       </div>
       ${co && co.anglesResult ? `<button type="button" class="cp-mute-act cp-co-back" data-act="coarse-angles-back"${dis}>${esc(L('← 回到角度列表', '← Back to angles'))}</button>` : ''}
-    </div>`;
-  }
-
-  /** 不适合粗鄙流：说明原因；可改用常规风格生成，自动判断时也可显式选择粗鄙流（不适用场景仍会退回） */
-  function renderCoarseFallback(res, opts) {
-    return `<div class="cp-co-fallback" role="status">
-      <div class="cp-co-fb-t">${esc(L('不建议用粗鄙流', 'Coarse Satire not recommended'))}</div>
-      <div class="cp-co-fb-r">${esc(res.fallbackReason || '')}</div>
-      <div class="cp-co-pills">${coarsePills(res, false)}</div>
-      ${coarseFacts(res)}
-      <div class="cp-co-fb-acts">
-        ${opts && opts.style === 'auto' ? `<button type="button" class="chip-xs" data-act="coarse-force" title="${esc(L('灾难、伤亡、技术教程、商务公告等不适用场景仍会退回常规', 'Unsuitable topics still fall back'))}">${esc(L('仍按粗鄙流写', 'Use Coarse anyway'))}</button>` : ''}
-        <button type="button" class="chip-xs pri" data-act="coarse-fallback" title="${esc(L('切回常规写稿风格；常规写稿的发送范围见生成按钮旁的说明，点「开始写稿」才生成', 'Switch back to a normal style; nothing is sent until you start drafting'))}">${esc(L('改用常规风格', 'Use a normal style'))}</button>
-      </div>
     </div>`;
   }
 
@@ -3578,7 +3555,7 @@
       const loadingCopy = isCoarse
         ? (isReplyMode && cp.contextLoading
           ? L('正在读取原帖上下文…', 'Fetching original post context…')
-          : (coOpts.mode === 'angles' ? L('正在分析切入角度…', 'Finding angles…') : L('正在按粗鄙流规范判断题材并起草…', 'Checking fit & drafting…')))
+          : (coOpts.mode === 'angles' ? L('正在分析切入角度…', 'Finding angles…') : L('正在按粗鄙流规范起草…', 'Drafting in Coarse Satire…')))
         : cp.voiceSyncing && activeVoiceBm
         ? L(`正在拉取 ${activeVoiceName} 近期推文…`, `Fetching ${activeVoiceName}'s posts…`)
         : (isReplyMode && cp.contextLoading
@@ -3605,8 +3582,8 @@
           <button type="button" class="chip-xs" data-act="copilot-regen">${L('重试', 'Retry')}</button>
         </div>
       </div>`;
-    } else if (coRes && !items.length && (coRes.appliedStyle === 'normal' || (Array.isArray(coRes.angles) && coRes.angles.length))) {
-      bodyHtml = `${coRes.appliedStyle === 'normal' ? renderCoarseFallback(coRes, coOpts) : renderCoarseAngles(coRes, cp.loading)}
+    } else if (coRes && !items.length && Array.isArray(coRes.angles) && coRes.angles.length) {
+      bodyHtml = `${renderCoarseAngles(coRes, cp.loading)}
         ${cp.fillNote ? `<div class="cp-note${cp.fillNoteKind === 'err' ? ' err' : ''}">${esc(cp.fillNote)}</div>` : ''}`;
     } else {
       /* X Creator OS：推荐的那条标「推荐」并附理由，每条附「适合什么情况」（模型给的建议，不是流量预测） */
@@ -3703,8 +3680,8 @@
     const ideaBadge = `<span class="cp-idea-opt">${L('选填', 'Optional')}</span>`;
     const ideaPh = isCoarse
       ? (isReplyMode
-        ? L('想从什么角度回、要不要简体或其他语言？留空则先判断题材，再写一条', 'Angle or language for your reply; leave blank to check fit and draft one')
-        : L('写一句你的观点、切入角度或语言要求；留空则先判断题材，再写一条', 'Your take, angle or language; leave blank to check fit and draft one'))
+        ? L('想从什么角度回、要不要简体或其他语言？留空直接写一条', 'Angle or language for your reply; leave blank to draft one')
+        : L('写一句你的观点、切入角度或语言要求；留空直接写一条', 'Your take, angle or language; leave blank to draft one'))
       : isReplyMode
       ? L('想幽默接梗、补充细节还是引导互动？写一句话或留空直接生成 3 条…', 'Share the point or vibe for your reply, or leave blank for 3 options…')
       : (isFreeWrite

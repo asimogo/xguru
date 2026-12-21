@@ -137,18 +137,18 @@ test('解析：FIT 与 PICK 不进正文；方向标签照旧；PICK 序号按�
 });
 
 test('粗鄙流多版本：提示词要求每版 fit 与推荐序号；推荐字段不合法时不推荐、不拒绝结果；单稿模式没有推荐', () => {
-  assert.equal(XC.PROMPT_VERSION, 'coarse_satire@3.0.3');
+  assert.equal(XC.PROMPT_VERSION, 'coarse_satire@3.1.0');
   const u = (req) => XC.buildMessages(Object.assign({ task: 'original', topic: '物业 AI' }, req))[1].content;
   const v = u({ mode: 'variants', idea: '算成本', source: { text: SRC.text } });
-  assert.match(v, /【版本说明与推荐】每个版本在 fit 里用一句话写这版适合什么情况、什么意图时用；在 recommendedVariant 填最建议用的那版的序号（从 1 开始），recommendReason 用一句话说明为什么：结合参考原推、创作选题、创作者的思路方向、所选的风格与强度。只是建议，不要预测流量、曝光或互动，不要打分或打星。/);
+  assert.match(v, /【版本说明与推荐】每个版本在 fit 里用一句话写这版适合什么情况、什么意图时用；在 recommendedVariant 填最建议用的那版的序号（从 1 开始），recommendReason 用一句话说明为什么：结合参考原推、创作选题、创作者的思路方向、所选的强度。只是建议，不要预测流量、曝光或互动，不要打分或打星。/);
   assert.match(v, /"recommendedVariant": 最建议用的那版的序号，从 1 开始的整数（只在多版本模式）/);
   assert.match(v, /"fit": "一句话：这版适合什么情况用"/);
-  assert.match(u({ mode: 'variants', task: 'reply', topic: '', source: { text: SRC.text } }), /recommendReason 用一句话说明为什么：结合要回复的推文、所选的风格与强度。/);
+  assert.match(u({ mode: 'variants', task: 'reply', topic: '', source: { text: SRC.text } }), /recommendReason 用一句话说明为什么：结合要回复的推文、所选的强度。/);
   assert.ok(!/【版本说明与推荐】/.test(u({ mode: 'draft' })));
 
   const parse = (obj, req) => XC.parseResult(JSON.stringify(obj), Object.assign({ task: 'original', topic: 't' }, req));
   const variants = [{ text: 'A 版正文', intensity: 2, angle: '双标', fit: '想轻松接梗时用' }, { text: 'B 版正文', intensity: 4, angle: '账本', fit: '想狠一点时用' }];
-  const ok = parse({ recommendedStyle: 'coarse_satire', variants, recommendedVariant: 2, recommendReason: '原推在算账，账本角度最贴' }, { mode: 'variants' });
+  const ok = parse({ variants, recommendedVariant: 2, recommendReason: '原推在算账，账本角度最贴' }, { mode: 'variants' });
   assert.equal(ok.ok, true);
   assert.equal(ok.result.recommendedVariant, 2);
   assert.equal(ok.result.recommendReason, '原推在算账，账本角度最贴');
@@ -156,18 +156,18 @@ test('粗鄙流多版本：提示词要求每版 fit 与推荐序号；推荐字
   assert.deepEqual(XC.draftsFromResult(ok.result), {
     drafts: ['A 版正文', 'B 版正文'], labels: ['L2 · 双标', 'L4 · 账本'], fits: ['想轻松接梗时用', '想狠一点时用'], pick: 1, pickReason: '原推在算账，账本角度最贴',
   });
-  assert.equal(parse({ recommendedStyle: 'coarse_satire', variants, recommendedVariant: '1' }, { mode: 'variants' }).result.recommendedVariant, 1);
+  assert.equal(parse({ variants, recommendedVariant: '1' }, { mode: 'variants' }).result.recommendedVariant, 1);
   for (const bad of [0, 3, 1.5, 'x', -1, true]) {
-    const r = parse({ recommendedStyle: 'coarse_satire', variants, recommendedVariant: bad, recommendReason: 'r' }, { mode: 'variants' });
+    const r = parse({ variants, recommendedVariant: bad, recommendReason: 'r' }, { mode: 'variants' });
     assert.equal(r.ok, true, `recommendedVariant=${JSON.stringify(bad)} 不拒绝结果`);
     assert.equal(r.result.recommendedVariant, null);
     assert.equal(r.result.recommendReason, '');
     assert.equal(XC.draftsFromResult(r.result).pick, -1);
   }
-  const noFit = parse({ recommendedStyle: 'coarse_satire', variants: [{ text: 'A', fit: 3 }, { text: 'B' }] }, { mode: 'variants' });
+  const noFit = parse({ variants: [{ text: 'A', fit: 3 }, { text: 'B' }] }, { mode: 'variants' });
   assert.equal(noFit.ok, true);
   assert.ok(!('fit' in noFit.result.variants[0]));
-  const single = parse({ recommendedStyle: 'coarse_satire', draft: 'D', recommendedVariant: 1, recommendReason: 'r' }, { mode: 'draft' });
+  const single = parse({ draft: 'D', recommendedVariant: 1, recommendReason: 'r' }, { mode: 'draft' });
   assert.equal(single.result.recommendedVariant, null);
   assert.deepEqual(XC.draftsFromResult(single.result), { drafts: ['D'], labels: [''] });
 });
@@ -195,7 +195,7 @@ test('写稿卡片：推荐的那条标「推荐」并附理由，每条附「�
   const plain = V.renderCopilotParts(m, ui({})).mainHtml;
   assert.ok(!/data-xcos-rec|data-xcos-fit|cp-dc-notes/.test(plain));
   // 粗鄙流多版本同样显示
-  const res = XC.parseResult(JSON.stringify({ recommendedStyle: 'coarse_satire', variants: [{ text: 'A 版正文', fit: '轻松时' }, { text: 'B 版正文', fit: '狠一点' }], recommendedVariant: 1, recommendReason: '更贴原推' }), { task: 'original', topic: 't', mode: 'variants' }).result;
+  const res = XC.parseResult(JSON.stringify({ variants: [{ text: 'A 版正文', fit: '轻松时' }, { text: 'B 版正文', fit: '狠一点' }], recommendedVariant: 1, recommendReason: '更贴原推' }), { task: 'original', topic: 't', mode: 'variants' }).result;
   const d = XC.draftsFromResult(res);
   const co = Object.assign(XC.initialState(), { result: res });
   const coarse = V.renderCopilotParts(m, ui({ templateId: XC.STYLE_ID, generatedTemplateId: XC.STYLE_ID, coarse: co, drafts: d.drafts, angles: d.labels, draftIdx: 0, rec: { pick: d.pick, reason: d.pickReason, fits: d.fits } })).mainHtml;

@@ -1812,14 +1812,6 @@
     }
   }
 
-  /** 粗鄙流退回常规时用的写稿风格：回复用默认回复风格，原创按写作分身 / 默认风格 */
-  function defaultNormalTemplate(cp) {
-    const isReply = isCopilotReply(cp);
-    if (!isReply && cp.voiceHandle) return 'voice_native';
-    const saved = isReply ? ((settings && settings.copilotReplyTemplate) || 'witty') : ((settings && settings.copilotTemplate) || 'contrarian');
-    return XC && saved === XC.STYLE_ID ? (isReply ? 'witty' : 'contrarian') : saved;
-  }
-
   /** 填入编辑器时的风格记录（规范 §0.3 Analytics）：只记粗鄙流生成的草稿，拿不到的数据为 null */
   function coarseAdoptMeta(textToFill) {
     const cp = ui.copilot;
@@ -1954,7 +1946,7 @@
       if (cp.drafts.length) {
         cacheCurrentCopilotDraft();
       } else if (cp.draftCache && typeof cp.draftCache === 'object') {
-        // 最新结果没有正文（分析角度 / 退回常规）：删掉同一输入下较早的草稿缓存，切回粗鄙流时显示最新结果
+        // 最新结果没有正文（分析角度）：删掉同一输入下较早的草稿缓存，切回粗鄙流时显示最新结果
         delete cp.draftCache[C.buildDraftCacheKey({
           mode: isReplyMode ? 'reply' : 'post',
           voiceHandle: cp.generatedVoiceHandle || '',
@@ -5830,30 +5822,6 @@
       const instr = v === 'custom' ? String(cp.coarse.revInput || '').trim() : (preset ? preset.instruction : '');
       if (!instr) return;
       generateCoarseDraft({ revision: instr });
-      return;
-    } else if (act === 'coarse-fallback') {
-      // 只切回常规风格：常规写稿的发送范围不同（含风格样本与小精灵设定），由用户看过说明后再点「开始写稿」
-      const cp = ui.copilot;
-      if (!cp || !XC || cp.loading) return;
-      cacheCurrentCopilotDraft();
-      cp.templateId = defaultNormalTemplate(cp);
-      if (!tryRestoreCachedDraft()) {
-        cp.generatedTemplateId = '';
-        cp.drafts = [];
-        cp.angles = [];
-        cp.text = '';
-        cp.error = '';
-        cp.fillNote = '';
-        cp.fillNoteKind = '';
-      }
-      renderCopilotUi();
-      return;
-    } else if (act === 'coarse-force') {
-      const cp = ui.copilot;
-      if (!cp || !XC || cp.loading) return;
-      const co = ensureCoarseState(cp);
-      co.opts = XC.setOption(co.opts, 'style', 'coarse_satire');
-      generateCoarseDraft({});
       return;
     } else if (act === 'copilot-regen') {
       const normIdea = C && typeof C.normalizeIdea === 'function'

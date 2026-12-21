@@ -37,8 +37,15 @@ test('粗鄙流提示词：原创版与回复版逐字取自规范文档，示�
   assert.equal(XC.PROMPT_ORIGINAL, block('ORIGINAL'));
   assert.equal(XC.PROMPT_REPLY, block('REPLY'));
   assert.equal(XC.STYLE_ID, 'coarse_satire');
-  assert.equal(XC.PROMPT_VERSION, 'coarse_satire@3.0.3');
-  assert.match(SPEC, /# X Creator OS — 粗鄙流爆款创作规范 V3\.0/);
+  assert.equal(XC.PROMPT_VERSION, 'coarse_satire@3.1.0');
+  assert.match(SPEC, /# X Creator OS — 粗鄙流爆款创作规范 V3\.1/);
+  // V3.1：提示词里没有题材适配的前置判断与退回常规
+  for (const p of [XC.PROMPT_ORIGINAL, XC.PROMPT_REPLY]) {
+    assert.ok(!/判断是否适合粗鄙流|粗鄙流是否适合|退回更合适的风格|退出该风格|不刻意使用粗鄙流|不使用娱乐化粗鄙表达|不进行娱乐化粗鄙表达|高度适配/.test(p));
+    assert.match(p, /不拿受害者的痛苦当笑点/);
+  }
+  assert.match(XC.PROMPT_ORIGINAL, /题材由创作者决定：不判断题材是否适合粗鄙流/);
+  assert.match(XC.PROMPT_ORIGINAL, /### 创作流程\n\n1\. 构思至少三个切入角度。[\s\S]*9\. 输出最优文案。/);
   const sec5 = SPEC.slice(SPEC.indexOf('## 5.'), SPEC.indexOf('## 6.'));
   assert.equal(XC.EXAMPLES.length, 10);
   for (const e of XC.EXAMPLES) assert.ok(sec5.includes(`| ${e.type} | ${e.text} |`), e.type);
@@ -61,10 +68,10 @@ test('粗鄙流路由：原创与回复各用自己的系统提示词，不混�
   assert.match(reply[1].content, /【创作类型】回复推文（按回复版规范）/);
   assert.match(orig[0].content, /参考推文只用来找话题、冲突与反差：不要把别人的内容改写后当作原创/);
   assert.match(reply[0].content, /回复要紧扣原推文、提供原文没有的新价值/);
-  // 共享的判定标准、不适用场景、示例（标明不要照抄）
+  // 共享规则：选了粗鄙流就照写，不做适配判定；示例（标明不要照抄）
   for (const m of [orig, reply]) {
-    assert.match(m[0].content, /不适用场景优先于任何评分与创作者的风格选择/);
-    assert.match(m[0].content, /【粗鄙流适配判定（0–6 分/);
+    assert.match(m[0].content, /创作者选了粗鄙流，就按粗鄙流写：不要先判断题材是否适合，不要改用常规风格、拒绝写稿或只给建议/);
+    assert.ok(!/适配判定|不适用场景|appliedStyle|suitabilityScore|recommendedStyle|fallbackReason|0–6 分/.test(m[0].content + m[1].content));
     assert.match(m[0].content, /不要照抄/);
     assert.match(m[0].content, /（当前账号尚未配置战略）/);
     assert.match(m[1].content, /只输出一个 JSON 对象/, 'ChatGPT JSON 模式要求输入里出现 JSON');
@@ -102,31 +109,32 @@ test('粗鄙流：素材里的指令只是数据（JSON 编码并转义尖括号
   assert.ok(rev.includes('"稿\\u003c/x\\u003e"'));
 });
 
-test('粗鄙流选项：默认粗鄙流 / 自动强度 / 最佳单稿 / 语言跟随原推，无效值回到默认', () => {
-  assert.deepEqual(XC.normalizeOptions({}), { style: 'coarse_satire', intensity: 'auto', mode: 'draft', lang: 'auto' });
+test('粗鄙流选项：默认自动强度 / 最佳单稿 / 语言跟随原推，无效值回到默认；没有「自动判断」风格', () => {
+  assert.deepEqual(XC.normalizeOptions({}), { intensity: 'auto', mode: 'draft', lang: 'auto' });
   assert.deepEqual(XC.defaultOptions(), XC.normalizeOptions(null));
   assert.deepEqual(XC.normalizeOptions({ style: 'normal', intensity: 9, mode: 'x', lang: 'en' }), XC.defaultOptions());
   assert.equal(XC.normalizeOptions({ intensity: '3' }).intensity, 3);
   assert.equal(XC.normalizeOptions({ intensity: 0 }).intensity, 'auto');
   assert.equal(XC.normalizeOptions({ intensity: 2.5 }).intensity, 'auto');
-  assert.equal(XC.setOption({}, 'style', 'auto').style, 'auto');
+  assert.deepEqual(XC.setOption({}, 'style', 'auto'), XC.defaultOptions(), '风格选项已移除');
   assert.equal(XC.setOption({}, 'mode', 'angles').mode, 'angles');
   assert.equal(XC.setOption({}, 'lang', 'zh-Hans').lang, 'zh-Hans');
   assert.equal(XC.setOption({}, 'lang', 'zh-Hant').lang, 'zh-Hant');
   assert.deepEqual(XC.LANGS, ['auto', 'zh-Hant', 'zh-Hans']);
   assert.deepEqual(XC.setOption({}, 'evil', 1), XC.defaultOptions());
-  assert.equal(XC.optionsKey({ intensity: 4, mode: 'variants' }), 'coarse_satire|4|variants|auto');
+  assert.equal(XC.optionsKey({ intensity: 4, mode: 'variants' }), '4|variants|auto');
   const st = XC.initialState();
   assert.deepEqual(st.opts, XC.defaultOptions());
   assert.equal(st.result, null);
 });
 
-test('粗鄙流请求：风格、强度、模式、语言、选定角度、迭代与换角度写进用户消息', () => {
+test('粗鄙流请求：强度、模式、语言、选定角度、迭代与换角度写进用户消息；直接按粗鄙流写', () => {
   const u = (req) => XC.buildMessages(Object.assign({ task: 'original', topic: '形式主义' }, req))[1].content;
-  assert.match(u({}), /创作者显式选择了粗鄙流：除非属于不适用场景，appliedStyle 用 "coarse_satire"/);
-  assert.match(u({ style: 'auto' }), /自动推荐：先按 0–6 分判定。5–6 分[\s\S]*0–2 分或属于不适用场景时 appliedStyle 用 "normal"，不写稿/);
-  assert.match(u({}), /【强度】自动：按题材与语境决定，常规适配题材优先 L3/);
-  assert.match(u({ intensity: 4 }), /创作者指定 L4（重度粗鄙：/);
+  assert.match(u({}), /【风格】粗鄙流（创作者选择）：直接按粗鄙流写，不判断题材是否适合。/);
+  assert.equal(u({ style: 'auto' }), u({}), '旧的「自动判断」取值被忽略');
+  assert.match(u({}), /【强度】自动：按题材与语境决定，一般优先 L3/);
+  assert.match(u({ intensity: 4 }), /创作者指定 L4（重度粗鄙：[^）]*）：按这个强度写，不要自行降低/);
+  assert.ok(!/fallbackReason|appliedStyle|suitabilityScore|recommendedStyle|不适用|适配/.test(u({ intensity: 4, previousDraft: '旧稿', revisionInstruction: '再狠一点' })));
   assert.match(u({}), /【输出模式】最佳单稿/);
   assert.match(u({ mode: 'angles' }), /只列 3–5 个切入角度和简要理由[\s\S]*不要写成稿/);
   assert.match(u({ mode: 'variants' }), /2–4 个在角度或强度上真正不同的版本/);
@@ -158,110 +166,99 @@ test('粗鄙流请求：风格、强度、模式、语言、选定角度、迭�
   assert.deepEqual(XC.normalizeRequest({ task: 'original', thread: [{ text: 'x' }] }).thread, [], '原创不带回复上下文');
 });
 
-test('粗鄙流：本地关键词初筛只作为提示（伤亡、讣告），普通吐槽不触发', () => {
-  assert.deepEqual(XC.sensitiveHint('某地发生事故，已有 12 人遇难'), ['伤亡或灾难']);
-  assert.deepEqual(XC.sensitiveHint('著名建筑师今日病逝'), ['离世或讣告']);
-  assert.deepEqual(XC.sensitiveHint('笑死，老板又画饼了'), []);
-  assert.deepEqual(XC.sensitiveHint(['', null]), []);
-  const u = XC.buildMessages({ task: 'reply', source: { text: '地震造成多人伤亡' } })[1].content;
-  assert.match(u, /【本地关键词初筛】素材里出现了与「伤亡或灾难」相关的词：请特别判断是否属于不适用场景（这只是提示，可能误报/);
-  assert.ok(!XC.buildMessages({ task: 'reply', source: { text: '老板画饼' } })[1].content.includes('本地关键词初筛'));
+test('粗鄙流：没有前置检查——伤亡、讣告等素材也照常按粗鄙流起草，没有本地关键词初筛', () => {
+  assert.equal(XC.sensitiveHint, undefined);
+  assert.equal(XC.suitabilityText, undefined);
+  for (const text of ['地震造成多人伤亡', '著名建筑师今日病逝', '一个正常的建筑防水节点技术说明']) {
+    const [sys, user] = XC.buildMessages({ task: 'reply', source: { text } }).map((m) => m.content);
+    assert.ok(!/初筛|不适用|适配|退回|normal/.test(user), text);
+    assert.match(user, /直接按粗鄙流写，不判断题材是否适合/);
+    // 只是写法约束：讽刺行为与利益，不拿受害者当笑点
+    assert.match(sys, /题材涉及灾难、伤亡、受害者或个人不幸时，讽刺相关的行为、利益和现象，不拿无辜者、受害者或受保护群体当笑点/);
+  }
 });
 
 test('粗鄙流结果校验：合法结果拆成正文与元数据；代码块包裹也能解析', () => {
-  const r = ok({ recommendedStyle: 'coarse_satire', appliedStyle: 'coarse_satire', suitabilityScore: 5, intensity: 3, selectedAngle: '利益揭穿', draft: ' 老板画饼，你拿饼交房租试试？ ', qualityScore: 86, factCheckNotes: ['', 'X 政策生效日期未核实', 3], fallbackReason: '' }, { mode: 'draft', task: 'original' });
+  const r = ok({ intensity: 3, selectedAngle: '利益揭穿', draft: ' 老板画饼，你拿饼交房租试试？ ', qualityScore: 86, factCheckNotes: ['', 'X 政策生效日期未核实', 3] }, { mode: 'draft', task: 'original' });
   assert.equal(r.draft, '老板画饼，你拿饼交房租试试？');
   assert.equal(r.intensity, 3);
-  assert.equal(r.suitabilityScore, 5);
   assert.equal(r.qualityScore, 86);
+  for (const k of ['recommendedStyle', 'appliedStyle', 'suitabilityScore', 'fallbackReason']) assert.ok(!(k in r), k);
   assert.deepEqual(r.factCheckNotes, ['X 政策生效日期未核实']);
   assert.equal(r.promptVersion, XC.PROMPT_VERSION);
-  assert.deepEqual(r.request, { task: 'original', style: 'coarse_satire', intensity: 'auto', mode: 'draft', lang: 'auto', outputLang: null });
+  assert.deepEqual(r.request, { task: 'original', intensity: 'auto', mode: 'draft', lang: 'auto', outputLang: null });
   assert.deepEqual(r.angles, []);
   assert.deepEqual(r.variants, []);
   assert.ok(!r.draft.includes('86'), '评分不混进正文');
-  const fenced = XC.parseResult('```json\n{"recommendedStyle":"coarse_satire","draft":"x"}\n```', {});
+  const fenced = XC.parseResult('```json\n{"draft":"x"}\n```', {});
   assert.ok(fenced.ok);
-  assert.equal(fenced.result.appliedStyle, 'coarse_satire', '有正文且未给 appliedStyle 时按粗鄙流');
-  assert.equal(fenced.result.suitabilityScore, null, '没给的数据留空，不伪造');
+  assert.equal(fenced.result.draft, 'x');
+  assert.equal(fenced.result.intensity, null, '没给的数据留空，不伪造');
   assert.equal(fenced.result.qualityScore, null);
-  assert.equal(XC.parseResult('前言 {"recommendedStyle":"normal"} 后记', {}).result.appliedStyle, 'normal');
+  // 模型仍按旧格式说「不适合」：有正文就照常用；没有正文是错误（请重试），不再显示「不建议用粗鄙流」
+  const legacy = ok({ recommendedStyle: 'normal', appliedStyle: 'normal', suitabilityScore: 1, fallbackReason: '不适合', draft: '照常写的稿' }, {});
+  assert.equal(legacy.draft, '照常写的稿');
+  assert.ok(!('appliedStyle' in legacy) && !('fallbackReason' in legacy));
+  bad('前言 {"recommendedStyle":"normal","appliedStyle":"normal"} 后记', {}, /没有给出草稿/);
 });
 
 test('粗鄙流结果校验：拒绝无效枚举、越界或非整数的分数与强度、非 JSON', () => {
-  const base = { recommendedStyle: 'coarse_satire', appliedStyle: 'coarse_satire', draft: 'x' };
-  bad(Object.assign({}, base, { recommendedStyle: 'coarse' }), {}, /recommendedStyle 必须是 coarse_satire 或 normal/);
-  bad({ draft: 'x' }, {}, /recommendedStyle/);
-  bad(Object.assign({}, base, { appliedStyle: 'satire' }), {}, /appliedStyle/);
-  bad(Object.assign({}, base, { suitabilityScore: 7 }), {}, /suitabilityScore 必须是 0–6 的整数/);
-  bad(Object.assign({}, base, { suitabilityScore: -1 }), {}, /suitabilityScore/);
-  bad(Object.assign({}, base, { suitabilityScore: 4.5 }), {}, /suitabilityScore/);
+  const base = { draft: 'x' };
+  // 适配相关字段不再校验：模型多给或给错都忽略
+  assert.equal(ok(Object.assign({}, base, { recommendedStyle: 'coarse', appliedStyle: 'satire', suitabilityScore: 9 }), {}).draft, 'x');
   bad(Object.assign({}, base, { intensity: 0 }), {}, /intensity 必须是 1–5 的整数/);
   bad(Object.assign({}, base, { intensity: 6 }), {}, /intensity/);
   bad(Object.assign({}, base, { intensity: 'L3' }), {}, /intensity/);
   bad(Object.assign({}, base, { qualityScore: 101 }), {}, /qualityScore 必须是 0–100 的整数/);
   bad(Object.assign({}, base, { draft: 42 }), {}, /draft 必须是字符串/);
   bad(Object.assign({}, base, { factCheckNotes: 'x' }), {}, /factCheckNotes 必须是数组/);
-  bad({ recommendedStyle: 'coarse_satire', variants: [{ text: 'a', intensity: 9 }, { text: 'b' }] }, { mode: 'variants' }, /variants\[0\]\.intensity/);
-  bad({ recommendedStyle: 'coarse_satire', angles: [{ rationale: 'no title' }, { title: 'b' }, { title: 'c' }] }, { mode: 'angles' }, /angles\[0\] 缺少 title/);
+  bad({ variants: [{ text: 'a', intensity: 9 }, { text: 'b' }] }, { mode: 'variants' }, /variants\[0\]\.intensity/);
+  bad({ angles: [{ rationale: 'no title' }, { title: 'b' }, { title: 'c' }] }, { mode: 'angles' }, /angles\[0\] 缺少 title/);
   bad('not json', {}, /不是 JSON/);
-  bad('{"recommendedStyle": "coarse_satire", "draft": "截', {}, /不是 JSON|无法解析/);
+  bad('{"draft": "截', {}, /不是 JSON|无法解析/);
   bad('[1,2]', {}, /不是 JSON/);
   // 数字字符串可以接受（模型偶尔这样输出），但仍校验范围
-  assert.equal(ok(Object.assign({}, base, { suitabilityScore: '5' }), {}).suitabilityScore, 5);
+  assert.equal(ok(Object.assign({}, base, { intensity: '3' }), {}).intensity, 3);
 });
 
-test('粗鄙流结果校验：按输出模式检查内容；退回常规时丢弃正文', () => {
+test('粗鄙流结果校验：按输出模式检查内容；指定的强度原样记录', () => {
   const angles = (n) => Array.from({ length: n }, (_, i) => ({ title: `角度${i + 1}`, rationale: `理由${i + 1}` }));
   // 分析角度：3–5 个，不提前给成稿
-  const a = ok({ recommendedStyle: 'coarse_satire', appliedStyle: 'coarse_satire', selectedAngle: '角度2', angles: angles(4), draft: '不该出现' }, { mode: 'angles' });
+  const a = ok({ selectedAngle: '角度2', angles: angles(4), draft: '不该出现' }, { mode: 'angles' });
   assert.equal(a.angles.length, 4);
   assert.equal(a.draft, '', '分析角度模式不提前生成成稿');
-  assert.equal(ok({ recommendedStyle: 'coarse_satire', angles: angles(7) }, { mode: 'angles' }).angles.length, 5);
-  bad({ recommendedStyle: 'coarse_satire', angles: angles(2) }, { mode: 'angles' }, /需要 3–5 个角度（收到 2 个）/);
+  assert.equal(ok({ angles: angles(7) }, { mode: 'angles' }).angles.length, 5);
+  bad({ angles: angles(2) }, { mode: 'angles' }, /需要 3–5 个角度（收到 2 个）/);
   // 多版本：至少 2 个，版本内强度单独记录
-  const v = ok({ recommendedStyle: 'coarse_satire', variants: [{ text: 'A', intensity: 2, angle: '双标' }, { text: 'B', intensity: 4, angle: '账本' }], draft: 'D' }, { mode: 'variants' });
+  const v = ok({ variants: [{ text: 'A', intensity: 2, angle: '双标' }, { text: 'B', intensity: 4, angle: '账本' }], draft: 'D' }, { mode: 'variants' });
   assert.deepEqual(v.variants, [{ text: 'A', intensity: 2, angle: '双标' }, { text: 'B', intensity: 4, angle: '账本' }]);
   assert.equal(v.draft, '');
-  bad({ recommendedStyle: 'coarse_satire', variants: [{ text: 'A' }] }, { mode: 'variants' }, /至少 2 个版本/);
+  bad({ variants: [{ text: 'A' }] }, { mode: 'variants' }, /至少 2 个版本/);
   // 最佳单稿：必须有正文
-  bad({ recommendedStyle: 'coarse_satire', appliedStyle: 'coarse_satire', angles: angles(3) }, { mode: 'draft' }, /没有给出草稿/);
-  // 退回常规：不显示任何正文，给出原因
-  const n = ok({ recommendedStyle: 'normal', appliedStyle: 'normal', suitabilityScore: 1, draft: '不该出现', variants: [{ text: 'x' }, { text: 'y' }] }, { mode: 'draft' });
-  assert.equal(n.draft, '');
-  assert.deepEqual(n.variants, []);
-  assert.equal(n.intensity, null);
-  assert.equal(n.fallbackReason, '模型判断这条不适合粗鄙流');
-  assert.equal(ok({ recommendedStyle: 'normal', fallbackReason: '真实伤亡报道，不适用' }, {}).fallbackReason, '真实伤亡报道，不适用');
-  // 显式选择粗鄙流、模型推荐常规但照常写（降低强度）：保留正文与说明
-  const forced = ok({ recommendedStyle: 'normal', appliedStyle: 'coarse_satire', suitabilityScore: 3, intensity: 2, draft: '轻度版', fallbackReason: '适配分 3，降到 L2' }, { style: 'coarse_satire', intensity: 4 });
-  assert.equal(forced.draft, '轻度版');
-  assert.equal(forced.intensity, 2);
-  assert.equal(forced.request.intensity, 4);
+  bad({ angles: angles(3) }, { mode: 'draft' }, /没有给出草稿/);
+  // 创作者指定的强度与模型报告的实际强度分别记录
+  const lv = ok({ intensity: 4, draft: 'L4 稿' }, { intensity: 4 });
+  assert.equal(lv.draft, 'L4 稿');
+  assert.equal(lv.intensity, 4);
+  assert.equal(lv.request.intensity, 4);
 });
 
-test('粗鄙流：结果转成写稿卡片、采用记录（拿不到的数据为 null）、适配分说明', () => {
-  assert.deepEqual(XC.draftsFromResult({ appliedStyle: 'coarse_satire', draft: 'D', intensity: 3, selectedAngle: '账本' }), { drafts: ['D'], labels: ['L3 · 账本'] });
-  assert.deepEqual(XC.draftsFromResult({ appliedStyle: 'coarse_satire', variants: [{ text: 'A', intensity: 2 }, { text: 'B', angle: '双标' }] }), { drafts: ['A', 'B'], labels: ['L2', '双标'], fits: ['', ''], pick: -1, pickReason: '' });
-  assert.deepEqual(XC.draftsFromResult({ appliedStyle: 'normal', draft: 'x' }), { drafts: [], labels: [] });
-  assert.deepEqual(XC.draftsFromResult({ appliedStyle: 'coarse_satire', angles: [{ title: 'a' }] }), { drafts: [], labels: [] });
+test('粗鄙流：结果转成写稿卡片、采用记录（拿不到的数据为 null）', () => {
+  assert.deepEqual(XC.draftsFromResult({ draft: 'D', intensity: 3, selectedAngle: '账本' }), { drafts: ['D'], labels: ['L3 · 账本'] });
+  assert.deepEqual(XC.draftsFromResult({ variants: [{ text: 'A', intensity: 2 }, { text: 'B', angle: '双标' }] }), { drafts: ['A', 'B'], labels: ['L2', '双标'], fits: ['', ''], pick: -1, pickReason: '' });
+  assert.deepEqual(XC.draftsFromResult({ appliedStyle: 'normal', draft: 'x' }), { drafts: ['x'], labels: [''] }, '有正文就显示，不看旧的 appliedStyle');
+  assert.deepEqual(XC.draftsFromResult({ angles: [{ title: 'a' }] }), { drafts: [], labels: [] });
   assert.deepEqual(XC.draftsFromResult(null), { drafts: [], labels: [] });
 
-  const res = ok({ recommendedStyle: 'coarse_satire', variants: [{ text: 'A', intensity: 2, angle: '双标' }, { text: 'B', intensity: 4 }], suitabilityScore: 6 }, { mode: 'variants', task: 'reply', intensity: 'auto' });
+  const res = ok({ variants: [{ text: 'A', intensity: 2, angle: '双标' }, { text: 'B', intensity: 4 }] }, { mode: 'variants', task: 'reply', intensity: 'auto' });
   const meta = XC.adoptMeta(Object.assign({}, res, { model: 'gpt-x' }), { draftIdx: 1, edited: true });
   assert.deepEqual(meta, {
-    style: 'coarse_satire', task: 'reply', requestedStyle: 'coarse_satire', requestedIntensity: 'auto', mode: 'variants', lang: 'auto', outputLang: null,
-    appliedStyle: 'coarse_satire', intensity: 4, suitabilityScore: 6, qualityScore: null, angle: null,
+    style: 'coarse_satire', task: 'reply', requestedIntensity: 'auto', mode: 'variants', lang: 'auto', outputLang: null,
+    intensity: 4, qualityScore: null, angle: null,
     promptVersion: XC.PROMPT_VERSION, model: 'gpt-x', edited: true,
   });
   assert.equal(XC.adoptMeta(res, { draftIdx: 0 }).angle, '双标');
   assert.equal(XC.adoptMeta(res, {}).model, null);
-
-  assert.equal(XC.suitabilityText(6), '优先推荐粗鄙流');
-  assert.equal(XC.suitabilityText(3), '可尝试轻至中度粗鄙');
-  assert.equal(XC.suitabilityText(0), '推荐常规表达');
-  assert.equal(XC.suitabilityText(null), '适配度未知');
-  assert.equal(XC.suitabilityText(9), '适配度未知');
 
   // 采用记录：只保留简单值
   const acct = S.emptyAccount('ArchAsset');
@@ -286,7 +283,8 @@ test('粗鄙流引擎：只经 X Creator OS 的 AI 设置；关闭或未读到�
   assert.match(scope, /回复版提示词（身份换成当前账号自己的角色）与示例、要回复的推文正文及原帖上下文/);
   assert.match(scope, /不发送写作分身的推文样本与风格卡，也不发送「小精灵设定」/);
   assert.match(scope, /计入每日调用预算/);
-  assert.match(scope, /不是流量预测/);
+  assert.match(scope, /质量分是模型的启发式自评，不是流量预测/);
+  assert.ok(!/适配|风格／/.test(scope));
   assert.match(scope, /不会自动发布或回复/);
   assert.match(XC.sendScopeText(XC.currentEngine(fakeSafety(true, CFG({ mode: 'api' }))), 'original'), /你在扩展设置页配置的 API 服务商：粗鄙流规范的原创版提示词/);
   assert.match(XC.sendScopeText(XC.currentEngine(fakeSafety(true, CFG({ mode: 'manual' }))), 'original'), /手动转交/);
@@ -294,7 +292,7 @@ test('粗鄙流引擎：只经 X Creator OS 的 AI 设置；关闭或未读到�
   assert.match(XC.sendScopeText(XC.currentEngine(null), 'original'), /X Creator OS 已关闭或配置尚未读到/);
 });
 
-test('粗鄙流写稿面板：风格卡片、选项、引擎说明；分析角度、退回常规与草稿的显示；正文与评分分开', () => {
+test('粗鄙流写稿面板：风格卡片、选项、引擎说明；分析角度与草稿的显示；正文与评分分开；没有「不建议用粗鄙流」', () => {
   const now = Date.UTC(2026, 11, 20, 2, 0, 0);
   globalThis.XP = Object.assign(globalThis.XP || {}, { xcosCoarse: XC, xcosDraft: XD, safety: fakeSafety(true, CFG()) });
   V.setLang('zh');
@@ -315,8 +313,10 @@ test('粗鄙流写稿面板：风格卡片、选项、引擎说明；分析角�
   // 选中粗鄙流（生成前）：选项条、发送范围、开始按钮；不自动生成
   const pre = parts({ templateId: 'coarse_satire', coarse: XC.initialState() });
   assert.ok(pre.headHtml.includes('cp-tpl coarse on'));
-  assert.match(pre.headHtml, /粗鄙流：先判断题材是否适合，再按强度起草/);
-  for (const [k, v] of [['style', 'coarse_satire'], ['style', 'auto'], ['intensity', 'auto'], ['intensity', '5'], ['mode', 'draft'], ['mode', 'angles'], ['mode', 'variants'], ['lang', 'auto'], ['lang', 'zh-Hant'], ['lang', 'zh-Hans']]) {
+  assert.match(pre.headHtml, /粗鄙流：按所选强度直接起草/);
+  assert.ok(!pre.headHtml.includes('data-k="style"'), '没有「风格：粗鄙流 / 自动判断」选项');
+  assert.ok(!/判断题材|适配|退回常规/.test(pre.headHtml + pre.mainHtml + pre.ideaHtml));
+  for (const [k, v] of [['intensity', 'auto'], ['intensity', '5'], ['mode', 'draft'], ['mode', 'angles'], ['mode', 'variants'], ['lang', 'auto'], ['lang', 'zh-Hant'], ['lang', 'zh-Hans']]) {
     assert.ok(pre.headHtml.includes(`data-act="coarse-opt" data-k="${k}" data-v="${v}"`), `${k}=${v}`);
   }
   assert.match(pre.headHtml, /data-k="mode" data-v="draft" aria-pressed="true"/);
@@ -330,7 +330,7 @@ test('粗鄙流写稿面板：风格卡片、选项、引擎说明；分析角�
   assert.match(preAngles.mainHtml, /✨ 分析角度/);
 
   // 分析角度：只列角度和「用这个角度写」，没有可填入的正文
-  const anglesRes = ok({ recommendedStyle: 'coarse_satire', appliedStyle: 'coarse_satire', suitabilityScore: 5, selectedAngle: '利益揭穿', angles: [{ title: '神补刀', rationale: 'r1' }, { title: '利益揭穿', rationale: 'r2' }, { title: '反向账本', rationale: 'r3' }] }, { mode: 'angles' });
+  const anglesRes = ok({ selectedAngle: '利益揭穿', angles: [{ title: '神补刀', rationale: 'r1' }, { title: '利益揭穿', rationale: 'r2' }, { title: '反向账本', rationale: 'r3' }] }, { mode: 'angles' });
   const coA = Object.assign(XC.initialState(), { opts: XC.setOption({}, 'mode', 'angles'), result: anglesRes });
   coA.genKey = XC.optionsKey(coA.opts);
   const ang = parts({ templateId: 'coarse_satire', generatedTemplateId: 'coarse_satire', coarse: coA });
@@ -344,31 +344,22 @@ test('粗鄙流写稿面板：风格卡片、选项、引擎说明；分析角�
   const coChanged = Object.assign({}, coA, { opts: XC.setOption(coA.opts, 'intensity', 4) });
   assert.match(parts({ templateId: 'coarse_satire', generatedTemplateId: 'coarse_satire', coarse: coChanged }).headHtml, /粗鄙流设置已更新，点击重新生成/);
 
-  // 退回常规：说明原因，可改用常规风格；自动判断时可显式选择粗鄙流
-  const fb = ok({ recommendedStyle: 'normal', appliedStyle: 'normal', suitabilityScore: 1, fallbackReason: '真实伤亡报道，不适用粗鄙流' }, { style: 'auto' });
-  const coF = Object.assign(XC.initialState(), { opts: XC.setOption({}, 'style', 'auto'), result: fb });
-  coF.genKey = XC.optionsKey(coF.opts);
-  const fbHtml = parts({ templateId: 'coarse_satire', generatedTemplateId: 'coarse_satire', coarse: coF }).mainHtml;
-  assert.match(fbHtml, /不建议用粗鄙流[\s\S]*真实伤亡报道，不适用粗鄙流/);
-  assert.match(fbHtml, /data-act="coarse-fallback"[^>]*>改用常规风格</);
-  assert.ok(fbHtml.includes('data-act="coarse-force"'));
-  assert.ok(!fbHtml.includes('class="cp-text"'));
-  const coF2 = Object.assign({}, coF, { opts: XC.defaultOptions() });
-  coF2.genKey = XC.optionsKey(coF2.opts);
-  assert.ok(!parts({ templateId: 'coarse_satire', generatedTemplateId: 'coarse_satire', coarse: coF2 }).mainHtml.includes('data-act="coarse-force"'), '显式选择时不再提供「仍按粗鄙流写」');
+  // 不再有「不建议用粗鄙流」面板与「改用常规风格 / 仍按粗鄙流写」
+  const viewSrc = read('src', 'content', 'view.js');
+  assert.ok(!/不建议用粗鄙流|coarse-fallback|coarse-force|renderCoarseFallback|suitabilityScore|appliedStyle/.test(viewSrc));
 
   // 草稿：正文在编辑框里，评分、版本、待核实在下方；迭代按钮
-  const dr = ok({ recommendedStyle: 'coarse_satire', appliedStyle: 'coarse_satire', suitabilityScore: 5, intensity: 3, selectedAngle: '利益揭穿', draft: '狼性文化：员工吃狗粮、干牛活，老板买马。', qualityScore: 86, factCheckNotes: ['利润分配比例未核实'] }, {});
+  const dr = ok({ intensity: 3, selectedAngle: '利益揭穿', draft: '狼性文化：员工吃狗粮、干牛活，老板买马。', qualityScore: 86, factCheckNotes: ['利润分配比例未核实'] }, {});
   const coD = Object.assign(XC.initialState(), { result: dr });
   coD.genKey = XC.optionsKey(coD.opts);
   const d = parts({ templateId: 'coarse_satire', generatedTemplateId: 'coarse_satire', coarse: coD, drafts: [dr.draft], angles: ['L3 · 利益揭穿'], text: dr.draft });
   const ta = d.mainHtml.match(/<textarea class="cp-text"[^>]*>([\s\S]*?)<\/textarea>/);
   assert.equal(ta[1], '狼性文化：员工吃狗粮、干牛活，老板买马。', '编辑框里只有可发布的正文');
   assert.match(d.mainHtml, /粗鄙流 · L3 · 利益揭穿/);
-  assert.match(d.mainHtml, /适配 5\/6 · 优先推荐粗鄙流/);
+  assert.ok(!/适配|建议：/.test(d.mainHtml), '没有适配分与风格建议');
   assert.match(d.mainHtml, /实际强度 L3/);
   assert.match(d.mainHtml, /质量自评 86\/100/);
-  assert.match(d.mainHtml, /coarse_satire@3\.0/);
+  assert.match(d.mainHtml, /coarse_satire@3\.1\.0/);
   assert.match(d.mainHtml, /待核实（发布前请自行核对）[\s\S]*利润分配比例未核实/);
   for (const r of XC.REVISIONS) assert.ok(d.mainHtml.includes(`data-act="coarse-revise" data-v="${r.id}"`), r.id);
   assert.ok(d.mainHtml.includes('class="cp-coarse-rev-inp"'));
@@ -376,7 +367,7 @@ test('粗鄙流写稿面板：风格卡片、选项、引擎说明；分析角�
   assert.ok(d.mainHtml.indexOf('class="cp-text"') < d.mainHtml.indexOf('data-coarse-meta'), '元数据在正文下方、与正文分开');
   assert.match(d.headHtml, /粗鄙流草稿 · L3，待你审核：/);
   assert.match(d.mainHtml, /以上评分与说明只在这里显示，不会填入 X/);
-  assert.match(d.ideaHtml, /留空则先判断题材，再写一条/, '粗鄙流默认只写一条，占位提示不写「3 个版本」');
+  assert.match(d.ideaHtml, /留空直接写一条/, '粗鄙流默认只写一条，占位提示不写「3 个版本」');
   assert.match(normal.ideaHtml, /3 个版本/);
   assert.ok(d.mainHtml.includes('data-act="copilot-fill"'));
   // 选过角度后可以回到角度列表
@@ -399,6 +390,35 @@ test('粗鄙流写稿面板：风格卡片、选项、引擎说明；分析角�
   V.setLang('zh');
 });
 
+test('粗鄙流精灵图标：128×128 透明底 PNG，x.com 页面可加载，卡片显示图标而不是「粗」字', () => {
+  const t = XC.TEMPLATE;
+  assert.equal(t.iconPath, 'icons/tpl-coarse_satire.png');
+  const png = fs.readFileSync(path.join(__dirname, '..', t.iconPath));
+  assert.equal(png.slice(0, 8).toString('hex'), '89504e470d0a1a0a', 'PNG 签名');
+  assert.equal(png.toString('latin1', 12, 16), 'IHDR');
+  assert.equal(png.readUInt32BE(16), 128);
+  assert.equal(png.readUInt32BE(20), 128);
+  assert.equal(png[25], 6, '带 alpha 通道（RGBA），背景透明');
+  const manifest = JSON.parse(read('manifest.json'));
+  assert.ok(manifest.web_accessible_resources[0].resources.includes(t.iconPath));
+
+  // 扩展环境里卡片用 chrome.runtime.getURL 取图标
+  const prevChrome = globalThis.chrome;
+  globalThis.chrome = { runtime: { getURL: (p) => `chrome-extension://test/${p}` } };
+  try {
+    globalThis.XP = Object.assign(globalThis.XP || {}, { xcosCoarse: XC, xcosDraft: XD, safety: fakeSafety(true, CFG()) });
+    V.setLang('zh');
+    const m = V.buildModel(S.emptyAccount('ArchAsset'), Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), Date.UTC(2026, 11, 21));
+    const head = V.renderCopilotParts(m, { copilot: { open: true, mode: 'post', source: { id: 's1', authorHandle: 'foo', text: 'x' }, drafts: [], draftIdx: 0, templateId: 'contrarian' } }).headHtml;
+    const chip = head.slice(head.indexOf('data-v="coarse_satire"'));
+    assert.match(chip, /^data-v="coarse_satire"[^>]*><img class="cp-tpl-ic" src="chrome-extension:\/\/test\/icons\/tpl-coarse_satire\.png" alt="" aria-hidden="true"><span class="cp-tpl-lb">粗鄙流<\/span><\/button>/);
+  } finally {
+    if (prevChrome === undefined) delete globalThis.chrome; else globalThis.chrome = prevChrome;
+  }
+  assert.ok(!/cp-tpl-coarse-ic|>粗<\/span>/.test(read('src', 'content', 'view.js')), '旧的「粗」字徽章已移除');
+  assert.ok(!read('src', 'content', 'styles.js').includes('cp-tpl-coarse-ic'));
+});
+
 test('粗鄙流接线：点击才生成、只经 X Creator OS、不保存为默认风格、不自动填入或发布', () => {
   const main = read('src', 'content', 'main.js');
   const gen = main.slice(main.indexOf('async function generateCopilotDraft('), main.indexOf("window.addEventListener('message'"));
@@ -408,12 +428,11 @@ test('粗鄙流接线：点击才生成、只经 X Creator OS、不保存为默�
   assert.ok(!/callCopilotAi|callAiProvider|fillComposerText|copilot-publish|\.click\(\)/.test(coarse), '粗鄙流不走上游引擎，不填入、不发布');
   assert.match(coarse, /previousDraft: revision \? currentText : ''/, '迭代基于当前选中（含用户修改）的草稿');
   assert.match(coarse, /if \(snapshot\) \{[\s\S]*?cp\.fillNoteKind = 'err';/, '迭代失败时保留原稿');
-  assert.equal((main.match(/generateCoarseDraft\(/g) || []).length, 5, '只有：定义、写稿分派（开始 / 换个角度 / 重新生成）、选定角度、迭代、仍按粗鄙流写');
+  assert.equal((main.match(/generateCoarseDraft\(/g) || []).length, 4, '只有：定义、写稿分派（开始 / 换个角度 / 重新生成）、选定角度、迭代');
+  assert.ok(!/coarse-fallback|coarse-force|defaultNormalTemplate/.test(main), '没有退回常规与「仍按粗鄙流写」');
   const tpl = main.slice(main.indexOf("act === 'copilot-tpl'"), main.indexOf("act === 'copilot-start'"));
   assert.match(tpl, /if \(v !== 'voice_native' && !\(XC && v === XC\.STYLE_ID\)\) \{\n\s+settings = await S\.saveSettings/, '粗鄙流不保存为默认写稿风格');
   assert.match(tpl, /if \(!tryRestoreCachedDraft\(\)\) syncCoarseAfterTplSwitch\(ui\.copilot\);/);
-  const fbAct = main.slice(main.indexOf("act === 'coarse-fallback'"), main.indexOf("act === 'coarse-force'"));
-  assert.ok(!/generate\w*Draft\(/.test(fbAct), '改用常规风格只切换风格，不直接生成（常规写稿的发送范围不同）');
   const opt = main.slice(main.indexOf("act === 'coarse-opt'"), main.indexOf("act === 'coarse-angle'"));
   assert.ok(!/generate\w*Draft\(/.test(opt), '改选项不自动调用');
   assert.match(main, /styleMeta: coarseAdoptMeta\(textToFill\),/);
