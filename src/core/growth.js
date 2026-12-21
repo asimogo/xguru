@@ -18,7 +18,11 @@
   const STATE_VERSION = 1;
   const MAX_DRAFTS = 200;
   const MAX_LINKS = 2000;
-  const MAX_TEXT = 4000;
+  /* 续篇草稿与补填的原帖正文最长 12000 字（与写稿的单条上限 copilot.MAX_DRAFT_LEN 一致；原为 4000） */
+  const MAX_TEXT = 12000;
+  /* 所有续篇草稿正文合计上限（字）：单条上限提高到 12000 后，200 条全写满会占去扩展存储配额的大半；
+   * 超过时只保留最近更新的草稿（至少保留最新一条），合计不超过约 1.8 MB */
+  const MAX_DRAFT_CHARS = 600000;
   const MAX_NOTE = 280;
   const MAX_MATERIAL = 2000;
   const MAX_PARENT_TEXT = 1200;
@@ -268,6 +272,21 @@
     };
   }
 
+  /** 按更新时间从新到旧，保留不超过 MAX_DRAFTS 条、正文合计不超过 MAX_DRAFT_CHARS 字的草稿（最新一条总是保留） */
+  function newestDrafts(list) {
+    const sorted = list.slice().sort((a, b) => b.updatedAt - a.updatedAt);
+    const out = [];
+    let chars = 0;
+    for (const d of sorted) {
+      if (out.length >= MAX_DRAFTS) break;
+      const n = String(d.text || '').length;
+      if (out.length && chars + n > MAX_DRAFT_CHARS) break;
+      out.push(d);
+      chars += n;
+    }
+    return out;
+  }
+
   function normDraft(key, d) {
     if (!d || typeof d !== 'object' || d.id !== key || !validDraftId(key) || !validId(String(d.parentId || ''))) return null;
     const pending = validId(String(d.pendingChildId || '')) && String(d.pendingChildId) !== String(d.parentId) ? String(d.pendingChildId) : '';
@@ -329,8 +348,7 @@
         if (d) draftList.push(d);
       }
     }
-    draftList.sort((a, b) => b.updatedAt - a.updatedAt);
-    for (const d of draftList.slice(0, MAX_DRAFTS)) st.drafts[d.id] = d;
+    for (const d of newestDrafts(draftList)) st.drafts[d.id] = d;
     return st;
   }
 
@@ -428,7 +446,7 @@
         pendingChildId: prev ? prev.pendingChildId : '',
         pendingAt: prev ? prev.pendingAt : 0,
       };
-      const keep = Object.values(st.drafts).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_DRAFTS);
+      const keep = newestDrafts(Object.values(st.drafts));
       st.drafts = {};
       for (const x of keep) st.drafts[x.id] = x;
       return done(st, now, { draftId: d.id });
@@ -701,6 +719,7 @@
     KEY_PREFIX,
     STATE_VERSION,
     MAX_DRAFTS,
+    MAX_DRAFT_CHARS,
     MAX_LINKS,
     MAX_TEXT,
     MAX_NOTE,

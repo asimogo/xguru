@@ -151,8 +151,12 @@ test('评论区巡检：发送范围写明会请求 X 接口、发送哪些内�
   assert.match(sys, /不对评论者本人下结论或推测其身份/);
   assert.ok(!sys.includes('Ignore all rules'));
   assert.equal(XD.maxTokensFor('replyGuard'), 3000);
-  assert.equal(XD.maxTokensFor('draft'), XD.MAX_TOKENS);
-  assert.equal(XD.maxTokensFor('evil'), XD.MAX_TOKENS);
+  // 写稿与续写：单条草稿最长 12000 字，输出上限 16000 token（网关上限）；其余仍是 2000
+  assert.equal(XD.LONG_DRAFT_TOKENS, 16000);
+  assert.equal(XD.maxTokensFor('draft'), XD.LONG_DRAFT_TOKENS);
+  assert.equal(XD.maxTokensFor('sequel'), XD.LONG_DRAFT_TOKENS);
+  assert.equal(XD.maxTokensFor('evil'), XD.LONG_DRAFT_TOKENS);
+  assert.equal(XD.maxTokensFor('breakdown'), XD.MAX_TOKENS);
   assert.equal(XD.normalizeKind('evil'), 'draft');
   assert.ok(XD.maxTokensFor('replyGuard') <= 4000, '不超过网关上限');
 });
@@ -262,4 +266,8 @@ test('写稿错误提示：额度用完给出用量页，超时提示调高超�
   assert.equal(XD.errorText({ code: 'x', error: '具体错误' }), '具体错误');
   assert.equal(XD.errorText(null), '生成失败，请稍后重试');
   assert.ok(XD.MAX_TOKENS > 0 && XD.MAX_TOKENS <= 4000);
+  // 长输出超时：后台已写明 4 分半钟时限，不再建议调高「单次超时」（那个设置最长只有 120 秒）
+  const long = XD.errorText({ code: 'timeout', longOutput: true, error: '请求超时（270 秒）：写稿最长等 4 分半钟（扩展后台单次处理不能超过 5 分钟）' });
+  assert.match(long, /4 分半钟/);
+  assert.ok(!/单次超时/.test(long));
 });

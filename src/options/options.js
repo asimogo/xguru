@@ -1144,6 +1144,7 @@
       omitTemperature: () => '不发送温度',
       noJsonMode: () => '不使用 JSON 模式',
       noHeadroom: () => '不额外加推理预留额度',
+      maxOutput: (v) => `输出上限不超过 ${v} token（服务商允许的最大值）`,
     };
     const learned = st.compat && typeof st.compat === 'object' ? st.compat : {};
     const learnedItems = Object.keys(COMPAT_LABELS).filter((k) => learned[k] !== undefined).map((k) => COMPAT_LABELS[k](learned[k]));

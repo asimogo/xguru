@@ -584,8 +584,9 @@
   /**
    * 用 ChatGPT 订阅额度调用 POST /v1/responses（流式）。
    * opts: { fetchImpl, getAccessToken():Promise<string>, onAuthFailure():Promise<void>, model, messages, reasoningEffort, jsonMode,
-   *         timeoutMs, maxRetries, signal, onAttempt, sleep, backoff }
+   *         timeoutMs, totalTimeoutMs, maxRetries, signal, onAttempt, sleep, backoff }
    * 只在收到 response.completed 时返回成功；错误不含令牌。
+   * totalTimeoutMs（可选）：包括重试在内的总时限；剩余不到 15 秒时不再重试（长输出用，见 background.js）。
    */
   async function runResponses(opts) {
     const o = opts || {};
@@ -601,12 +602,21 @@
     let attempt = 0;
     let lastErr = null;
 
+    const startedAt = Date.now();
+    const totalMs = Number(o.totalTimeoutMs) > 0 ? Number(o.totalTimeoutMs) : 0;
+
     while (attempt <= maxRetries) {
       if (o.signal && o.signal.aborted) throw err('aborted', '已取消');
+      let attemptMs = timeoutMs;
+      if (totalMs) {
+        const left = totalMs - (Date.now() - startedAt);
+        if (lastErr && left < 15000) throw lastErr;
+        attemptMs = Math.max(1000, Math.min(timeoutMs, left));
+      }
       const token = await o.getAccessToken();
       const controller = new AbortController();
       let timedOut = false;
-      const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+      const timer = setTimeout(() => { timedOut = true; controller.abort(); }, attemptMs);
       const onAbort = () => controller.abort();
       if (o.signal) o.signal.addEventListener('abort', onAbort, { once: true });
       const cleanup = () => {
@@ -615,7 +625,7 @@
       };
       const abortedErr = () => (o.signal && o.signal.aborted
         ? err('aborted', '已取消')
-        : (timedOut ? err('timeout', `请求超时（${Math.round(timeoutMs / 1000)} 秒）`, { status: 0, retryable: true }) : null));
+        : (timedOut ? err('timeout', `请求超时（${Math.round(attemptMs / 1000)} 秒）`, { status: 0, retryable: true }) : null));
       if (typeof o.onAttempt === 'function') await o.onAttempt({ attempt, jsonMode });
       let res;
       try {

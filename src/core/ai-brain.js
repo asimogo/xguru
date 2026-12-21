@@ -310,7 +310,7 @@
     return hostOf(baseUrl) === 'api.openai.com' ? { tokenParam: 'max_completion_tokens' } : {};
   }
 
-  /** 规范化兼容参数：tokenParam、omitTemperature、noJsonMode、noHeadroom */
+  /** 规范化兼容参数：tokenParam、omitTemperature、noJsonMode、noHeadroom、maxOutput */
   function normalizeCompat(c) {
     const src = c && typeof c === 'object' ? c : {};
     const out = {};
@@ -318,6 +318,8 @@
     if (src.omitTemperature === true) out.omitTemperature = true;
     if (src.noJsonMode === true) out.noJsonMode = true;
     if (src.noHeadroom === true) out.noHeadroom = true;
+    // 服务商允许的最大输出（从「输出上限过大」的报错中学到）；之后的请求不超过它
+    if (Number.isInteger(src.maxOutput) && src.maxOutput >= 256 && src.maxOutput <= 1000000) out.maxOutput = src.maxOutput;
     return out;
   }
 
@@ -342,7 +344,8 @@
     }
     const known = ['max_tokens', 'max_completion_tokens', 'temperature', 'response_format', 'reasoning_effort'];
     const tokenNamed = /max_(completion_)?tokens/i.test(param + ' ' + message);
-    if (tokenNamed && /too large|at most|maximum|exceed|less than or equal/i.test(message)) return 'token_limit';
+    if (tokenNamed && /too large|at most|maximum|exceed|less than or equal|range/i.test(message)) return 'token_limit';
+    if (/maximum context length|context length exceeded|context window/i.test(message)) return 'token_limit';
     const unsupported = /unsupported|not supported|does not support|only the default|unrecognized|unknown (?:parameter|field|argument)|not allowed|use ['"`]?max_completion_tokens/i.test(message);
     if (known.includes(param) && (unsupported || param === 'response_format')) return param;
     const m = message.match(/(?:unsupported (?:parameter|value)|unrecognized request argument supplied|unknown (?:parameter|field|argument)|invalid parameter)\s*:?\s*['"`]?([a-z_]+)/i)
@@ -351,6 +354,34 @@
     if (known.includes(named)) return named;
     if (/response_format|json_object|json mode/i.test(message)) return 'response_format';
     return '';
+  }
+
+  /**
+   * 「输出上限过大」报错里的允许值：OpenAI「at most 16384」、DeepSeek / 通义「range of max_tokens is [1, 8192]」、
+   * 「less than or equal to 8192」「<= 8192」；上下文长度超出时按「上下文长度 − 输入 token − 余量」估算。认不出时返回 0。
+   */
+  function allowedOutputFrom(detail) {
+    let text = String(detail || '');
+    try {
+      const j = JSON.parse(text);
+      const e = j && typeof j === 'object' ? (j.error && typeof j.error === 'object' ? j.error : j) : null;
+      if (e && e.message) text = String(e.message);
+    } catch (e) {
+      /* 非 JSON 错误体，按文本解析 */
+    }
+    const ctx = text.match(/maximum context length is\s*(\d+)/i);
+    const input = text.match(/\(\s*(\d+)\s+in the messages/i) || text.match(/(\d+)\s+tokens? (?:in|from) (?:the )?(?:messages|prompt|input)/i);
+    if (ctx && input) {
+      const n = Number(ctx[1]) - Number(input[1]) - 64;
+      return n >= 256 ? n : 0;
+    }
+    const m = text.match(/at most\s*(\d+)/i)
+      || text.match(/\[\s*\d+\s*,\s*(\d+)\s*\]/)
+      || text.match(/less than or equal to\s*(\d+)/i)
+      || text.match(/<=\s*(\d+)/)
+      || text.match(/maximum[^0-9]{0,40}(\d{3,7})/i);
+    const n = m ? Number(m[1]) : 0;
+    return n >= 256 ? n : 0;
   }
 
   function buildChatBody(opts) {
@@ -367,8 +398,9 @@
       const headroom = Number.isFinite(Number(o.reasoningHeadroom)) && o.reasoningHeadroom !== null && o.reasoningHeadroom !== ''
         ? Math.max(0, Math.floor(Number(o.reasoningHeadroom)))
         : REASONING_TOKEN_HEADROOM;
-      if (o.tokenParam === 'max_completion_tokens') body.max_completion_tokens = o.noHeadroom ? n : n + headroom;
-      else body.max_tokens = n;
+      const cap = Number.isInteger(o.maxOutput) && o.maxOutput > 0 ? o.maxOutput : Infinity;
+      if (o.tokenParam === 'max_completion_tokens') body.max_completion_tokens = Math.min(o.noHeadroom ? n : n + headroom, cap);
+      else body.max_tokens = Math.min(n, cap);
     }
     return body;
   }
@@ -410,6 +442,8 @@
    * 处理：单次超时、外部取消、可重试错误的有限重试；模型不支持某个参数（max_tokens、temperature、response_format）
    * 或输出上限过大时，各调整一次后重发，调整结果在返回值 compat 中，供调用方记住。
    * onAttempt(info) 在每次真正发出请求前调用（用于计入预算）。错误对象带 code / status，不含 Key。
+   * totalTimeoutMs（可选）：包括重试在内的总时限；剩余不到 15 秒时不再重试（长输出用，见 background.js）。
+   * 服务商报「输出上限过大」时：先去掉推理余量，再按报错里的允许值（认不出时依次 8192、4096）调低，最多两次，记在 compat.maxOutput。
    */
   async function runChatCompletion(opts) {
     const o = opts || {};
@@ -430,14 +464,33 @@
     let jsonMode = !!o.jsonMode && !compat.noJsonMode;
     let jsonFallbackUsed = false;
     const adjusted = new Set();
+    let capTries = 0;
     let attempt = 0;
     let lastErr = null;
+    const startedAt = Date.now();
+    const totalMs = Number(o.totalTimeoutMs) > 0 ? Number(o.totalTimeoutMs) : 0;
 
     while (attempt <= maxRetries) {
       if (o.signal && o.signal.aborted) throw Object.assign(new Error('已取消'), { code: 'aborted' });
+      let attemptMs = timeoutMs;
+      if (totalMs) {
+        const left = totalMs - (Date.now() - startedAt);
+        if (lastErr && left < 15000) throw lastErr;
+        attemptMs = Math.max(1000, Math.min(timeoutMs, left));
+      }
+      const body = buildChatBody(Object.assign({}, o, {
+        jsonMode,
+        tokenParam: compat.tokenParam,
+        omitTemperature: !!compat.omitTemperature,
+        noHeadroom: !!compat.noHeadroom,
+        maxOutput: compat.maxOutput,
+        reasoningHeadroom: o.reasoningHeadroom,
+        reasoningEffort: o.reasoningEffort,
+      }));
+      const sentTokens = Number(body.max_tokens || body.max_completion_tokens) || 0;
       const controller = new AbortController();
       let timedOut = false;
-      const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+      const timer = setTimeout(() => { timedOut = true; controller.abort(); }, attemptMs);
       const onAbort = () => controller.abort();
       if (o.signal) o.signal.addEventListener('abort', onAbort, { once: true });
       if (typeof o.onAttempt === 'function') await o.onAttempt({ attempt, jsonMode });
@@ -449,21 +502,14 @@
           method: 'POST',
           headers,
           signal: controller.signal,
-          body: JSON.stringify(buildChatBody(Object.assign({}, o, {
-            jsonMode,
-            tokenParam: compat.tokenParam,
-            omitTemperature: !!compat.omitTemperature,
-            noHeadroom: !!compat.noHeadroom,
-            reasoningHeadroom: o.reasoningHeadroom,
-            reasoningEffort: o.reasoningEffort,
-          }))),
+          body: JSON.stringify(body),
         });
       } catch (e) {
         clearTimeout(timer);
         if (o.signal) o.signal.removeEventListener('abort', onAbort);
         if (o.signal && o.signal.aborted) throw Object.assign(new Error('已取消'), { code: 'aborted' });
         lastErr = timedOut
-          ? Object.assign(new Error(`请求超时（${Math.round(timeoutMs / 1000)} 秒）`), { code: 'timeout', status: 0 })
+          ? Object.assign(new Error(`请求超时（${Math.round(attemptMs / 1000)} 秒）`), { code: 'timeout', status: 0 })
           : Object.assign(new Error('网络请求失败'), { code: 'network', status: 0 });
         if (attempt < maxRetries) {
           await sleep(backoffMs(attempt, 0), o.signal);
@@ -496,6 +542,15 @@
           if (p === 'token_limit' && compat.tokenParam === 'max_completion_tokens' && !compat.noHeadroom) {
             compat.noHeadroom = true;
             continue;
+          }
+          if (p === 'token_limit' && sentTokens > 0 && capTries < 2) {
+            const allowed = allowedOutputFrom(detail);
+            const next = allowed && allowed < sentTokens ? allowed : (sentTokens > 8192 ? 8192 : (sentTokens > 4096 ? 4096 : 0));
+            if (next) {
+              capTries++;
+              compat.maxOutput = next;
+              continue;
+            }
           }
           if (p === 'temperature' && !compat.omitTemperature) {
             compat.omitTemperature = true;
@@ -558,6 +613,7 @@
     defaultCompat,
     normalizeCompat,
     unsupportedParamFrom,
+    allowedOutputFrom,
     REASONING_TOKEN_HEADROOM,
     isRetryableStatus,
     backoffMs,

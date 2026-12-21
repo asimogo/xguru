@@ -111,11 +111,11 @@
 | `src/core/content-judge.js` | 内容脚本 / 设置页 / Node | L0 初筛、评估提示词、AI 输出校验、本地约束与最终评分、缓存键；手动转交的提示词合成与回复解析（`buildRelayPrompt` / `parseRelayReply`） |
 | `src/core/decision-log.js` | 内容脚本 / 设置页 / Node | 评估缓存、决策记录、已处理状态、导出（JSON / CSV）与脱敏 |
 | `src/core/xcos-store.js` | 内容脚本 / 设置页 | `chrome.storage.local` 适配与按键串行写入；备份与清除 |
-| `src/core/xcos-draft.js` | 内容脚本 / Node | 写稿、爆款拆解、评论区巡检、风格卡与爆款公式通道（Phase 2 先行项）：引擎选择、生成前的发送范围说明、写稿 / 拆解 / 巡检 / 风格卡 / 爆款公式消息（系统规则 + 账号战略摘要 + 上游提示词原文；风格卡不带战略）、推文事实转写稿素材、原创角度转写稿方式、各类输出上限（`maxTokensFor`）、写作输出语言（`outputLanguage` / `promptLanguage`：跟随原推，没有原推时按账号主要语言）；纯函数 |
+| `src/core/xcos-draft.js` | 内容脚本 / Node | 写稿、爆款拆解、评论区巡检、风格卡与爆款公式通道（Phase 2 先行项）：引擎选择、生成前的发送范围说明、写稿 / 拆解 / 巡检 / 风格卡 / 爆款公式消息（系统规则 + 账号战略摘要 + 上游提示词原文；风格卡不带战略）、推文事实转写稿素材、原创角度转写稿方式、各类输出上限（`maxTokensFor`：写稿与续写 16000 token，即 `LONG_DRAFT_TOKENS`，单条草稿最长 12000 字；拆解、风格卡、爆款公式 2000；批量巡检 3000）、写作输出语言（`outputLanguage` / `promptLanguage`：跟随原推，没有原推时按账号主要语言）；纯函数 |
 | `src/core/xcos-coarse.js` | 内容脚本 / Node | 粗鄙流（Coarse Satire，`coarse_satire`）写作风格（Phase 2 先行项，规范见 [COARSE_SATIRE_SPEC.md](COARSE_SATIRE_SPEC.md)）：原创版 / 回复版提示词与示例（逐字取自规范；发送前把写死觀筑先生身份与背景的几句换成当前账号的角色，`rolePrompt`）、选项与请求规范化、消息构建（素材 JSON 编码后放在 `<source_content>` 中）、结构化结果校验、结果转草稿卡片（多版本带每版的「适合」与推荐的那版）、采用记录的风格信息、发送范围说明；只经 X Creator OS 网关；纯函数 |
 | `src/core/radar.js`（扩展） | 内容脚本 / Node | `extractTweetFacts / extractTimelineFacts`：缺失字段保留 `null` |
 | `src/core/chatgpt-plan.js` | 后台 / 设置页 / Node | Sign in with ChatGPT：PKCE、授权网址、回调校验、换取 / 刷新 / 吊销令牌、ID 令牌验签（WebCrypto）、模型列表解析、`/v1/responses` 流式调用与错误映射；不读写存储 |
-| `src/core/ai-brain.js`（扩展） | 后台 / 内容脚本 / Node | `runChatCompletion`（超时、取消、重试、JSON 模式回退、参数自动调整与手动指定、推理强度）、并发闸门、每日预算 |
+| `src/core/ai-brain.js`（扩展） | 后台 / 内容脚本 / Node | `runChatCompletion`（超时与可选的总时限 `totalTimeoutMs`、取消、重试、JSON 模式回退、参数自动调整与手动指定、推理强度、服务商输出上限更低时按报错调低 `allowedOutputFrom`）、并发闸门、每日预算 |
 | `src/background.js`（扩展） | 后台 | `xcos:ai-chat` / `xcos:ai-status` / `xcos:ai-abort` 网关，`xcos:ai-models` / `xcos:ai-compat-reset`（仅设置页）；ChatGPT 登录、令牌保存与刷新、登录标签页回调网址读取 |
 | `src/content/xcos-view.js` | 内容脚本 / Node | 徽章模型与面板 HTML，全部转义 |
 | `src/core/growth.js` | 内容脚本 / 后台 / Node | 续写与回看（[GROWTH_ENGINE.md](GROWTH_ENGINE.md)）：帖子链接解析、归属核对、写操作 `applyOp`、状态规范化、可比较性、确认候选、AI 协助提示词；纯函数 |
@@ -184,7 +184,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 | 消息 | 发送方 | 说明 |
 |---|---|---|
-| `xcos:ai-chat` | 内容脚本、设置页 | 依次检查：X Creator OS 开关 → AI 开关 → Base URL 与模型 → 消息格式（仅 system / user，≤6 条，≤24000 字）→ 域名授权 → 每日预算；通过后经并发闸门调用。`json: false` 时不用 JSON 模式（写稿）；`maxTokens` 只在 API 方式下生效（≤4000） |
+| `xcos:ai-chat` | 内容脚本、设置页 | 依次检查：X Creator OS 开关 → AI 开关 → Base URL 与模型 → 消息格式（仅 system / user，≤6 条，≤24000 字）→ 域名授权 → 每日预算；通过后经并发闸门调用。`json: false` 时不用 JSON 模式（写稿）；`maxTokens` 只在 API 方式下生效（≤16000）。`maxTokens` 超过 4000（写稿、续写）时单次时限放宽到 270 秒、包括重试在内总共 ≤280 秒（Chrome 会结束处理单个事件超过 5 分钟的扩展后台），超时的返回带 `longOutput: true`；其余按设置页的单次超时 |
 | `xcos:ai-status` | 内容脚本、设置页 | 返回开关、是否已配置、是否已保存 Key（布尔值）、域名是否授权、模型、Base URL 的 origin、今日用量、当前 API 源 + 模型已记住的参数调整与服务商默认值 |
 | `xcos:ai-abort` | 内容脚本 | 取消进行中的请求 |
 | `xcos:ai-models` | 仅设置页 | 依次检查 X Creator OS 开关 → AI 开关 → Base URL → 域名授权，然后 `GET {Base URL}/models`（只带 Key，超时 ≤30 秒），返回去重、按创建时间排序的模型 id（≤500 个）；不计入每日预算 |
@@ -214,7 +214,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:strategy:<handle 小写>` | 设置页、面板「导入预设」 | 账号战略 |
 | `xcos:data:<handle 小写>` | 内容脚本、设置页 | 评估缓存（≤600）、决策记录（≤3000）、已处理状态；`displayHandle` 记录账号的原始大小写 |
 | `xcos:usage` | 后台 | 当日请求次数（含重试）、失败次数、token 用量；跨日自动归零 |
-| `xcos:aiCompat` | 后台 | 按「API 源 + 模型」自动记住的请求参数调整（`max_completion_tokens`、省略温度、关闭 JSON 模式、去掉推理预留额度），最多 20 条；用户在设置页手动指定的项不写入；不含 Key |
+| `xcos:aiCompat` | 后台 | 按「API 源 + 模型」自动记住的请求参数调整（`max_completion_tokens`、省略温度、关闭 JSON 模式、去掉推理预留额度、服务商允许的最大输出 `maxOutput`），最多 20 条；用户在设置页手动指定的项不写入；不含 Key |
 | `xcos:aiKey` | 设置页（只写） | API Key；只有后台读取 |
 | `xcos:chatgpt` | 后台 | ChatGPT 账号注册信息：本机标识（`urn:uuid:`）、签发的 `client_id`、账号 `sub`、邮箱及是否已验证、是否授权订阅额度、是否已看过欢迎提示；**不含任何令牌**；不进备份 |
 | `xcos:chatgptTokens`（**会话存储**） | 后台 | 访问令牌、刷新令牌、ID 令牌、到期时间、授权范围；只在内存，关闭浏览器、重新加载或更新扩展时清除；x.com 页面的内容脚本读不到（会话存储默认只对扩展自身页面开放） |

@@ -14,8 +14,13 @@
 
   const MODE_LABELS = Object.freeze({ chatgpt: 'ChatGPT 账号', api: 'API' });
   const MAX_TOKENS = 2000;
+  /**
+   * 写稿与续写的输出上限：单条草稿最长 12000 字（copilot.MAX_DRAFT_LEN）。中文 12000 字大约要 12000–16000 token（随模型的分词不同），
+   * 三条草稿共用这个上限。只是上限，按实际用量计费；超过服务商允许值时网关自动调低（ai-brain.runChatCompletion）。
+   */
+  const LONG_DRAFT_TOKENS = 16000;
   /** 评论区巡检一次最多 10 条评论，输出为 JSON 数组，给多一些输出额度 */
-  const MAX_TOKENS_BY_KIND = Object.freeze({ draft: MAX_TOKENS, breakdown: MAX_TOKENS, replyGuard: 3000, styleCard: MAX_TOKENS, topFormula: MAX_TOKENS, sequel: MAX_TOKENS });
+  const MAX_TOKENS_BY_KIND = Object.freeze({ draft: LONG_DRAFT_TOKENS, breakdown: MAX_TOKENS, replyGuard: 3000, styleCard: MAX_TOKENS, topFormula: MAX_TOKENS, sequel: LONG_DRAFT_TOKENS });
   /* sequel：续写与回看的「请 AI 协助」（growth.js buildSequelPrompt），原帖是创作者本人的帖子 */
   const KINDS = Object.freeze(['draft', 'breakdown', 'replyGuard', 'styleCard', 'topFormula', 'sequel']);
 
@@ -392,12 +397,14 @@
   function errorText(res) {
     const r = res || {};
     if (r.code === 'chatgpt_usage_limit') return `ChatGPT 套餐额度已用完（Usage limit reached），请在 ChatGPT 设置中查看用量：${r.manageUsageUrl || 'https://chatgpt.com/settings/usage'}`;
+    // 长输出（写稿/续写）已用 4.5 分钟时限，后台给出的提示已写明，不再建议调高「单次超时」
+    if (r.code === 'timeout' && r.longOutput) return r.error || '请求超时';
     if (r.code === 'timeout') return `${r.error || '请求超时'}。推理型模型写稿较慢，可在扩展设置页「AI 模型」调高「单次超时」（最长 120 秒）或调低推理强度。`;
     return r.error || '生成失败，请稍后重试';
   }
 
   const api = {
-    pickEngine, currentEngine, sendScopeText, buildMessages, sourceFromFacts, draftOptionsForAngle, errorText, normalizeKind, maxTokensFor, MAX_TOKENS, MODE_LABELS,
+    pickEngine, currentEngine, sendScopeText, buildMessages, sourceFromFacts, draftOptionsForAngle, errorText, normalizeKind, maxTokensFor, MAX_TOKENS, LONG_DRAFT_TOKENS, MODE_LABELS,
     normLangHint, originalText, sourceLanguage, outputLanguage, normalizeOutputLanguage, langName, outputLanguageLabel, promptLanguage,
   };
   if (isNode) module.exports = api;

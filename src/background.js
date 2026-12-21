@@ -234,6 +234,13 @@
   /** 按「API 源 + 模型」记住请求参数的兼容调整（如推理模型不接受 max_tokens / temperature），避免每次先失败一次 */
   const XCOS_AI_COMPAT_KEY = 'xcos:aiCompat';
   const XCOS_AI_COMPAT_MAX = 20;
+  /** 单次请求的输出上限：写稿与续写最多 16000 token（单条草稿最长 12000 字，见 xcos-draft.js）；只是上限，按实际用量计费 */
+  const XCOS_MAX_OUTPUT_TOKENS = 16000;
+  /** 输出上限超过这个值算长输出：单次时限放宽到 4.5 分钟，包括重试在内总共不超过 4 分 40 秒——
+   *  Chrome 会结束处理单个事件超过 5 分钟的扩展后台，超过就拿不到结果 */
+  const XCOS_LONG_OUTPUT_TOKENS = 4000;
+  const XCOS_LONG_TIMEOUT_MS = 270000;
+  const XCOS_LONG_TOTAL_MS = 280000;
 
   function compatKey(baseUrl, model) {
     return `${originPattern(baseUrl).replace(/\/\*$/, '')}|${String(model || '')}`;
@@ -356,6 +363,10 @@
     xcosLimiter.setMax(cfg.ai.maxConcurrent);
     const onAttempt = () => bumpXcosUsage(area, cfg.ai.dailyBudget, { calls: 1 }, true);
     const jsonMode = cfg.ai.jsonMode && msg.json !== false;
+    const maxTokens = Number(msg.maxTokens) > 0 ? Math.min(XCOS_MAX_OUTPUT_TOKENS, Math.floor(Number(msg.maxTokens))) : 0;
+    const longOutput = maxTokens > XCOS_LONG_OUTPUT_TOKENS;
+    const timeoutMs = longOutput ? Math.max(cfg.ai.timeoutMs, XCOS_LONG_TIMEOUT_MS) : cfg.ai.timeoutMs;
+    const totalTimeoutMs = longOutput ? XCOS_LONG_TOTAL_MS : 0;
     try {
       let out;
       if (chatgpt) {
@@ -368,7 +379,8 @@
           messages: msg.messages,
           reasoningEffort: cfg.ai.reasoningEffort,
           jsonMode,
-          timeoutMs: cfg.ai.timeoutMs,
+          timeoutMs,
+          totalTimeoutMs,
           maxRetries: cfg.ai.maxRetries,
           signal: controller.signal,
           onAttempt,
@@ -391,8 +403,9 @@
           reasoningHeadroom: cfg.ai.reasoningHeadroom,
           reasoningEffort: cfg.ai.reasoningEffort,
           jsonMode,
-          maxTokens: Number(msg.maxTokens) > 0 ? Math.min(4000, Number(msg.maxTokens)) : 0,
-          timeoutMs: cfg.ai.timeoutMs,
+          maxTokens,
+          timeoutMs,
+          totalTimeoutMs,
           maxRetries: cfg.ai.maxRetries,
           signal: controller.signal,
           onAttempt,
@@ -418,13 +431,18 @@
       if (chatgpt && code === 'chatgpt_not_eligible') {
         await setChatgptState(sessionAreaOf(d), { planBlocked: true, lastError: err.message }).catch(() => {});
       }
+      let error = code === 'aborted' ? '已取消' : ((err && err.message) || 'AI 请求失败');
+      if (longOutput && code === 'timeout') {
+        error = `${error}：写稿最长等 4 分半钟（扩展后台单次处理不能超过 5 分钟）。长帖可以换用输出更快的模型，或把长帖分成几段来写`;
+      }
       const out = {
         ok: false,
         code,
         status: (err && err.status) || 0,
-        error: code === 'aborted' ? '已取消' : ((err && err.message) || 'AI 请求失败'),
+        error,
       };
       if (chatgpt && code === 'chatgpt_usage_limit' && Plan) out.manageUsageUrl = Plan.USAGE_URL;
+      if (longOutput && code === 'timeout') out.longOutput = true;
       return out;
     } finally {
       if (requestId) xcosControllers.delete(requestId);
