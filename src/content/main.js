@@ -1211,6 +1211,9 @@
     }
     if (Array.isArray(resolved.threadContext) && resolved.threadContext.length) {
       src.threadContext = resolved.threadContext;
+    } else if (resolved.isRoot) {
+      /* X Creator OS：根帖没有原帖上下文，清掉按页面顺序猜出来的那几条 */
+      src.threadContext = [];
     }
   }
 
@@ -1223,7 +1226,7 @@
       domAncestors: src.threadContext,
     });
     applyResolvedThreadToSource(src, syncResolved);
-    if (Array.isArray(src.threadContext) && src.threadContext.length) {
+    if ((Array.isArray(src.threadContext) && src.threadContext.length) || (syncResolved && syncResolved.isRoot)) {
       cp.contextAttempted = true;
       return;
     }

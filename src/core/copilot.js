@@ -1993,6 +1993,11 @@
     };
 
     const focalNode = lookupTweet(idStr);
+    /* X Creator OS：X 的数据表明这是一条根帖（会话 ID 就是它自己、也不是回复）时没有原帖上下文，
+     * 不再退回页面顺序或 TweetDetail 顺序去猜（那样会把它下面的评论当成原帖） */
+    if (focalNode && idStr && String(focalNode.conversationId || '') === idStr && !focalNode.inReplyToStatusId) {
+      return { focalUpdate: focalNode, threadContext: [], isRoot: true };
+    }
     const chain = [];
     const visited = new Set(idStr ? [idStr] : []);
     let curId = focalNode && focalNode.inReplyToStatusId ? String(focalNode.inReplyToStatusId) : '';
@@ -2049,11 +2054,31 @@
     };
   }
 
-  function extractThreadContextFromTargets(target, allTargets, acct, opts) {
-    if (!target || !target.linkInfo || !Array.isArray(allTargets) || !allTargets.length) return [];
+  /**
+   * X Creator OS：按推文在页面上的先后排序。findFeedTweetTargets 在详情页把主帖放在第二遍扫描里、排在所有评论之后，
+   * 直接按数组下标取「上方的推文」会把主帖下面的评论当成原帖（根帖的「已关联原帖」显示成第一条评论，提示词里也带上了它）。
+   * 节点不支持 compareDocumentPosition 时（Node 测试替身）保持原顺序。
+   */
+  function targetsInPageOrder(list) {
+    const nodeOf = (t) => t && (t.tweetContainer || t.headerRow);
+    if (!list.every((t) => { const n = nodeOf(t); return n && typeof n.compareDocumentPosition === 'function'; })) return list;
+    return list.slice().sort((a, b) => {
+      const na = nodeOf(a);
+      const nb = nodeOf(b);
+      if (na === nb) return 0;
+      const pos = na.compareDocumentPosition(nb);
+      if (pos & 4) return -1;
+      if (pos & 2) return 1;
+      return 0;
+    });
+  }
+
+  function extractThreadContextFromTargets(target, targetList, acct, opts) {
+    if (!target || !target.linkInfo || !Array.isArray(targetList) || !targetList.length) return [];
     const detailMatch = String((opts && opts.pathname) || '').match(/^\/([A-Za-z0-9_]+)\/status\/(\d+)/i);
     if (!detailMatch) return [];
     const detailId = detailMatch[2];
+    const allTargets = targetsInPageOrder(targetList);
     const targetIdx = allTargets.indexOf(target);
     if (targetIdx <= 0) return [];
     const focalIdx = allTargets.findIndex((t) => t && t.linkInfo && t.linkInfo.id === detailId);
