@@ -3544,7 +3544,9 @@
       tplRowHtml = `<div class="cp-tpl-voice-row" role="group" aria-label="${esc(L('选择写作风格', 'Choose writing style'))}">${nativeCard}${otherCards}${coarseChipShown ? renderCoarseChip(isCoarse) : ''}</div>`;
     } else {
       const tplCards = tpls.map(buildTplCard).join('');
-      tplRowHtml = `<div class="cp-tpl-row${coarseChipShown ? ' has-coarse' : ''}" role="group" aria-label="${esc(isReplyMode ? L('选择回复风格', 'Choose reply style') : L('选择写作风格', 'Choose writing style'))}">${tplCards}${coarseChipShown ? renderCoarseChip(isCoarse) : ''}</div>`;
+      // X Creator OS：原创模式加了震惊体，再加粗鄙流共 6 张，一行放不下文字；超过 5 张时排成 3×2 的紧凑卡片（全部可见，不横向滚动）
+      const compact = tpls.length + (coarseChipShown ? 1 : 0) > 5;
+      tplRowHtml = `<div class="cp-tpl-row${coarseChipShown ? ' has-coarse' : ''}${compact ? ' cp-tpl-compact' : ''}" role="group" aria-label="${esc(isReplyMode ? L('选择回复风格', 'Choose reply style') : L('选择写作风格', 'Choose writing style'))}">${tplCards}${coarseChipShown ? renderCoarseChip(isCoarse) : ''}</div>`;
     }
 
     let pendingBarText = '';

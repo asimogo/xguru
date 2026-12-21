@@ -62,7 +62,8 @@
         "icons/tpl-contrarian.png",
         "icons/tpl-checklist.png",
         "icons/tpl-quote.png",
-        "icons/tpl-story.png"
+        "icons/tpl-story.png",
+        "icons/tpl-surprise.png"
       ],
       "matches": [
         "https://x.com/*",

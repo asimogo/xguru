@@ -304,7 +304,8 @@ test('粗鄙流写稿面板：风格卡片、选项、引擎说明；分析角�
 
   // 常规风格：多一个「粗鄙流」卡片，其余不变；引擎说明仍是上游写稿的
   const normal = parts({ templateId: 'contrarian' });
-  assert.ok(normal.headHtml.includes('class="cp-tpl-row has-coarse"'));
+  // 原创 5 个写法（含震惊体）+ 粗鄙流共 6 张：排成 3×2 紧凑卡片
+  assert.ok(normal.headHtml.includes('class="cp-tpl-row has-coarse cp-tpl-compact"'));
   assert.ok(normal.headHtml.includes('data-act="copilot-tpl" data-v="coarse_satire"'));
   assert.ok(!normal.headHtml.includes('cp-coarse-opts'));
   assert.ok(!normal.mainHtml.includes('data-xcos-coarse'));
@@ -386,6 +387,7 @@ test('粗鄙流写稿面板：风格卡片、选项、引擎说明；分析角�
   globalThis.XP.safety = fakeSafety(true, CFG({}, { enabled: false }));
   const off = parts({ templateId: 'contrarian' });
   assert.ok(!off.headHtml.includes('coarse_satire'));
+  // 只有原创 5 个写法：一行等分，不用紧凑卡片
   assert.ok(off.headHtml.includes('class="cp-tpl-row"'));
   // 已选中粗鄙流时仍显示卡片，并提示 X Creator OS 未开启
   assert.match(parts({ templateId: 'coarse_satire' }).mainHtml, /X Creator OS（未开启）[\s\S]*X Creator OS 已关闭或配置尚未读到/);

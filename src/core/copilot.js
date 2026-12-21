@@ -97,6 +97,17 @@
       ruleZh: '以第一人称切入：先点出以前怎么做容易卡住，再说明换了思路/工具后的具体变化，不要夸张吹嘘数据，保持真实克制。',
       ruleEn: 'Contrast the old friction with the improved approach in first person, keeping details concrete and grounded.',
     },
+    /* X Creator OS：震惊体（参照上游商店版 0.1.35 的同名风格，文字自写）。开场先给一句即时反应，惊讶必须有原帖或素材里的事实支撑 */
+    {
+      id: 'surprise',
+      zh: '震惊体',
+      en: 'Mind-blown',
+      iconPath: 'icons/tpl-surprise.png',
+      descZh: '先用一句即时反应抓住注意力，再讲清楚让人吃惊的事实',
+      descEn: 'Open with a gut reaction, then show the surprising fact',
+      ruleZh: '第一行只写一个表情（🤯、😱、😭、😅 选一个）加「。。」再加 2–5 个字的即时反应，例如「🤯。。我人傻了」，第一行不写别的；空一行后用 2–4 句说清楚让人吃惊的具体事实和它意味着什么。吃惊必须来自原帖或素材里的具体事实，不夸大、不编造数据，不用「震惊！」「必看」之类的标题党词。',
+      ruleEn: 'Line 1 is only one emoji (🤯, 😱, 😭 or 😅) + ".." + a 2-5 word gut reaction, e.g. "🤯.. wait what". After a blank line, use 2-4 sentences on the concrete surprising fact and what it means. The surprise must come from a concrete fact in the source or notes: no exaggeration, no invented numbers, no clickbait words like "SHOCKING".',
+    },
   ];
 
   const REPLY_TEMPLATES = [

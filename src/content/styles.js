@@ -2133,7 +2133,14 @@ b { font-weight: 700; }
 .cp-xcos-note.open .cp-xn-chev { transform: rotate(180deg); }
 .cp-xn-body { display: block; padding: 0 10px 8px; }
 .cp-xn-body[hidden] { display: none; }
-.cp-tpl-row.has-coarse { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+/* X Creator OS：写法卡片数随模式变化（原创 5 张含震惊体，另可加粗鄙流；回复 4 张），一行等分，不按上游的固定 4 列 */
+.cp-tpl-row { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+/* 超过 5 张（原创 5 张 + 粗鄙流）：3×2 紧凑卡片，小图标与文字横排，全部可见 */
+.cp-tpl-row.cp-tpl-compact { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cp-tpl-compact .cp-tpl { flex-direction: row; justify-content: flex-start; gap: 4px; padding: 5px 5px 5px 6px; border-radius: 11px; }
+.cp-tpl-compact .cp-tpl-ic { width: 20px; height: 20px; flex: none; }
+.cp-tpl-compact .cp-tpl-coarse-ic { width: 20px; height: 20px; margin: 1px; font-size: 11px; }
+.cp-tpl-compact .cp-tpl-lb { min-width: 0; overflow: hidden; text-align: left; font-size: 10.5px; line-height: 1.15; white-space: normal; text-overflow: clip; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .cp-tpl-coarse-ic {
   display: inline-flex; align-items: center; justify-content: center; border-radius: 50%;
   width: 30px; height: 30px; margin: 3px; background: rgba(249,24,128,.1); color: #c4136b;

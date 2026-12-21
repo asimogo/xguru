@@ -816,8 +816,9 @@ test('小精灵写作模板采用小精灵卡片选择，切换后仅提示重�
         draftIdx: 0,
       },
     });
-    assert.equal((sameBubbleZh.match(/class="cp-tpl(?:\s+on)?\"/g) || []).length, 4);
-    assert.equal((sameBubbleZh.match(/class="cp-tpl-ic"/g) || []).length, 4);
+    // X Creator OS 加了震惊体：卡片数按原创模板数计（原为固定 4）
+    assert.equal((sameBubbleZh.match(/class="cp-tpl(?:\s+on)?\"/g) || []).length, C.TEMPLATES.length);
+    assert.equal((sameBubbleZh.match(/class="cp-tpl-ic"/g) || []).length, C.TEMPLATES.length);
     assert.ok(sameBubbleZh.includes('chrome-extension://test-id/icons/tpl-contrarian.png'));
     assert.ok(sameBubbleZh.includes('class="cp-tpl-lb">反常识</span>'));
     assert.ok(!sameBubbleZh.includes('cp-tpl-pending'));
@@ -2250,7 +2251,8 @@ test('view.render 与 renderCopilotBubble 渲染写作分身条、多Bot缓存�
   assert.ok(bubbleZh.includes('cp-tpl-voice-row'));
   assert.ok(bubbleZh.includes('cp-tpl native'));
   assert.ok(!bubbleZh.includes('cp-tpl-pill'));
-  assert.equal((bubbleZh.match(/data-act="copilot-tpl"/g) || []).length, 5);
+  // X Creator OS 加了震惊体：原创模板数 + 「跟随分身」（原为固定 5）
+  assert.equal((bubbleZh.match(/data-act="copilot-tpl"/g) || []).length, C.TEMPLATES.length + 1);
   assert.ok(bubbleZh.includes('风格卡已启用'));
   assert.ok(bubbleZh.includes('切换分身保留草稿'));
   assert.ok(!/演示数据|测试数据|概念图|效果图|仅供展示|V1|V2|V3/.test(bubbleZh));
