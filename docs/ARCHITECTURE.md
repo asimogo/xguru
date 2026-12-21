@@ -51,7 +51,7 @@
 | `src/core/tz.js` | 时区与自然日计算 | 复用；时区预设补充中南半岛（金边、曼谷、胡志明市、万象、仰光、吉隆坡） |
 | `src/core/radar.js` | 从 GraphQL 响应提取推文、爆款分与流速、关键词画像、候选博主发现 | 复用爆款评分；**扩展** `extractTweetFacts`（保留未知值） |
 | `src/core/benchmarks.js` | 标杆账号库、近期爆款、风格样本、分身包导入导出 | Phase 3 扩展 |
-| `src/core/copilot.js` | 写稿提示词、草稿解析、推文 DOM 定位（`findFeedTweetTargets` 等）、线程上下文 | 复用 DOM 定位与正文提取；`buildDraftPrompt` 接受可选的输出语言 `outputLang` 与方向推荐 `recommend`（X Creator OS 开启时传入），`parseDraftResponse` 多返回 `fits` / `pick` / `pickReason`，推文提取多带 `lang` / `originalText` / `sourceLang` |
+| `src/core/copilot.js` | 写稿提示词、草稿解析、推文 DOM 定位（`findFeedTweetTargets` 等）、线程上下文 | 复用 DOM 定位与正文提取；`buildDraftPrompt` 接受可选的输出语言 `outputLang` 与方向推荐 `recommend`（X Creator OS 开启时传入），`parseDraftResponse` 多返回 `fits` / `pick` / `pickReason`，单条上限 12000 字（`MAX_DRAFT_LEN`），没有代码块时只按方向标签分稿，推文提取多带 `lang` / `originalText` / `sourceLang` |
 | `src/core/ai-brain.js` | AI 引擎注册与调度（Grok / Pro / 自定义 API） | **扩展** 网关工具函数（并发、重试、预算、JSON 提取） |
 | `src/core/reply-guard.js` | 评论区未回复候选、批量回复提示词 | 保留；代发能力已关闭；X Creator OS 开启时批量提示词用评论原文、回复跟随评论的语言（`followCommentLanguage`） |
 | `src/core/store.js` | 按账号分区的上游数据存储与合并 | 保留；X Creator OS 使用独立的键 |
@@ -253,7 +253,7 @@ sharedAiBrain 'xcos' 引擎 → xcosCall('aiGenerate', prompt) → creator-os.js
 chrome.runtime.sendMessage('xcos:ai-chat', { json: false, maxTokens: 2000 }) → background.js（与评估相同的检查、预算与调用方式）
         │ 文本结果
         ▼
-copilot.parseDraftResponse（上游，不变）→ 草稿卡片；用户点「填入」才写进 X 编辑器
+copilot.parseDraftResponse（上游；X Creator OS 改了单条上限与没有代码块时的分稿规则，见 CHANGELOG）→ 草稿卡片；用户点「填入」才写进 X 编辑器
 ```
 
 爆款拆解走同一条路：流速徽章「拆解这条」→ `openBreakdownForSource`（X Creator OS 引擎时先显示引擎与发送范围，等用户点「开始拆解」）→ `generateCopilotBreakdown` → `copilot.buildBreakdownPrompt`（上游，不变）→ `callCopilotAi(prompt, { xcosKind: 'breakdown' })` → `buildMessages(…, { kind: 'breakdown' })`（拆解规则：只分析推文本身，只有复用切入结合战略）→ `copilot.parseBreakdownResponse`（上游，不变）。

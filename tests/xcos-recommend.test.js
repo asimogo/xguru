@@ -124,11 +124,16 @@ test('解析：FIT 与 PICK 不进正文；方向标签照旧；PICK 序号按�
   assert.equal(old.pickReason, '');
   assert.deepEqual(C.parseDraftResponse(''), { reason: '', drafts: [], angles: [], fits: [], pick: -1, pickReason: '' });
 
-  // 没有代码块的兜底解析：PICK / FIT 行不当正文
+  // 没有代码块的兜底解析：PICK / FIT 行不当正文；没有方向标签时整段算一条（编号清单不再拆成多条，见 xcos-draft-parse 测试）
   const plain = C.parseDraftResponse('1. 第一条没有代码块的草稿内容在这里\n2. 第二条没有代码块的草稿内容在这里\nFIT: 不该进正文\nPICK: 2 | 第二条更直接');
-  assert.equal(plain.drafts.length, 2);
-  assert.ok(plain.drafts.every((x) => !/FIT|PICK/.test(x)));
-  assert.equal(plain.pick, 1);
+  assert.deepEqual(plain.drafts, ['1. 第一条没有代码块的草稿内容在这里\n2. 第二条没有代码块的草稿内容在这里']);
+  assert.equal(plain.pick, -1, '只有一条，PICK 2 对不上');
+  const labeled = C.parseDraftResponse('ANGLE: 甲\nFIT: 想要干货时\n第一条没有代码块的草稿内容在这里\nANGLE: 乙\n第二条没有代码块的草稿内容在这里\nPICK: 2 | 第二条更直接');
+  assert.equal(labeled.drafts.length, 2);
+  assert.ok(labeled.drafts.every((x) => !/FIT|PICK|ANGLE/.test(x)));
+  assert.deepEqual(labeled.fits, ['想要干货时', '']);
+  assert.equal(labeled.pick, 1);
+  assert.equal(labeled.pickReason, '第二条更直接');
 });
 
 test('粗鄙流多版本：提示词要求每版 fit 与推荐序号；推荐字段不合法时不推荐、不拒绝结果；单稿模式没有推荐', () => {

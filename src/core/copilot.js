@@ -15,6 +15,8 @@
     low: { cooldownMs: 3 * HOUR_MS, maxPerDay: 1, minViews: 10000, minVelocity: 3000 },
   };
   const MAX_PERSONA_LEN = 2000;
+  /* X Creator OS：单条草稿的长度上限（原为 2000，超过的草稿会被直接丢掉；蓝V 长帖可以很长，改为 12000） */
+  const MAX_DRAFT_LEN = 12000;
   const MAX_IDEA_LEN = 500;
   const MAX_TOPIC_LEN = 120;
   const TOP_FORMULA_MIN_POSTS = 3;
@@ -710,7 +712,7 @@
     const pushDraft = (val, angle, fit) => {
       no += 1;
       const clean = String(val || '').replace(/^\s*WHY[:：].*\n?/i, '').trim();
-      if (clean.length < 8 || clean.length > 2000 || seen.has(clean)) return;
+      if (clean.length < 8 || clean.length > MAX_DRAFT_LEN || seen.has(clean)) return;
       seen.add(clean);
       drafts.push(clean);
       angles.push(String(angle || '').trim());
@@ -740,13 +742,26 @@
       }
     }
 
-    if (!drafts.length) {
-      const stripped = text.replace(/^\s*WHY[:：].*$/gm, '').replace(/^[ \t>*#-]*(?:PICK|FIT)\s*[:：].*$/gim, '').trim();
-      const numbered = stripped.split(/\n+(?=\s*(?:\d+[.)]|[-*])\s+)/)
-        .map((s) => s.replace(/^\s*(?:\d+[.)]|[-*])\s+/, '').trim())
-        .filter((s) => s.length >= 12);
-      if (numbered.length >= 2) numbered.forEach((s) => pushDraft(s, ''));
-      else if (stripped.length >= 12) pushDraft(stripped, '');
+    // X Creator OS：模型没用代码块时，只按开头的 ANGLE / 角度 / 方向 标签分稿，没有标签（或标签前已有正文）时整段算一条。
+    // 不再按「1.」「-」开头的行拆：一条草稿本身是清单（如干货清单）时，清单要留在同一条里。
+    // 出现过代码块（包括流式输出中尚未写完的）就不走这里，避免把代码块标记当成正文。
+    if (!drafts.length && !text.includes('```')) {
+      const body = text.replace(/^\s*WHY[:：].*$/gm, '').replace(/^[ \t>*#-]*PICK\s*[:：].*$/gim, '').trim();
+      const labels = [...body.matchAll(/^[ \t>*#-]*(?:ANGLE|角度|方向)\s*[:：][ \t]*(.*)$/gim)];
+      if (labels.length && labels[0].index === 0) {
+        labels.forEach((lb, i) => {
+          const end = i + 1 < labels.length ? labels[i + 1].index : body.length;
+          const section = body.slice(lb.index + lb[0].length, end).replace(/^\s*\n/, '');
+          const fitLine = section.match(/^[ \t]*(?:[-*#>]+[ \t]*)?(?:FIT|适合|適合)\s*[:：]\s*(.+)(?:\n|$)/i);
+          const fit = fitLine ? fitLine[1].trim().replace(/^[*`"“「【]+|[*`"”」】]+$/g, '').trim().slice(0, 120) : '';
+          const rest = (fitLine ? section.slice(fitLine[0].length) : section).replace(/^[ \t>*#-]*FIT\s*[:：].*$/gim, '');
+          const angle = lb[1].trim().replace(/^[*`"“「【]+|[*`"”」】]+$/g, '').trim().slice(0, 24);
+          pushDraft(rest, angle, fit);
+        });
+      } else {
+        const plain = body.replace(/^[ \t>*#-]*FIT\s*[:：].*$/gim, '').trim();
+        if (plain.length >= 12) pushDraft(plain, '');
+      }
     }
 
     const picked = extractPick(text);
@@ -2286,6 +2301,7 @@
     buildBreakdownIdeaSeed,
     buildDraftCacheKey,
     parseDraftResponse,
+    MAX_DRAFT_LEN,
     topFormulaSliceKey,
     topPostsSignature,
     shouldRefreshTopFormula,
