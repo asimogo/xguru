@@ -21,6 +21,7 @@
   const XD = XP.xcosDraft;
   const XC = XP.xcosCoarse;
   const XVEL = XP.xcosVelocity;
+  const XA = XP.xcosAuthor;
   if (!TM || !ST || !CJ || !DL || !XS || !XV || !SAFE || typeof chrome === 'undefined' || !chrome.storage) return;
 
   const store = XS.createStore(chrome.storage.local);
@@ -32,6 +33,9 @@
   const factsCache = new Map();
   // 观测区间流速：每条推文在本页从 X 接口读到的公开浏览数（只在内存，刷新页面后重新开始）
   const viewSamples = new Map();
+  // 作者底细：页面收到的 X 接口响应里的用户资料（按账号名小写，只在内存）
+  const authors = new Map();
+  const AUTHORS_MAX = 3000;
   const domFactsCache = new Map();
   const textHashOwner = new Map();
   const uiState = new Map();
@@ -191,15 +195,38 @@
     return XVEL.intervalVelocity(viewSamples.get(facts.id), { createdAt: facts.createdAt });
   }
 
+  function rememberAuthors(json, now) {
+    if (!XA || !json) return [];
+    let list = [];
+    try { list = XA.extractAuthors(json, now); } catch (e) { return []; }
+    for (const a of list) {
+      const merged = XA.mergeAuthor(authors.get(a.key), a);
+      authors.delete(a.key);
+      authors.set(a.key, merged);
+    }
+    while (authors.size > AUTHORS_MAX) authors.delete(authors.keys().next().value);
+    return list;
+  }
+
+  function authorFor(facts) {
+    if (!facts || !facts.authorHandle) return null;
+    return authors.get(String(facts.authorHandle).toLowerCase()) || null;
+  }
+
   function ingestJson(json) {
+    const authorList = rememberAuthors(json, Date.now());
     if (!R || typeof R.extractTimelineFacts !== 'function' || !json) return;
     const list = R.extractTimelineFacts(json, Date.now());
     for (const f of list) {
       rememberFacts(f);
       rememberViewSample(f);
     }
-    // 打开着的面板这条推文有了新读数：刷新区间流速
-    if (panel && panel.tweetId && list.some((f) => f.id === panel.tweetId)) renderPanel();
+    // 打开着的面板这条推文有了新读数或作者资料：刷新
+    if (panel && panel.tweetId) {
+      const pf = panel.lastFacts;
+      const authorKey = pf && pf.authorHandle ? String(pf.authorHandle).toLowerCase() : '';
+      if (list.some((f) => f.id === panel.tweetId) || (authorKey && authorList.some((a) => a.key === authorKey))) renderPanel();
+    }
     if (list.length && enabled()) requestScan();
   }
 
@@ -538,6 +565,8 @@
       sentFields,
       viral,
       interval,
+      author: authorFor(facts),
+      selfHandle: handle,
       handled: data ? DL.isHandled(data, tweetId) : null,
       showDetails: s.showDetails,
       feedbackOpen: s.feedbackOpen,

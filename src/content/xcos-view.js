@@ -130,6 +130,17 @@
     return `每小时 +${fmtNum(Math.round(iv.perHour))}（${fmtClock(iv.from)} → ${fmtClock(iv.to)}，${iv.minutes} 分钟 +${fmtNum(iv.delta)}）${cmp}`;
   }
 
+  /** 作者底细（xcos-author.authorRows）：只列响应里有的字段；没有资料时不显示 */
+  function renderAuthor(author, selfHandle, now) {
+    const XA = (root.XP && root.XP.xcosAuthor) || (isNode ? require('../core/xcos-author.js') : null);
+    if (!author || !XA) return '';
+    const rows = XA.authorRows(author, { now: now || Date.now(), selfHandle });
+    if (!rows.length) return '';
+    return `<section class="blk"><div class="blk-h">${sourceTag('data')}<span class="lvl">作者底细 · @${esc(author.handle)}</span></div>
+      <table class="kv">${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>
+      <p class="muted">来自页面已经收到的 X 数据，不另外请求；「自填地区」是作者自己填写的，不是 X 判定的所在地。</p></section>`;
+  }
+
   function renderFacts(facts, viral, interval) {
     const f = facts || {};
     const kind = { post: '原帖', reply: '回复', quote: '引用帖', retweet: '转帖', article: 'X 长文' }[f.contentKind] || '未知';
@@ -377,6 +388,8 @@
     sections.push(renderDecisionArea(s));
     sections.push(renderScreen(s.screen));
     sections.push(renderFacts(s.facts, s.viral, s.interval));
+    const authorHtml = renderAuthor(s.author, s.selfHandle, s.now);
+    if (authorHtml) sections.push(authorHtml);
     if (s.evaluation && manual && !s.relay) {
       sections.push('<section class="blk"><div class="btns"><button type="button" class="btn" data-act="relay-start">重新转交（复制新的提示词）</button></div></section>');
     } else if (s.evaluation && !manual) {
@@ -487,6 +500,7 @@
     renderBadgeInner,
     renderPanel,
     intervalText,
+    renderAuthor,
     colorForEvaluation,
     colorForScreen,
     CHOICE_BUTTONS,

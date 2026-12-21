@@ -123,7 +123,8 @@
 | `src/content/sequel.js` | 内容脚本 / Node | 续写面板的状态与操作（打开、输入、AI 协助、填入、确认、解除、账号切换、其他标签页写入后的同步）；写入只经后台 `xcos:growth-op` |
 | `src/core/xcos-pack.js` | 设置页 / Node | 账号包与导入（§7.9）：生成账号包（`xcos.account.v1`）；解析账号包、全量备份、旧版决策记录导出与战略导出；逐条校验导入记录（不合格的跳过并计数，链接只留 https 的 x.com / twitter.com）；合并评估缓存、决策记录与已处理状态（不删本机记录）；比较战略；应用设置的恢复计划；纯函数 |
 | `src/core/xcos-velocity.js` | 内容脚本 / Node | 观测区间流速（§7.10）：记录同一条推文在本页先后读到的公开浏览数（1 分钟内合并、变小或迟到的读数不记、最多 8 次），取最新读数与至少相隔 5 分钟的最近一次读数算每小时增量，并与发布以来的平均流速对比；纯函数 |
-| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、观测区间流速的读数（只在内存）、徽章注入、面板交互、评估流程（API / ChatGPT 账号 / 手动转交）、决策记录；写稿通道（`aiGenerate`）、粗鄙流（`coarseGenerate`）与「用这个角度写稿」 |
+| `src/core/xcos-author.js` | 内容脚本 / Node | 作者底细（§7.10）：从接口响应中找出用户对象（新旧两种字段），整理为粉丝 / 关注数、注册时间、关注关系、认证类型、模仿 / 评论 / 粉丝账号标签、受保护、自填地区、网站、简介、职业分类、所属机构；缺失字段不猜；生成面板的行；纯函数 |
+| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、观测区间流速的读数与作者资料（只在内存）、徽章注入、面板交互、评估流程（API / ChatGPT 账号 / 手动转交）、决策记录；写稿通道（`aiGenerate`）、粗鄙流（`coarseGenerate`）与「用这个角度写稿」 |
 | `src/options/*` | 扩展设置页 | 账号战略、内容评估、AI 模型、数据与隐私、决策记录；账号包导出、导入预览与合并 |
 
 战略引擎的规则见 [STRATEGY_ENGINE.md](STRATEGY_ENGINE.md)。
@@ -227,7 +228,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 ### 7.5 内容脚本加载顺序
 
-`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `growth.js` → `xcos-velocity.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
+`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
 
 ### 7.6 帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式（Phase 2 先行项）
 
@@ -385,4 +386,6 @@ chrome.storage.onChanged → 各标签页的 sequel.js 刷新面板
 上游商店版 0.1.35 中选出的 5 项（`DEVELOPMENT_PLAN.md` §3.10），按思路重写，只用页面已经收到的数据，不另外向 X 发请求，不调用 xguru.org。
 
 **观测区间流速**：`creator-os.js` 的 `ingestJson` 每收到一份 X 接口响应，就把其中每条推文的公开浏览数（`views.count`）与本机收到响应的时间记一次读数（`viewSamples`，按推文 ID，最多 1500 条，只在内存）。页面显示的四舍五入数字（DOM 兜底）不记。详情面板的「X 公开数据」加一行「观测区间流速」：`xcos-velocity.intervalVelocity` 取最新读数与它之前至少相隔 5 分钟的最近一次读数，算每小时增量、时间段与增量，并与发布以来的平均流速对比（≥1.2 倍为高于、≤0.8 倍为低于）；不足两次合格读数时写明原因。面板打开时这条推文有了新读数会自动刷新。刷新页面后读数重新开始。
+
+**作者底细**：`ingestJson` 同时用 `xcos-author.extractAuthors` 从每份响应里读出用户对象（推文作者、被引用与被转帖的作者、个人主页的用户资料），按账号名小写合并（新读到的非空字段覆盖，最多 3000 个，只在内存）。详情面板在「X 公开数据」之后加一块「作者底细 · @账号」，只列响应里有的字段；关注关系来自 X 返回的当前登录账号视角，作者是当前账号时不写；某一方向未知时只写已知的方向。面板打开时读到这位作者的新资料会刷新。不调用 `AboutAccountQuery`，因此没有上游 Pro 版的平台判定所在地、改名记录、客户端来源与认证时间。
 
