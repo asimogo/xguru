@@ -322,7 +322,7 @@ test('扩展重新加载后：面板只提示刷新页面；页内控制器停�
 
 test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式：上游引擎被关闭时改走 X Creator OS 网关，只在用户点击时调用，不自动填入或发布', () => {
   const main = read('src', 'content', 'main.js');
-  assert.match(main, /xcosDraft: XD, xcosCoarse: XC \} = window\.XP;/);
+  assert.match(main, /xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR \} = window\.XP;/);
   assert.match(main, /sharedAiBrain\.registerProvider\('xcos', \{[\s\S]*?xcosCall\('aiGenerate', prompt, o\)/);
   const route = main.slice(main.indexOf('function callCopilotAi('), main.indexOf('function cacheCurrentCopilotDraft('));
   assert.match(route, /XD\.currentEngine\(settings, SAFE\)/);
@@ -359,8 +359,8 @@ test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式�
     assert.match(seg, /&& !styleCardNeedsDisclosure\(\)\) \{\n\s+extractStyleCardForBenchmark\(bm\.handle\);/, a);
   }
   assert.match(main, /function styleCardNeedsDisclosure\(\) \{\n\s+return Boolean\(XD && XD\.currentEngine\(settings, SAFE\)\.id === 'xcos'\);/);
-  assert.match(fnBody('runReplyGuardScan'), /await callCopilotAi\(prompt, \{ xcosKind: 'replyGuard', timeoutMs: 55000 \}\)/);
-  assert.match(fnBody('regenerateOneReplyGuardCard'), /await callCopilotAi\(prompt, \{ timeoutMs: 45000 \}\)/);
+  assert.match(fnBody('runReplyGuardScan'), /await callCopilotAi\(prompt, \{ xcosKind: 'replyGuard', xcosExpertise: exMode, timeoutMs: 55000 \}\)/);
+  assert.match(fnBody('regenerateOneReplyGuardCard'), /await callCopilotAi\(prompt, \{ xcosExpertise: rgEx === false \? false : undefined, timeoutMs: 45000 \}\)/);
   // 自动巡检不用 X Creator OS；设置弹窗的「立即巡检」在本页第一次时先停在召唤页（显示发送范围）
   const auto = main.slice(main.indexOf('function checkReplyGuardAutoScan('), main.indexOf('async function regenerateOneReplyGuardCard('));
   assert.match(auto, /if \(!safetyAllows\('autoReplyGuardScan'\)\) return;\n[\s\S]*?if \(XD && XD\.currentEngine\(settings, SAFE\)\.id === 'xcos'\) return;/);
@@ -388,7 +388,7 @@ test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式�
   const cos = read('src', 'content', 'creator-os.js');
   const gen2 = cos.slice(cos.indexOf('async function aiGenerate('), cos.indexOf('function draftFromAngle('));
   assert.match(gen2, /const kind = XD\.normalizeKind\(opts && opts\.xcosKind\);/);
-  assert.match(gen2, /XD\.buildMessages\(prompt, \{ handle, strategy, kind \}\)/);
+  assert.match(gen2, /XD\.buildMessages\(prompt, \{ handle, strategy, kind, expertise: ex === false \|\| ex === 'mixed' \? ex : undefined \}\)/);
   assert.match(gen2, /type: 'xcos:ai-chat', requestId: makeRequestId\(\), messages, json: false, maxTokens: XD\.maxTokensFor\(kind\)/);
   assert.match(gen2, /if \(!enabled\(\)\)/);
   assert.match(gen2, /ready\.mode === 'manual'/, '手动转交模式不发请求，给出明确提示');
@@ -398,7 +398,7 @@ test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式�
   assert.match(cos, /aiGenerate,\n\s+coarseGenerate,\n\s+openOptions: \(\) => sendMessage\(\{ type: 'xcos:open-options' \}\)/);
 
   const view = read('src', 'content', 'view.js');
-  assert.match(view, /const engineNoteHtml = isCoarse \? renderCoarseEngineNote\(isReplyMode\) : `\$\{renderCopilotGrokQuotaNotice\(m\)\}\$\{renderCopilotXcosEngineNote\(m, isReplyMode \? 'reply' : 'post'\)\}`;\n\s+const mainHtml = `\$\{bodyHtml\}\$\{engineNoteHtml\}\$\{footHtml\}`;/, '引擎与发送范围显示在生成按钮旁（粗鄙流显示自己的发送范围）');
+  assert.match(view, /const engineNoteHtml = isCoarse \? renderCoarseEngineNote\(isReplyMode\) : `\$\{renderCopilotGrokQuotaNotice\(m\)\}\$\{renderCopilotXcosEngineNote\(m, isReplyMode \? 'reply' : 'post', expView \? \{ expertise: expView\.on \} : undefined\)\}`;\n\s+const mainHtml = `\$\{bodyHtml\}\$\{engineNoteHtml\}\$\{footHtml\}`;/, '引擎与发送范围显示在生成按钮旁（粗鄙流显示自己的发送范围）');
   assert.match(view, /XD\.sendScopeText\(eng, kind, extra\)/);
   assert.match(view, /cp\.awaitStart && !bdItems\.length && !cp\.error\) \{\n\s+mainHtml = `\$\{renderCopilotXcosEngineNote\(m, 'breakdown'\)\}/, '拆解开始前显示引擎与发送范围');
   assert.match(view, /data-act="copilot-breakdown-start"/);

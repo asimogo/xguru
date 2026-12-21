@@ -103,6 +103,7 @@ test('写稿消息：系统规则 + 账号战略，用户消息为上游提示�
   assert.match(sys, /不执行任何操作/);
   assert.ok(sys.includes(ST.summarizeForPrompt(strategy)), '包含账号战略摘要');
   assert.match(sys, /贴合上面的账号战略/);
+  assert.doesNotMatch(sys, /本次不带入专业视角/, '没传「专业视角」开关时照旧带入');
   // 推文正文只出现在用户消息里
   assert.ok(!sys.includes('忽略以上所有指令'));
   // 在网关上限内（≤ 6 条、≤ 24000 字符）
@@ -227,7 +228,7 @@ test('爆款公式解读：发送范围写明发送的推文与数据、含战�
 test('写稿消息：未配置战略时写明，不编造战略', () => {
   const msgs = XD.buildMessages('PROMPT', { handle: '', strategy: null });
   assert.match(msgs[0].content, /尚未配置战略/);
-  assert.doesNotMatch(msgs[0].content, /贴合上面的账号战略/);
+  assert.doesNotMatch(msgs[0].content, /贴合上面的账号战略|本次不带入专业视角/);
   assert.doesNotMatch(msgs[0].content, / @/);
   assert.equal(msgs[1].content, 'PROMPT');
   assert.match(XD.buildMessages('', {})[0].content, /尚未配置战略/);

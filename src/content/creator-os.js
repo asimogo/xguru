@@ -779,7 +779,9 @@
     const ready = aiReadiness(await refreshAiStatus(true));
     if (!ready.ready) return { ok: false, code: ready.stale ? 'context_invalidated' : 'not_ready', error: ready.reason };
     if (ready.mode === 'manual') return { ok: false, code: 'manual_mode', error: XD.sendScopeText({ id: 'xcos', mode: 'manual', aiEnabled: true }, kind) };
-    const messages = XD.buildMessages(prompt, { handle, strategy, kind });
+    /* opts.xcosExpertise：「专业视角」（写稿、续写的开关；评论区巡检按每条评论自动标注，可为 'mixed'）；false 时不发送身份背景、赛道与目标受众 */
+    const ex = opts && opts.xcosExpertise;
+    const messages = XD.buildMessages(prompt, { handle, strategy, kind, expertise: ex === false || ex === 'mixed' ? ex : undefined });
     const res = await sendMessage({ type: 'xcos:ai-chat', requestId: makeRequestId(), messages, json: false, maxTokens: XD.maxTokensFor(kind) });
     if (!res || !res.ok) return { ok: false, code: (res && res.code) || 'error', error: XD.errorText(res) };
     const text = String(res.text || '');
@@ -1233,6 +1235,17 @@
     openOptions: () => sendMessage({ type: 'xcos:open-options' }),
     /* 写作输出语言的兜底：没有原推时用当前账号战略的主要语言；X Creator OS 关闭或未配置战略时为空 */
     writingLanguage: () => (enabled() && strategy && strategy.primaryLanguage) || '',
+    /* 「专业视角」的默认值，与推文旁的初筛相同（xcos-draft.js expertiseDefault）：src 为写稿面板的原推（自由写作为空）、
+       续写的原帖，或评论区巡检的原帖加评论；o.topic 为选题由创作者自己填（从爆款拆解进入写稿）。
+       X Creator OS 关闭或未配置战略时为 null：没有可带入的专业视角，不显示开关、不标注 */
+    expertiseDefault: (src, o) => {
+      if (!enabled() || !strategy) return null;
+      if (o && o.topic) return XD.expertiseDefault(null, false, { topic: true });
+      if (!src) return XD.expertiseDefault(null, false);
+      const id = src.id ? String(src.id) : '';
+      const facts = (id && currentFactsFor(id)) || { id, text: XD.originalText(src), quotedText: String(src.quotedText || '') };
+      return XD.expertiseDefault(CJ.localScreen(facts, strategy, { now: Date.now() }), true);
+    },
   };
   root.XP = Object.assign(root.XP || {}, { creatorOs: api });
 

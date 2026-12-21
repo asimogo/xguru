@@ -2,7 +2,7 @@
 
 /*
  * 使用反馈：「帮我写稿 / 帮我评价」等写作功能的生成结果以原推的语言为准（原推是英文就写英文），
- * 并要求用该语言在 X 上、账号赛道圈内地道的说法。X Creator OS 开启时生效；关闭时上游照旧按界面语言。
+ * 并要求用该语言在 X 上、账号赛道圈内地道的说法（写稿面板关掉「专业视角」时为话题所在的圈子）。X Creator OS 开启时生效；关闭时上游照旧按界面语言。
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -67,8 +67,8 @@ test('输出语言：有原推时跟随原推；没有原推时用账号主要�
   assert.deepEqual(out({ source: null, uiLang: 'en' }), { id: 'en', from: 'ui', mixed: false, reply: false });
   assert.equal(out({ source: null, primaryLanguage: 'fr', uiLang: 'zh' }).from, 'ui', '只接受账号战略里的语言');
   // 面板显示
-  assert.deepEqual(XD.outputLanguageLabel(out({ source: { text: EN } }), 'zh'), { label: '输出：英文', title: '草稿用英文写（跟随原推）。要换语言，在思路方向里写明即可。' });
-  assert.equal(XD.outputLanguageLabel(out({ source: { text: EN }, reply: true }), 'zh').title, '草稿用英文写（跟随要回复的推文）。要换语言，在思路方向里写明即可。');
+  assert.deepEqual(XD.outputLanguageLabel(out({ source: { text: EN } }), 'zh'), { label: '输出：英文', title: '草稿用英文写（跟随原推）。要换语言，可在「语言」一行选择，或在思路方向里写明。' });
+  assert.equal(XD.outputLanguageLabel(out({ source: { text: EN }, reply: true }), 'zh').title, '草稿用英文写（跟随要回复的推文）。要换语言，可在「语言」一行选择，或在思路方向里写明。');
   assert.equal(XD.outputLanguageLabel(out({ source: null, primaryLanguage: 'en' }), 'en').label, 'Output: English');
   assert.match(XD.outputLanguageLabel(out({ source: { text: '用 Claude Code 写了一个 SaaS dashboard，MRR tracking 和 churn analysis 都搞定了 workflow automation' } }), 'zh').title, /原推中英混用/);
   assert.equal(XD.outputLanguageLabel({ id: '"><img>' }, 'zh'), null, '无效的输出语言不显示');
@@ -179,7 +179,7 @@ test('粗鄙流：语言默认「跟随原推」，按 X Creator OS 判断的语
   assert.equal(meta.promptVersion, 'coarse_satire@3.2.0');
 });
 
-test('写稿面板：思路方向旁显示输出语言（转义）；粗鄙流的语言选项有「跟随原推」', () => {
+test('写稿面板：「语言」一行在小精灵设定上方（转义），思路方向旁不再显示；粗鄙流的「跟随原推」带上判断出的语言', () => {
   globalThis.XP = Object.assign(globalThis.XP || {}, {
     xcosCoarse: XC, xcosDraft: XD,
     safety: { isLoaded: () => true, allows: () => false, getConfig: () => ({ enabled: true, ai: { enabled: true, mode: 'chatgpt' } }) },
@@ -187,15 +187,95 @@ test('写稿面板：思路方向旁显示输出语言（转义）；粗鄙流�
   V.setLang('zh');
   const m = V.buildModel(S.emptyAccount('asimogo'), Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), Date.UTC(2026, 11, 21, 2, 0, 0));
   const ui = (cp) => ({ copilot: Object.assign({ open: true, mode: 'post', source: { id: 's', authorHandle: 'foo', text: EN }, drafts: [], draftIdx: 0 }, cp) });
-  const label = XD.outputLanguageLabel(XD.outputLanguage({ source: { text: EN } }), 'zh');
-  const html = V.renderCopilotParts(m, ui({ outLang: label })).ideaHtml;
-  assert.match(html, /<span class="cp-out-lang" data-xcos-out-lang="1" title="草稿用英文写（跟随原推）。要换语言，在思路方向里写明即可。">输出：英文<\/span>/);
-  assert.ok(!/data-xcos-out-lang/.test(V.renderCopilotParts(m, ui({})).ideaHtml), '没有输出语言（X Creator OS 关闭）时不显示');
-  const evil = V.renderCopilotParts(m, ui({ outLang: { label: '<b>x</b>', title: '"><img src=x>' } })).ideaHtml;
-  assert.ok(!evil.includes('<b>x</b>') && !evil.includes('"><img'));
+  const auto = XD.outputLanguage({ source: { text: EN } });
+  const parts = V.renderCopilotParts(m, ui({ outLang: XD.outputLanguageChoices(auto, null, 'zh') }));
+  assert.ok(!/cp-out-lang|data-xcos-out-lang/.test(parts.ideaHtml), '思路方向旁不再显示输出语言');
+  const p = parts.personaHtml;
+  assert.match(p, /^<div class="cp-co-seg cp-lang-seg" role="group" aria-label="输出语言" data-xcos-out-lang="auto"><span class="cp-co-k">语言<\/span>/);
+  assert.match(p, /data-act="copilot-lang" data-v="auto" aria-pressed="true" title="默认。草稿用英文写（跟随原推）。要换语言，可在「语言」一行选择，或在思路方向里写明。">跟随原推 · English<\/button>/);
+  assert.match(p, /data-act="copilot-lang" data-v="zh-Hant" aria-pressed="false" title="繁体中文">繁體<\/button>/);
+  assert.match(p, /data-v="zh-Hans"[^>]*>简体<\/button>/);
+  assert.match(p, /data-v="en"[^>]*>English<\/button>/);
+  assert.ok(p.indexOf('cp-lang-seg') < p.indexOf('cp-persona-bar'), '在小精灵设定上方');
+  // 选了简体
+  const picked = V.renderCopilotParts(m, ui({ outLang: XD.outputLanguageChoices(auto, 'zh-Hans', 'zh') })).personaHtml;
+  assert.match(picked, /data-xcos-out-lang="zh-Hans"/);
+  assert.match(picked, /data-v="zh-Hans" aria-pressed="true"/);
+  assert.match(picked, /data-v="auto" aria-pressed="false"/);
+  assert.ok(!/cp-lang-seg/.test(V.renderCopilotParts(m, ui({})).personaHtml), '没有输出语言（X Creator OS 关闭）时不显示');
+  const evil = V.renderCopilotParts(m, ui({ outLang: { pick: 'auto', options: [{ v: '"><i>', label: '<b>x</b>', title: '"><img src=x>', on: true }] } })).personaHtml;
+  assert.ok(!evil.includes('<b>x</b>') && !evil.includes('"><img') && !evil.includes('"><i>'));
+  // 粗鄙流：不显示「语言」一行，自己的「跟随原推」带上判断出的语言
+  const coarseParts = V.renderCopilotParts(m, ui({ templateId: XC.STYLE_ID, coarse: XC.initialState(), outLang: XD.outputLanguageChoices(auto, 'zh-Hans', 'zh') }));
+  assert.equal(coarseParts.personaHtml, '');
+  assert.match(coarseParts.headHtml, /data-k="lang" data-v="auto" aria-pressed="true" title="默认。草稿用英文写（跟随原推）[^"]*"[^>]*>跟随原推 · English</);
+  assert.match(coarseParts.headHtml, /data-k="lang" data-v="zh-Hant" aria-pressed="false"/);
+  // 没有语言数据时粗鄙流照旧
   const coarse = V.renderCopilotParts(m, ui({ templateId: XC.STYLE_ID, coarse: XC.initialState() })).headHtml;
   assert.match(coarse, /data-k="lang" data-v="auto" aria-pressed="true" title="默认：与原推（回复时为要回复的推文）相同的语言[^"]*"[^>]*>跟随原推</);
-  assert.match(coarse, /data-k="lang" data-v="zh-Hant" aria-pressed="false"/);
+});
+
+test('写稿面板「语言」一行：默认跟随原推，可选繁体 / 简体 / English；选定后提示词写明是创作者选定的', () => {
+  const src = XD.outputLanguage({ source: { text: EN } });
+  const acct = XD.outputLanguage({ source: null, primaryLanguage: 'zh-Hant' });
+  const ui = XD.outputLanguage({ source: null, uiLang: 'en' });
+  const reply = XD.outputLanguage({ source: { text: EN }, reply: true });
+  const labels = (a, u) => XD.outputLanguageChoices(a, null, u).options.map((o) => o.label);
+  assert.deepEqual(labels(src, 'zh'), ['跟随原推 · English', '繁體', '简体', 'English']);
+  assert.deepEqual(labels(acct, 'zh'), ['账号语言 · 繁體', '繁體', '简体', 'English']);
+  assert.deepEqual(labels(reply, 'zh'), ['跟随原推 · English', '繁體', '简体', 'English']);
+  assert.match(XD.outputLanguageChoices(reply, null, 'zh').options[0].title, /跟随要回复的推文/);
+  assert.deepEqual(labels(XD.outputLanguage({ source: { text: 'これは日本語の投稿です。今日はとても良い天気ですね。' } }), 'zh')[0], '跟随原推 · 日本語');
+  assert.deepEqual(labels(ui, 'en'), ['UI · English', '繁體', '简体', 'English']);
+  assert.deepEqual(labels(src, 'en'), ['Source · English', '繁體', '简体', 'English']);
+  assert.deepEqual(labels(acct, 'en'), ['Account · 繁體', '繁體', '简体', 'English']);
+  assert.equal(labels({ id: 'und', from: 'source' }, 'zh')[0], '跟随原推');
+  assert.equal(labels({ id: 'fr', from: 'source' }, 'en')[0], 'Source · French');
+  assert.equal(XD.outputLanguageChoices(src, null, 'en').options[0].title, 'Default. Drafts are written in English (follows the source post). To use another language, pick one in the Language row or say so in your direction.');
+  // 选定：只接受这几个，其他当默认
+  assert.equal(XD.outputLanguageChoices(src, 'en', 'zh').pick, 'en');
+  assert.equal(XD.outputLanguageChoices(src, 'auto', 'zh').pick, 'auto');
+  assert.equal(XD.outputLanguageChoices(src, 'ja', 'zh').pick, 'auto');
+  assert.equal(XD.outputLanguageChoices(src, '"><img>', 'zh').pick, 'auto');
+  assert.deepEqual(XD.LANG_PICKS, ['auto', 'zh-Hant', 'zh-Hans', 'en']);
+  assert.equal(XD.normalizeLangPick('auto'), null);
+  assert.equal(XD.normalizeLangPick('zh-Hant'), 'zh-Hant');
+  assert.equal(XD.outputLanguageChoices(null, 'en', 'zh'), null, 'X Creator OS 关闭（没有输出语言）时不显示');
+  // applyLangPick：默认原样，选定时 from 为 pick，保留回复标记
+  assert.deepEqual(XD.applyLangPick(src, null), XD.normalizeOutputLanguage(src));
+  assert.deepEqual(XD.applyLangPick(reply, 'zh-Hans'), { id: 'zh-Hans', from: 'pick', mixed: false, reply: true });
+  assert.equal(XD.applyLangPick(null, 'en'), null);
+  assert.equal(XD.normalizeOutputLanguage({ id: 'en', from: 'pick' }).from, 'pick');
+  // 提示词
+  const zh = XD.promptLanguage(XD.applyLangPick(src, 'zh-Hant'), 'zh');
+  assert.equal(zh.id, 'zh-Hant');
+  assert.match(zh.rule, /- 草稿正文用繁体中文写：创作者在面板上选定。/);
+  const en = XD.promptLanguage(XD.applyLangPick(src, 'en'), 'en');
+  assert.match(en.rule, /- Write the post body in English: the language the creator picked in the panel\./);
+  assert.match(XD.outputLanguageLabel(XD.applyLangPick(src, 'zh-Hans'), 'zh').title, /草稿用简体中文写（你选定的）/);
+  // 写稿提示词：候选语言按选定
+  const p = C.buildDraftPrompt({ sourceTweet: { id: '1', text: EN }, mode: 'post', templateId: '', lang: 'zh', dna: { samples: [], avgLen: 120 }, outputLang: XD.promptLanguage(XD.applyLangPick(src, 'zh-Hans'), 'zh') });
+  assert.match(p, /简体中文/);
+  // 缓存键：默认与上游相同，选了语言单独缓存
+  const base = { mode: 'post', voiceHandle: '', templateId: 'contrarian', idea: '', topic: '' };
+  assert.equal(C.buildDraftCacheKey(Object.assign({ lang: 'auto' }, base)), C.buildDraftCacheKey(base));
+  assert.equal(C.buildDraftCacheKey(Object.assign({ lang: 'en' }, base)), `${C.buildDraftCacheKey(base)}|l:en`);
+  assert.equal(C.buildDraftCacheKey(Object.assign({ lang: 'en', expertise: false }, base)), `${C.buildDraftCacheKey(base)}|x:off|l:en`);
+});
+
+test('写稿面板「语言」一行：改选后提示重新生成；粗鄙流不受影响', () => {
+  globalThis.XP = Object.assign(globalThis.XP || {}, {
+    xcosCoarse: XC, xcosDraft: XD,
+    safety: { isLoaded: () => true, allows: () => false, getConfig: () => ({ enabled: true, ai: { enabled: true, mode: 'chatgpt' } }) },
+  });
+  V.setLang('zh');
+  const m = V.buildModel(S.emptyAccount('asimogo'), Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), Date.UTC(2026, 11, 21, 2, 0, 0));
+  const auto = XD.outputLanguage({ source: { text: EN } });
+  const gen = (pick, genPick) => V.renderCopilotParts(m, { copilot: { open: true, mode: 'post', source: { id: 's', authorHandle: 'foo', text: EN }, templateId: 'contrarian', generatedTemplateId: 'contrarian', drafts: ['A'], draftIdx: 0, text: 'A', outLang: XD.outputLanguageChoices(auto, pick, 'zh'), generatedLangPick: genPick } }).headHtml;
+  assert.ok(!/已改选输出语言/.test(gen(null, null)));
+  assert.ok(!/已改选输出语言/.test(gen('en', 'en')));
+  assert.match(gen('zh-Hans', null), /已改选输出语言，点击重新生成/);
+  assert.match(gen(null, 'zh-Hant'), /已改选输出语言，点击重新生成/);
 });
 
 test('接线：只在 X Creator OS 开启时按原推语言写；巡检单条重写传对了素材与小精灵设定；页面推文带上 X 的语言标注', () => {
@@ -204,10 +284,19 @@ test('接线：只在 X Creator OS 开启时按原推语言写；巡检单条重
   const cop = read('src/core/copilot.js');
   assert.match(main, /function xcosWritingOn\(\) \{\n\s+return Boolean\(XD && typeof XD\.outputLanguage === 'function' && SAFE && typeof SAFE\.isLoaded === 'function' && SAFE\.isLoaded\(\) && SAFE\.getConfig\(\)\.enabled\);/);
   assert.match(main, /function writingLanguageFor\(source, isReply\) \{\n\s+if \(!xcosWritingOn\(\)\) return null;/);
-  assert.match(main, /const outLang = copilotWritingLanguage\(cp\);\n[\s\S]{0,200}?const prompt = C\.buildDraftPrompt\(\{[\s\S]*?outputLang: outLang \? XD\.promptLanguage\(outLang, lang\) : null,\n[\s\S]{0,40}?\}\);/);
+  assert.match(main, /cp\.generatedLangPick = copilotLangPick\(cp\);\n\n\s+const outLang = copilotDraftLanguage\(cp\);\n[\s\S]{0,200}?const prompt = C\.buildDraftPrompt\(\{[\s\S]*?outputLang: outLang \? XD\.promptLanguage\(outLang, lang, \{ expertise: cp\.generatedExpertise !== false \}\) : null,\n[\s\S]{0,40}?\}\);/);
   assert.match(main, /followCommentLanguage: xcosWritingOn\(\),/);
   assert.match(main, /outputLang: opts\.lang === 'auto' \? copilotWritingLanguage\(cp\) : null,/);
-  assert.match(main, /if \(showCopilot\) ui\.copilot\.outLang = copilotOutLangView\(ui\.copilot\);/);
+  assert.match(main, /if \(showCopilot\) \{\n\s+ui\.copilot\.outLang = copilotOutLangView\(ui\.copilot\);/);
+  // 「语言」一行：只对这次面板有效（不保存）；粗鄙流不用它；缓存与生成时的选定一致
+  const langAct = main.slice(main.indexOf("act === 'copilot-lang'"), main.indexOf("act === 'copilot-lang'") + 600);
+  assert.match(langAct, /cacheCurrentCopilotDraft\(\);\n\s+ui\.copilot\.langPick = next;\n\s+tryRestoreCachedDraft\(\);\n\s+renderCopilotUi\(\);/);
+  assert.ok(!/saveSettings/.test(langAct.slice(0, langAct.indexOf('return;'))));
+  assert.match(main, /function copilotLangPick\(cp\) \{\n[^\n]*\n\s+if \(XC && cp\.templateId === XC\.STYLE_ID\) return null;/);
+  assert.match(main, /lang: cp\.generatedLangPick \|\| undefined,/);
+  assert.match(main, /lang: copilotLangPick\(cp\) \|\| undefined,/);
+  assert.equal((main.match(/cp\.generatedLangPick = null;/g) || []).length, 3, '粗鄙流两处 + 拆解进入写稿');
+  assert.equal((main.match(/langPick: null,\n\s+generatedLangPick: null,/g) || []).length, 3, '三处面板初始化');
   // 单条重写：buildDraftPrompt 读 sourceTweet / customPrompt
   const regen = main.slice(main.indexOf('async function regenerateOneReplyGuardCard'), main.indexOf('async function regenerateOneReplyGuardCard') + 2000);
   assert.match(regen, /sourceTweet: rgSource,/);

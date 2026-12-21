@@ -1043,7 +1043,11 @@
     const tpl = String(o.templateId || '').trim().toLowerCase();
     const idea = normalizeIdea(o.idea);
     const topic = normalizeTopic(o.topic);
-    return topic ? `${mode}|${vh}|${tpl}|${idea}|t:${topic}` : `${mode}|${vh}|${tpl}|${idea}`;
+    const key = topic ? `${mode}|${vh}|${tpl}|${idea}|t:${topic}` : `${mode}|${vh}|${tpl}|${idea}`;
+    /* X Creator OS：关了「专业视角」、在「语言」一行选了语言时生成的草稿单独缓存（默认或不传时键与上游相同） */
+    const withEx = o.expertise === false ? `${key}|x:off` : key;
+    const lang = String(o.lang || '').trim();
+    return lang && lang !== 'auto' ? `${withEx}|l:${lang}` : withEx;
   }
 
   function recordAdoptedDraft(acct, meta, now) {

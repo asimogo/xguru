@@ -3,7 +3,7 @@
  *
  * 状态放在 ui.copilot（mode === 'sequel'）的 sequel 字段里，画面由 growth-view.js 渲染、main.js 的写稿面板外壳承载。
  * 与 main.js 只经 host 交互（XP.sequelHost）：
- *   getHandle / getAcct / getUi / render / lang / callAi(prompt, opts) / outputLang(source) / fill(text)
+ *   getHandle / getAcct / getUi / render / lang / callAi(prompt, opts) / outputLang(source, opts) / expertise() / fill(text)
  * 存储只经后台：sendOp(handle, op) → xcos:growth-op（串行写入），loadState(handle) 只读。
  *
  * 不变量：
@@ -178,7 +178,10 @@
       sq.confirmChildId = '';
       sq.changeNote = '';
       const c = cp();
-      if (c) c.source = sourceFor(sq);
+      if (c) {
+        c.source = sourceFor(sq);
+        c.expertise = null; // 换了原帖：「专业视角」回到默认（跟随这条原帖的初筛）
+      }
     }
 
     function loadDraft(sq, d) {
@@ -297,7 +300,9 @@
       setNote(sq, '');
       render();
       const parentText = sq.parentText || sq.parentTextInput;
-      const outLang = typeof h.outputLang === 'function' ? h.outputLang({ id: sq.parentId, text: parentText }) : null;
+      /* 「专业视角」开关（main.js，默认跟随原帖的初筛）：false 时不发送身份背景、赛道与目标受众；null 为没有开关，照旧 */
+      const ex = typeof h.expertise === 'function' ? h.expertise() : null;
+      const outLang = typeof h.outputLang === 'function' ? h.outputLang({ id: sq.parentId, text: parentText }, { expertise: ex !== false }) : null;
       const prompt = g().buildSequelPrompt({
         parentText,
         parentKind: sq.parentKind,
@@ -310,7 +315,7 @@
       });
       let res;
       try {
-        res = typeof h.callAi === 'function' ? await h.callAi(prompt, { timeoutMs: 45000, xcosKind: 'sequel' }) : null;
+        res = typeof h.callAi === 'function' ? await h.callAi(prompt, { timeoutMs: 45000, xcosKind: 'sequel', xcosExpertise: ex === false ? false : undefined }) : null;
       } catch (e) {
         res = { ok: false, error: (e && e.message) || '' };
       }

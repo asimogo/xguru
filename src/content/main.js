@@ -9,7 +9,7 @@
   if (window.__xguruMain) return;
   window.__xguruMain = true;
 
-  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, xcosDraft: XD, xcosCoarse: XC } = window.XP;
+  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR } = window.XP;
 
   /* X Creator OS：插件不通过内部接口代发任何内容（与 net-tap.js 的 ALLOW_API_POSTING 一致） */
   const API_POSTING_ENABLED = false;
@@ -57,9 +57,14 @@
     render: () => renderCopilotUi(),
     lang: () => V.resolveLang(settings && settings.lang),
     callAi: (prompt, o) => callCopilotAi(prompt, o),
-    outputLang: (source) => {
+    outputLang: (source, o) => {
       const out = writingLanguageFor(source, false);
-      return out ? XD.promptLanguage(out, V.resolveLang(settings && settings.lang)) : null;
+      return out ? XD.promptLanguage(out, V.resolveLang(settings && settings.lang), o) : null;
+    },
+    /* 续写面板的「专业视角」开关（与写稿面板相同，默认跟随原帖的初筛）：true / false；没有开关时为 null */
+    expertise: () => {
+      const v = ui.copilot && ui.copilot.mode === 'sequel' ? copilotExpertise(ui.copilot) : null;
+      return v ? v.on : null;
     },
     fill: (text) => (window.XP.share && typeof window.XP.share.fillComposerText === 'function'
       ? window.XP.share.fillComposerText(text, { autoPublish: false })
@@ -109,6 +114,7 @@
       idea: opts.idea || '',
       replyTargetEl: target ? target.tweetContainer : null,
       noContextFetch: true,
+      startFresh: Boolean(opts.templateId),
     });
     return true;
   }
@@ -214,6 +220,10 @@
       generatedIdea: '',
       topic: '',
       generatedTopic: '',
+      expertise: null,
+      generatedExpertise: null,
+      langPick: null,
+      generatedLangPick: null,
       loading: false,
       text: '',
       drafts: [],
@@ -445,6 +455,7 @@
     await syncProfileMeta();
     watchAnalyticsPaywall();
     maybeFetchArticleTitles();
+    await loadSavedDrafts(h);
     render();
     setTimeout(checkAutoSync, 3000);
     scheduleTopFormulaCheck(800);
@@ -1313,6 +1324,15 @@
     const initIdea = o.idea != null
       ? (typeof C.normalizeIdea === 'function' ? C.normalizeIdea(o.idea) : String(o.idea || '').replace(/\r\n?/g, '\n').trim())
       : '';
+    /* X Creator OS：这条推文有没发布的草稿、又没有指定新的思路或写法时，直接接回那份 */
+    if (draftSavePending) saveDraftNow(draftSavePending); // 刚改完就换了一条：先写完，接回的才是最新内容
+    if (!o.restoring && !o.startFresh && !freeWrite && !o.fromBreakdown && !initIdea && !initTopic && draftsOn()) {
+      const saved = DR.findForSource([...savedDrafts.values()], srcObj.id, mode);
+      if (saved) {
+        restoreSavedDraft(saved, Object.assign({}, o, { source: srcObj }));
+        return;
+      }
+    }
     ui.copilot = {
       open: true,
       mode,
@@ -1339,6 +1359,10 @@
       generatedIdea: '',
       topic: initTopic,
       generatedTopic: '',
+      expertise: null,
+      generatedExpertise: null,
+      langPick: null,
+      generatedLangPick: null,
       loading: false,
       text: '',
       drafts: [],
@@ -1360,15 +1384,16 @@
     if (!isPanelAllowed() || !handle || !acct || !settings) {
       renderCopilotPortal();
     }
-    if (mode === 'reply' && srcObj.id) {
+    if (mode === 'reply' && srcObj.id && !o.restoring) {
       ui.copilot.contextPromise = ensureReplyThreadContext(ui.copilot);
     }
-    if (freeWrite && voiceHandle && B) {
+    if (freeWrite && voiceHandle && B && !o.restoring) {
       const bm = B.findBenchmark(acct, voiceHandle);
       if (bm && (!Array.isArray(bm.posts) || !bm.posts.length || !B.isCacheFresh(bm, Date.now())) && !isRateLimited()) {
         fetchBenchmarkOne(bm.handle);
       }
     }
+    if (o.restoring) return;
     if ((freeWrite || o.fromBreakdown) && typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => focusTopicInputAtEnd());
     }
@@ -1411,6 +1436,10 @@
       generatedIdea: '',
       topic: '',
       generatedTopic: '',
+      expertise: null,
+      generatedExpertise: null,
+      langPick: null,
+      generatedLangPick: null,
       loading: !cached && !waitForStart,
       awaitStart: waitForStart,
       text: '',
@@ -1643,12 +1672,55 @@
     return writingLanguageFor(copilotLangSource(cp), isCopilotReply(cp));
   }
 
-  /** 面板上显示的输出语言；粗鄙流选了繁体 / 简体时由选项本身显示，这里不再重复 */
+  /** 写稿面板「语言」一行选定的语言（只对这次面板有效，不保存）；粗鄙流有自己的语言选项，不用它。null 为默认（跟随原推） */
+  function copilotLangPick(cp) {
+    if (!cp || !XD || typeof XD.normalizeLangPick !== 'function') return null;
+    if (XC && cp.templateId === XC.STYLE_ID) return null;
+    return xcosWritingOn() ? XD.normalizeLangPick(cp.langPick) : null;
+  }
+
+  /** 常规写稿的输出语言：默认按 copilotWritingLanguage，面板上选了语言时以选定为准 */
+  function copilotDraftLanguage(cp) {
+    const auto = copilotWritingLanguage(cp);
+    const pick = copilotLangPick(cp);
+    return auto && pick && typeof XD.applyLangPick === 'function' ? XD.applyLangPick(auto, pick) : auto;
+  }
+
+  /** 面板「语言」一行（xcos-draft.js outputLanguageChoices）；粗鄙流只用其中默认项的文字，显示在自己的「跟随原推」上 */
   function copilotOutLangView(cp) {
-    if (!cp || !XD || typeof XD.outputLanguageLabel !== 'function') return null;
-    if (XC && cp.templateId === XC.STYLE_ID && cp.coarse && cp.coarse.opts && cp.coarse.opts.lang !== 'auto') return null;
-    const out = copilotWritingLanguage(cp);
-    return out ? XD.outputLanguageLabel(out, V.resolveLang(settings && settings.lang)) : null;
+    if (!cp || !XD || typeof XD.outputLanguageChoices !== 'function') return null;
+    const auto = copilotWritingLanguage(cp);
+    return auto ? XD.outputLanguageChoices(auto, copilotLangPick(cp), V.resolveLang(settings && settings.lang)) : null;
+  }
+
+  /* ---------- X Creator OS · 写稿面板「专业视角」开关：开时带入账号的身份背景与赛道，关时不发送；默认跟随推文旁的初筛 ---------- */
+
+  /**
+   * 面板上的开关（xcos-draft.js expertiseView）；只在经 X Creator OS 引擎写稿、已配置战略时显示（上游引擎的提示词不带账号战略），
+   * 粗鄙流本来就不带入账号的个人特征，也不显示。返回 null 表示没有开关，生成时照旧。
+   */
+  function copilotExpertise(cp) {
+    if (!cp || !XD || typeof XD.expertiseView !== 'function') return null;
+    if (XC && cp.templateId === XC.STYLE_ID) return null;
+    const eng = XD.currentEngine(settings, SAFE);
+    if (!eng || eng.id !== 'xcos') return null;
+    /* 从爆款拆解进入写稿：选题由创作者自己填，爆款推文只作结构参考，默认与自由写作一样打开 */
+    const ownTopic = !isCopilotReply(cp) && Boolean(cp.fromBreakdown) && !cp.freeWrite;
+    const def = ownTopic ? xcosCall('expertiseDefault', null, { topic: true }) : xcosCall('expertiseDefault', copilotLangSource(cp));
+    return def ? XD.expertiseView(def, cp.expertise, V.resolveLang(settings && settings.lang)) : null;
+  }
+
+  /**
+   * 评论区巡检：这条评论是否带入「专业视角」——原帖与评论任一命中账号赛道（与推文旁的初筛相同的本地关键词匹配）就带入。
+   * 只在经 X Creator OS 引擎时判断（上游引擎的提示词不带账号战略）；返回 null 表示不判断，照旧。
+   */
+  function rgExpertiseFor(c) {
+    if (!c || !XD) return null;
+    const eng = XD.currentEngine(settings, SAFE);
+    if (!eng || eng.id !== 'xcos') return null;
+    const text = [c.parentText, c.text || c.translatedText].map((x) => String(x || '').trim()).filter(Boolean).join('\n');
+    const def = xcosCall('expertiseDefault', { id: '', text });
+    return def ? Boolean(def.on) : null;
   }
 
   /* ---------- X Creator OS · 写稿方向推荐：每个方向一句「适合什么情况」，推荐一条并附理由；只是建议，不预测流量 ---------- */
@@ -1691,11 +1763,11 @@
     }
   }
 
-  function cacheCurrentCopilotDraft() {
-    const cp = ui.copilot;
-    if (!cp || !C || !cp.generatedTemplateId) return;
+  function cacheCurrentCopilotDraft(target) {
+    const cp = target || ui.copilot;
+    if (!cp || !C || !cp.generatedTemplateId) return '';
     const list = Array.isArray(cp.drafts) ? cp.drafts : [];
-    if (!list.length) return;
+    if (!list.length) return '';
     const isReplyMode = cp.mode === 'reply' || Boolean(cp.source && cp.source.isReply);
     const key = C.buildDraftCacheKey({
       mode: isReplyMode ? 'reply' : 'post',
@@ -1703,6 +1775,8 @@
       templateId: cp.generatedTemplateId,
       idea: cp.generatedIdea || '',
       topic: cp.generatedTopic || '',
+      expertise: cp.generatedExpertise === false ? false : undefined,
+      lang: cp.generatedLangPick || undefined,
     });
     if (!cp.draftCache || typeof cp.draftCache !== 'object') cp.draftCache = {};
     cp.draftCache[key] = {
@@ -1716,24 +1790,35 @@
       generatedVoiceHandle: cp.generatedVoiceHandle || '',
       generatedIdea: cp.generatedIdea || '',
       generatedTopic: cp.generatedTopic || '',
+      generatedExpertise: typeof cp.generatedExpertise === 'boolean' ? cp.generatedExpertise : null,
+      generatedLangPick: cp.generatedLangPick || null,
       coarseResult: XC && cp.generatedTemplateId === XC.STYLE_ID && cp.coarse ? cp.coarse.result : null,
       coarseGenKey: XC && cp.generatedTemplateId === XC.STYLE_ID && cp.coarse ? cp.coarse.genKey : '',
     };
+    return key;
   }
 
   function tryRestoreCachedDraft() {
     const cp = ui.copilot;
     if (!cp || !C || !cp.draftCache) return false;
     const isReplyMode = cp.mode === 'reply' || Boolean(cp.source && cp.source.isReply);
+    const exp = copilotExpertise(cp);
     const key = C.buildDraftCacheKey({
       mode: isReplyMode ? 'reply' : 'post',
       voiceHandle: cp.voiceHandle || '',
       templateId: cp.templateId,
       idea: cp.idea || '',
       topic: cp.topic || '',
+      expertise: exp && !exp.on ? false : undefined,
+      lang: copilotLangPick(cp) || undefined,
     });
     const hit = cp.draftCache[key];
     if (!hit || !Array.isArray(hit.drafts) || !hit.drafts.length) return false;
+    applyCachedDraft(cp, hit);
+    return true;
+  }
+
+  function applyCachedDraft(cp, hit) {
     cp.drafts = hit.drafts.slice();
     cp.angles = Array.isArray(hit.angles) ? hit.angles.slice() : [];
     cp.draftIdx = Math.max(0, Math.min(hit.drafts.length - 1, Number(hit.draftIdx) || 0));
@@ -1744,6 +1829,8 @@
     cp.generatedVoiceHandle = hit.generatedVoiceHandle || '';
     cp.generatedIdea = hit.generatedIdea || '';
     cp.generatedTopic = hit.generatedTopic || '';
+    cp.generatedExpertise = typeof hit.generatedExpertise === 'boolean' ? hit.generatedExpertise : null;
+    cp.generatedLangPick = hit.generatedLangPick || null;
     cp.error = '';
     cp.needWarmup = false;
     cp.userEdited = false;
@@ -1751,8 +1838,182 @@
       cp.coarse.result = hit.coarseResult || null;
       cp.coarse.genKey = hit.coarseGenKey || '';
     }
-    return true;
   }
+
+  /* ---------- X Creator OS · 草稿自动保存（xcos-drafts.js）：生成好与修改后存到本机，刷新、换页或关掉面板后可以接回 ---------- */
+
+  const draftStore = DR ? DR.createStore(chrome.storage.local) : null;
+  /** 当前账号保存着的草稿：id → 条目 */
+  const savedDrafts = new Map();
+  let draftSaveTimer = 0;
+  let draftSavePending = null;
+
+  function draftsOn() {
+    return Boolean(draftStore && xcosWritingOn());
+  }
+
+  function syncSavedDraftsView() {
+    ui.savedDrafts = DR.sortEntries([...savedDrafts.values()]).map(DR.describe);
+  }
+
+  /** 改动后稍等再写；换到另一份稿时先写完上一份 */
+  function scheduleDraftSave(target) {
+    const cp = target || ui.copilot;
+    if (!cp || !draftsOn()) return;
+    if (draftSavePending && draftSavePending !== cp) saveDraftNow(draftSavePending);
+    draftSavePending = cp;
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = setTimeout(() => saveDraftNow(cp), 600);
+  }
+
+  /** 写入一份草稿。leaving：正在离开页面，面板还开着时记下来，刷新后自动接回 */
+  function saveDraftNow(target, leaving) {
+    const cp = target || ui.copilot;
+    if (draftSavePending === cp) {
+      clearTimeout(draftSaveTimer);
+      draftSavePending = null;
+    }
+    const owner = cp && (cp.savedHandle || handle);
+    if (!owner || cp.draftClosed || !draftsOn()) return;
+    const now = Date.now();
+    let entry = null;
+    if (DR.isSavable(cp)) entry = DR.buildEntry(cp, cacheCurrentCopilotDraft(cp), { id: cp.savedId || DR.newId(now), handle: owner, now });
+    else if (leaving && cp.savedEntry) entry = Object.assign({}, cp.savedEntry); // 正在重新生成：保留上一次写好的
+    if (!entry) return;
+    const reopen = Boolean(leaving && cp.open && !cp.filledAt);
+    const sig = DR.signature(entry);
+    const same = sig === cp.savedSig;
+    if (same && !reopen && !(cp.savedEntry && cp.savedEntry.leftAt)) return;
+    if (same && cp.savedEntry) entry.updatedAt = cp.savedEntry.updatedAt;
+    entry.leftAt = reopen ? now : 0;
+    entry.page = reopen ? location.pathname : '';
+    const prevState = cp.saveState;
+    Object.assign(cp, { savedId: entry.id, savedHandle: owner, savedCreatedAt: entry.createdAt, savedSig: sig, savedEntry: entry });
+    if (DR.handleKey(handle) === entry.handle) {
+      savedDrafts.set(entry.id, entry);
+      const extra = DR.overflow([...savedDrafts.values()]);
+      extra.forEach((e) => savedDrafts.delete(e.id));
+      syncSavedDraftsView();
+      if (extra.length) draftStoreRun(() => draftStore.remove(entry.handle, extra.map((e) => e.id)));
+    }
+    draftStoreRun(() => draftStore.save(entry)).then((ok) => {
+      cp.saveState = ok ? 'ok' : 'err';
+      if (!ok) cp.savedSig = ''; // 下次改动或离开时再试
+      if (cp.saveState !== prevState && ui.copilot === cp && cp.open) renderCopilotUi();
+    });
+  }
+
+  /** 扩展更新后旧页面与扩展断开，或存储已满时写不进去：返回 false，面板上提示 */
+  function draftStoreRun(fn) {
+    return Promise.resolve().then(fn).then(() => true, (e) => {
+      logEvent('warn', 'draft.store_error', { message: String((e && e.message) || e).slice(0, 120) });
+      return false;
+    });
+  }
+
+  async function loadSavedDrafts(h) {
+    savedDrafts.clear();
+    ui.savedDrafts = [];
+    // 换了账号：上一个账号接回的草稿不留在这个账号的页面上
+    if (ui.copilot && ui.copilot.open && ui.copilot.savedHandle && DR && DR.handleKey(ui.copilot.savedHandle) !== DR.handleKey(h)) ui.copilot.open = false;
+    if (!draftStore) return;
+    try {
+      if (SAFE && typeof SAFE.load === 'function') await SAFE.load();
+      const list = await draftStore.list(h, Date.now());
+      if (handle !== h) return;
+      list.forEach((e) => savedDrafts.set(e.id, e));
+    } catch (e) {
+      logEvent('warn', 'draft.load_error', { message: String((e && e.message) || e).slice(0, 120) });
+      return;
+    }
+    syncSavedDraftsView();
+    if (!draftsOn() || (ui.copilot && ui.copilot.open)) return;
+    const back = DR.findReopen([...savedDrafts.values()], location.pathname, Date.now());
+    if (back) restoreSavedDraft(back);
+  }
+
+  /** 把保存的草稿接回面板：不调用模型、不发请求。o.source：同一条推文刚从页面上读到的素材 */
+  function restoreSavedDraft(entry, o) {
+    const opt = o || {};
+    openCopilotForSource(opt.source || entry.source, entry.templateId, {
+      mode: entry.mode,
+      freeWrite: entry.freeWrite,
+      fromBreakdown: entry.fromBreakdown,
+      voiceHandle: entry.voiceHandle,
+      replyTargetEl: opt.replyTargetEl || null,
+      inlineComposerEl: opt.inlineComposerEl || null,
+      noContextFetch: true,
+      restoring: true,
+    });
+    const cp = ui.copilot;
+    Object.assign(cp, {
+      templateId: entry.templateId,
+      idea: entry.idea,
+      topic: entry.topic,
+      expertise: entry.expertise,
+      langPick: entry.langPick,
+      draftCache: Object.assign({}, entry.versions),
+      savedId: entry.id,
+      savedHandle: entry.handle,
+      savedCreatedAt: entry.createdAt,
+      savedEntry: entry,
+      savedSig: DR.signature(entry),
+      saveState: 'ok',
+      filledAt: entry.filledAt,
+      restoredAt: entry.updatedAt,
+    });
+    applyCachedDraft(cp, entry.versions[entry.current]);
+    if (XC && cp.coarse) {
+      cp.coarse.opts = XC.normalizeOptions(entry.coarseOpts);
+      if (cp.generatedTemplateId === XC.STYLE_ID) cp.coarse.resultFor = coarseInputKey(cp);
+    }
+    if (entry.leftAt) saveDraftNow(cp); // 清掉「离开时开着」的标记
+    renderCopilotUi();
+  }
+
+  /** 其他标签页存了或删了草稿：更新列表 */
+  function onDraftStorageChange(changes, keys) {
+    const h = DR.handleKey(handle);
+    for (const k of keys) {
+      const id = k.slice(k.lastIndexOf(':') + 1);
+      if (!h || DR.entryKey(h, id) !== k) continue;
+      const e = DR.normalizeEntry(changes[k].newValue, Date.now());
+      if (e) savedDrafts.set(id, e);
+      else savedDrafts.delete(id);
+    }
+    syncSavedDraftsView();
+    if (ui.copilot && ui.copilot.open && !ui.copilot.generatedTemplateId) renderCopilotUi();
+  }
+
+  /** 新生成的稿：不再是「已恢复」或「已填入」的那份，立即存 */
+  function onDraftGenerated(cp) {
+    cp.restoredAt = 0;
+    cp.filledAt = 0;
+    cp.draftClosed = false;
+    saveDraftNow(cp);
+  }
+
+  function forgetSavedDraft(id) {
+    const cp = ui.copilot;
+    if (cp && cp.savedId === id) {
+      // 面板里正是这一份：之后的定时保存与离开页面时的保存都不能把它写回去；再修改或重新生成时另存一份
+      if (draftSavePending === cp) {
+        clearTimeout(draftSaveTimer);
+        draftSavePending = null;
+      }
+      Object.assign(cp, { draftClosed: true, savedId: '', savedHandle: '', savedCreatedAt: 0, savedSig: '', savedEntry: null, saveState: '' });
+    }
+    const e = savedDrafts.get(id);
+    if (!e) return;
+    savedDrafts.delete(id);
+    syncSavedDraftsView();
+    draftStoreRun(() => draftStore.remove(e.handle, id));
+  }
+
+  window.addEventListener('pagehide', () => {
+    if (draftSavePending && draftSavePending !== ui.copilot) saveDraftNow(draftSavePending);
+    saveDraftNow(ui.copilot, true);
+  });
 
   /* ---------- X Creator OS · 粗鄙流（docs/COARSE_SATIRE_SPEC.md）：只经 X Creator OS 的 AI 设置，用户点击后才生成 ---------- */
 
@@ -1805,6 +2066,8 @@
     if (toCoarse && co.result && co.resultFor === coarseInputKey(cp) && !XC.draftsFromResult(co.result).drafts.length) {
       applyCoarseResult(cp, co.result);
       cp.generatedTemplateId = XC.STYLE_ID;
+      cp.generatedExpertise = null; // 粗鄙流没有「专业视角」开关
+      cp.generatedLangPick = null; // 粗鄙流用自己的语言选项
       cp.generatedIdea = typeof C.normalizeIdea === 'function' ? C.normalizeIdea(cp.idea) : String(cp.idea || '').trim();
       cp.generatedTopic = typeof C.normalizeTopic === 'function' ? C.normalizeTopic(cp.topic) : String(cp.topic || '').trim();
       cp.generatedVoiceHandle = String(cp.voiceHandle || '').replace(/^@+/, '').trim();
@@ -1883,6 +2146,8 @@
       if (!ui.copilot || ui.copilot.reqId !== reqId) return;
     }
     cp.generatedTemplateId = XC.STYLE_ID;
+    cp.generatedExpertise = null; // 粗鄙流没有「专业视角」开关，缓存键不带它
+    cp.generatedLangPick = null; // 粗鄙流用自己的语言选项（opts.lang），不用面板「语言」一行
     cp.generatedVoiceHandle = String(cp.voiceHandle || '').replace(/^@+/, '').trim();
     cp.generatedIdea = ideaClean;
     cp.generatedTopic = topicClean;
@@ -1945,6 +2210,7 @@
       applyCoarseResult(cp, res.result);
       if (cp.drafts.length) {
         cacheCurrentCopilotDraft();
+        onDraftGenerated(cp);
       } else if (cp.draftCache && typeof cp.draftCache === 'object') {
         // 最新结果没有正文（分析角度）：删掉同一输入下较早的草稿缓存，切回粗鄙流时显示最新结果
         delete cp.draftCache[C.buildDraftCacheKey({
@@ -2466,8 +2732,13 @@
     cp.generatedVoiceHandle = activeVoice;
     cp.generatedIdea = ideaClean;
     cp.generatedTopic = topicClean;
+    /* 「专业视角」开关：没有开关（上游引擎、未配置战略）时为 null，照旧 */
+    const expView = copilotExpertise(cp);
+    cp.generatedExpertise = expView ? expView.on : null;
+    /* 面板「语言」一行：选了语言时以选定为准，默认跟随原推 */
+    cp.generatedLangPick = copilotLangPick(cp);
 
-    const outLang = copilotWritingLanguage(cp);
+    const outLang = copilotDraftLanguage(cp);
     /* X Creator OS 开启时：每个方向附「适合什么情况」，并推荐一条（关闭时与上游相同，不要求、不显示） */
     const recOn = xcosWritingOn();
     const prompt = C.buildDraftPrompt({
@@ -2482,11 +2753,12 @@
       idea: ideaClean,
       topic: topicClean,
       customPrompt: (settings && settings.copilotPersona) || '',
-      outputLang: outLang ? XD.promptLanguage(outLang, lang) : null,
+      outputLang: outLang ? XD.promptLanguage(outLang, lang, { expertise: cp.generatedExpertise !== false }) : null,
       recommend: recOn,
     });
 
     const res = await callCopilotAi(prompt, {
+      xcosExpertise: cp.generatedExpertise === false ? false : undefined,
       timeoutMs: 45000,
       onProgress: (partialText) => {
         if (!ui.copilot || ui.copilot.reqId !== reqId || ui.copilot.userEdited || !C) return;
@@ -2524,6 +2796,7 @@
         if (!ui.copilot.userEdited) ui.copilot.text = parsed.drafts[keepIdx] || parsed.drafts[0];
         applyCopilotPick(ui.copilot);
         cacheCurrentCopilotDraft();
+        onDraftGenerated(ui.copilot);
       }
     }
     renderCopilotUi();
@@ -3476,7 +3749,8 @@
         const pickEl = c.querySelector('.cp-dc-pick');
         if (pickEl) pickEl.textContent = on ? V.L('✓ 已选中', '✓ Selected') : V.L('点击选中', 'Select');
       });
-      bubble.querySelectorAll('.cp-dot').forEach((d, i) => {
+      /* 圆点（上游）与 X Creator OS 的方向分页 */
+      bubble.querySelectorAll('.cp-dot, .cp-angle-tab').forEach((d, i) => {
         const on = i === targetIdx;
         d.classList.toggle('on', on);
         d.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -3486,12 +3760,17 @@
       if (scrollCard && cards[targetIdx] && typeof cards[targetIdx].scrollIntoView === 'function') {
         const car = cards[targetIdx].parentElement;
         const isStack = Boolean(car && car.classList && car.classList.contains('stack'));
-        if (!isStack) {
+        /* 方向分页（X Creator OS）：卡片就在分页下方原地切换，不滚动 */
+        const isTabbed = Boolean(car && car.classList && car.classList.contains('tabbed'));
+        if (isTabbed) {
+          /* 不滚动 */
+        } else if (!isStack) {
           cards[targetIdx].scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
         } else if (car.scrollHeight > car.clientHeight) {
           cards[targetIdx].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
       }
+      scheduleDraftSave();
       if (scope === copilotShadow && V.renderCopilotParts && acct && settings) {
         const nextParts = V.renderCopilotParts(V.buildModel(acct, settings, Date.now()), ui);
         if (nextParts) copilotLastMain = nextParts.mainHtml;
@@ -3513,6 +3792,9 @@
       if (ui.copilot.draftIdx !== idx) selectCopilotDraft(rootShadow, idx, false);
       ui.copilot.text = t.value;
       ui.copilot.userEdited = true;
+      ui.copilot.filledAt = 0;
+      ui.copilot.draftClosed = false;
+      scheduleDraftSave();
       const fillBtn = rootShadow.querySelector('[data-act="copilot-fill"]');
       if (fillBtn) fillBtn.disabled = !t.value.trim() || ui.copilot.loading;
     } else if (t.classList.contains('cp-topic-inp')) {
@@ -3828,7 +4110,10 @@
     if (!cw) return;
     cw.className = 'wrap cp-portal-wrap' + (isDark() ? ' dark' : '');
     const m = model || V.buildModel(acct || S.emptyAccount(handle || 'me'), settings || S.DEFAULT_SETTINGS, Date.now());
-    if (showCopilot) ui.copilot.outLang = copilotOutLangView(ui.copilot);
+    if (showCopilot) {
+      ui.copilot.outLang = copilotOutLangView(ui.copilot);
+      ui.copilot.expertiseView = copilotExpertise(ui.copilot);
+    }
     if (showRgPeek) {
       const html = V.renderReplyGuardPeek ? V.renderReplyGuardPeek(m, ui) : '';
       if (!html) {
@@ -4381,16 +4666,21 @@
         ui.replyGuard.voiceSyncing = false;
         if (seq !== rgScanSeq) return;
       }
+      /* 「专业视角」按每条评论自动标注；整批都没命中时只发内容原则（false），有的命中有的没命中时照常发战略（'mixed'） */
+      const exFlags = verified.map(rgExpertiseFor);
+      const exLabeled = exFlags.every((f) => typeof f === 'boolean');
+      const exMode = !exLabeled ? undefined : (exFlags.every((f) => !f) ? false : (exFlags.some((f) => !f) ? 'mixed' : undefined));
       const prompt = RG.buildBatchReplyPrompt({
-        candidates: verified,
+        candidates: exLabeled ? verified.map((c, i) => Object.assign({}, c, { expertise: exFlags[i] })) : verified,
         dna: C.extractDna(acct.posts || [], Date.now()),
         voice: voicePayload,
         persona: settings.copilotPersona || '',
         myHandle: handle,
         lang,
         followCommentLanguage: xcosWritingOn(),
+        expertiseLabels: exLabeled,
       });
-      const aiRes = await callCopilotAi(prompt, { xcosKind: 'replyGuard', timeoutMs: 55000 });
+      const aiRes = await callCopilotAi(prompt, { xcosKind: 'replyGuard', xcosExpertise: exMode, timeoutMs: 55000 });
       if (seq !== rgScanSeq) return;
 
       if (!aiRes || !aiRes.ok || !aiRes.text) {
@@ -4467,6 +4757,8 @@
       threadContext: target.parentText ? [{ authorHandle: handle, text: target.parentText }] : [],
     });
     const outLang = writingLanguageFor(rgSource, true);
+    /* 与批量巡检相同：原帖与评论都没命中账号赛道时不带入专业视角 */
+    const rgEx = rgExpertiseFor(target);
     const prompt = C.buildDraftPrompt({
       sourceTweet: rgSource,
       templateId: (settings && settings.copilotReplyTemplate) || 'witty',
@@ -4475,9 +4767,9 @@
       voice: voicePayload,
       customPrompt: settings.copilotPersona || '',
       lang,
-      outputLang: outLang ? XD.promptLanguage(outLang, lang) : null,
+      outputLang: outLang ? XD.promptLanguage(outLang, lang, { expertise: rgEx !== false }) : null,
     });
-    const res = await callCopilotAi(prompt, { timeoutMs: 45000 });
+    const res = await callCopilotAi(prompt, { xcosExpertise: rgEx === false ? false : undefined, timeoutMs: 45000 });
     target.regenBusy = false;
     if (res && res.ok && res.text) {
       const parsed = C.parseDraftResponse(res.text);
@@ -5749,6 +6041,53 @@
       }
       renderCopilotUi();
       return;
+    } else if (act === 'copilot-drafts-toggle') {
+      if (!ui.copilot) return;
+      ui.copilot.draftsOpen = !ui.copilot.draftsOpen;
+      renderCopilotUi();
+      return;
+    } else if (act === 'copilot-draft-open') {
+      const saved = savedDrafts.get(String(v || ''));
+      if (saved) restoreSavedDraft(saved);
+      return;
+    } else if (act === 'copilot-draft-del') {
+      forgetSavedDraft(String(v || ''));
+      renderCopilotUi();
+      return;
+    } else if (act === 'copilot-draft-fresh') {
+      /* 「重新写」：同一条素材从头开始；原来那份仍在「未发布草稿」里 */
+      const old = ui.copilot;
+      if (!old || old.loading) return;
+      openCopilotForSource(old.source, old.templateId, {
+        mode: isCopilotReply(old) ? 'reply' : 'post',
+        freeWrite: old.freeWrite,
+        fromBreakdown: old.fromBreakdown,
+        voiceHandle: old.voiceHandle,
+        replyTargetEl: old.replyTargetEl,
+        inlineComposerEl: old.inlineComposerEl,
+        noContextFetch: old.noContextFetch,
+        startFresh: true,
+      });
+      return;
+    } else if (act === 'copilot-expertise') {
+      /* 「专业视角」开关：只对这次面板有效，不保存；已生成过时与换写法相同，提示重新生成（有对应缓存时直接恢复） */
+      const cur = ui.copilot ? copilotExpertise(ui.copilot) : null;
+      if (!cur) return;
+      cacheCurrentCopilotDraft();
+      ui.copilot.expertise = !cur.on;
+      tryRestoreCachedDraft();
+      renderCopilotUi();
+      return;
+    } else if (act === 'copilot-lang') {
+      /* 「语言」一行：只对这次面板有效，不保存；已生成过时提示重新生成（有对应缓存时直接恢复） */
+      if (!ui.copilot || !XD || typeof XD.normalizeLangPick !== 'function') return;
+      const next = XD.normalizeLangPick(v);
+      if (next === copilotLangPick(ui.copilot)) return;
+      cacheCurrentCopilotDraft();
+      ui.copilot.langPick = next;
+      tryRestoreCachedDraft();
+      renderCopilotUi();
+      return;
     } else if (act === 'copilot-start' || act === 'copilot-tpl-regen') {
       if (!ui.copilot) return;
       generateCopilotDraft(false);
@@ -5884,6 +6223,8 @@
       cp.generatedVoiceHandle = '';
       cp.generatedIdea = '';
       cp.generatedTopic = '';
+      cp.generatedExpertise = null;
+      cp.generatedLangPick = null;
       cp.topic = '';
       cp.idea = angleSeed.slice(0, maxIdea);
       cp.loading = false;
@@ -5919,6 +6260,9 @@
         if (bar) {
           bar.classList.toggle('open', nextOpen);
           bar.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+          // X Creator OS：有「专业视角」开关时，小精灵设定与开关同在一行
+          const row = bar.parentElement && bar.parentElement.classList.contains('cp-persona-row') ? bar.parentElement : null;
+          if (row) row.classList.toggle('open', nextOpen);
         }
         if (actEl) {
           actEl.textContent = nextOpen ? V.L('收起 ▴', 'Hide ▴') : (savedTrim ? V.L('编辑 ▾', 'Edit ▾') : V.L('配置 ▾', 'Set ▾'));
@@ -6001,6 +6345,14 @@
         : { ok: false };
       if (!ui.copilot) return;
       ui.copilot.publishing = false;
+      /* 草稿记录：已发布的删掉；只是填入的留着并标「已填入」（X 编辑器里的内容刷新后也会没），刷新后不自动弹出 */
+      if (r.published) {
+        ui.copilot.draftClosed = true;
+        forgetSavedDraft(ui.copilot.savedId);
+      } else if (r.ok || r.intent) {
+        ui.copilot.filledAt = Date.now();
+        saveDraftNow(ui.copilot);
+      }
       if (C && handle && acct && (r.ok || r.published)) {
         acct = await S.update(handle, (a) => {
           C.recordAdoptedDraft(a, {
@@ -6507,6 +6859,11 @@
   /* 其他标签页或本页写入存储后同步刷新 */
   chrome.storage.onChanged.addListener(async (changes, area) => {
     if (area !== 'local') return;
+    const draftKeys = DR ? Object.keys(changes).filter((k) => k.startsWith(DR.PREFIX)) : [];
+    if (draftKeys.length) {
+      onDraftStorageChange(changes, draftKeys);
+      if (draftKeys.length === Object.keys(changes).length) return;
+    }
     if (changes.settings) {
       settings = Object.assign({}, S.DEFAULT_SETTINGS, changes.settings.newValue || {});
       syncFeedWriteButtons();

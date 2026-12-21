@@ -3,6 +3,7 @@
  *  - xcos:strategy:<handle>  每个账号一份战略配置
  *  - xcos:data:<handle>      每个账号一份评估缓存与决策记录
  *  - xcos:growth:<handle>    每个账号一份续写记录（草稿与已确认的续篇关联；只由后台 xcos:growth-op 写入，见 growth.js）
+ *  - xcos:draft:<handle>:<id> 写稿面板自动保存的草稿（7 天；由 xcos-drafts.js 读写，本模块只负责清除）
  *  - xcos:usage              AI 网关当天调用计数（后台写入）
  *  - xcos:aiKey              API Key（只由设置页写入、后台读取；本模块的导出与清除默认不碰它）
  * 同一个 key 的写入串行排队，避免内容脚本多处并发更新互相覆盖。
@@ -14,10 +15,13 @@
   const isNode = typeof module !== 'undefined' && module.exports;
   const ST = isNode ? require('./strategy.js') : (root.XP && root.XP.strategy);
   const DL = isNode ? require('./decision-log.js') : (root.XP && root.XP.decisionLog);
+  /** 只有设置页导出备份时用到；页面里的内容脚本不加载它 */
+  const UP = () => (isNode ? require('./xcos-upstream.js') : root.XP.xcosUpstream);
 
   const STRATEGY_PREFIX = 'xcos:strategy:';
   const DATA_PREFIX = 'xcos:data:';
   const GROWTH_PREFIX = 'xcos:growth:';
+  const DRAFT_PREFIX = 'xcos:draft:';
   const USAGE_KEY = 'xcos:usage';
   const AI_KEY = 'xcos:aiKey';
   const CONFIG_KEY = 'xcos:config';
@@ -116,7 +120,10 @@
         });
     }
 
-    /** 本地备份：战略、各账号数据与续写记录、全局配置（不含 API Key、不含上游 XGuru 数据） */
+    /**
+     * 本地备份：战略、各账号数据与续写记录、全局配置，以及上游面板的设置、对标账号与黑名单（xcos-upstream.js）。
+     * 不含 API Key 与登录信息；不含自动保存的草稿（只留 7 天）和上游的统计数据（会重新同步）。
+     */
     async function exportBackup(now) {
       const all = (await area.get(null)) || {};
       const out = {
@@ -126,6 +133,7 @@
         strategies: [],
         data: {},
         growth: {},
+        upstream: UP().exportUpstream(all),
       };
       for (const key of Object.keys(all)) {
         if (key.startsWith(STRATEGY_PREFIX)) out.strategies.push(all[key]);
@@ -136,14 +144,14 @@
     }
 
     /**
-     * 清除 X Creator OS 数据。scope: 'data'（评估、决策与续写记录）| 'all'（再加战略与用量）。
+     * 清除 X Creator OS 数据。scope: 'data'（评估、决策、续写记录与自动保存的草稿）| 'all'（再加战略与用量）。
      * API Key 与全局配置只有 includeKey / includeConfig 为 true 时才清除。
      */
     async function clear(opts) {
       const o = opts || {};
       const all = (await area.get(null)) || {};
       const keys = Object.keys(all).filter((key) => {
-        if (key.startsWith(DATA_PREFIX) || key.startsWith(GROWTH_PREFIX)) return true;
+        if (key.startsWith(DATA_PREFIX) || key.startsWith(GROWTH_PREFIX) || key.startsWith(DRAFT_PREFIX)) return true;
         if (o.scope === 'all' && (key.startsWith(STRATEGY_PREFIX) || key === USAGE_KEY)) return true;
         if (o.includeKey && key === AI_KEY) return true;
         if (o.includeConfig && key === CONFIG_KEY) return true;
@@ -171,6 +179,7 @@
     STRATEGY_PREFIX,
     DATA_PREFIX,
     GROWTH_PREFIX,
+    DRAFT_PREFIX,
     USAGE_KEY,
     AI_KEY,
     CONFIG_KEY,

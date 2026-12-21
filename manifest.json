@@ -1,5 +1,6 @@
 {
   "manifest_version": 3,
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoSxY08p+XaXDvo0MR6C0Qltfuyon9aldWknti6ZUAVx2PGWlcclePZW6sRYXM71SuymUx1lRS6Zs6ZzgezcOZjm1zZsuIN5QVpwALb1kAh/YnzgSn/3oGRQq6yKx2T3BHblSv4g8KFBuO2d8lxCdjzn0kwBHZZWVxqihZH1Jmojyr7kcsMoG+hE1CvUJXaDuBeAgmLNHSxk5eVnW+lznY25ipdnCWRFXGMO4zQtqLeQ83DBRo3R+RWvHdCgbQnMhk9ajjGF5G+7iD6yoOv7GWkoerrtiQCYaRX+a+gClcmkKOw5zTuri1y6nqARRB/O0I9iaqpYbGZ7EB1kCm1fh6QIDAQAB",
   "name": "__MSG_extName__",
   "short_name": "__MSG_extShortName__",
   "version": "0.1.12",
@@ -107,6 +108,7 @@
         "src/core/xcos-store.js",
         "src/core/xcos-draft.js",
         "src/core/xcos-coarse.js",
+        "src/core/xcos-drafts.js",
         "src/core/growth.js",
         "src/core/xcos-velocity.js",
         "src/core/xcos-author.js",

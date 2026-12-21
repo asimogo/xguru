@@ -5,7 +5,8 @@
  *  - 导入时识别：账号包、全量备份（xcos.backup.v1）、旧版决策记录导出（xcos.data.export.v1）、战略导出。
  *  - 导入的文件一律当作不可信数据：逐条校验，类型或枚举不对的记录丢弃，链接只认 x.com / twitter.com。
  *  - 合并不删除本机已有的任何记录：决策按 ID 去重，评估缓存保留较新的，续写记录见 growth.mergeState。
- * 应用级设置（AI 模型、开关）只在全量备份里，恢复前列出会变化的项（configPlan）。
+ * 应用级设置（AI 模型、开关、上游面板设置）只在全量备份里，恢复前列出会变化的项（configPlan、xcos-upstream.settingsPlan）；
+ * 对标账号与黑名单也只在全量备份里，跟着各自的账号导入。
  */
 (function (root) {
   'use strict';
@@ -17,6 +18,7 @@
   const G = isNode ? require('./growth.js') : (root.XP && root.XP.growth);
   const XS = isNode ? require('./xcos-store.js') : (root.XP && root.XP.xcosStore);
   const Safety = isNode ? require('./safety.js') : (root.XP && root.XP.safety);
+  const UP = isNode ? require('./xcos-upstream.js') : (root.XP && root.XP.xcosUpstream);
 
   const ACCOUNT_FORMAT = 'xcos.account.v1';
   const MAX_ACCOUNTS = 50;
@@ -338,7 +340,7 @@
 
   /** 组装一个账号的导入项；strategyRaw / dataRaw / growthRaw 都可以为空 */
   function accountEntry(key, display, strategyRaw, dataRaw, growthRaw, errors, warnings) {
-    const entry = { key, display: display || key, strategy: null, data: null, growth: null, dropped: { evaluations: 0, decisions: 0, handled: 0, links: 0, drafts: 0 } };
+    const entry = { key, display: display || key, strategy: null, data: null, growth: null, upstream: null, dropped: { evaluations: 0, decisions: 0, handled: 0, links: 0, drafts: 0 } };
     if (strategyRaw) {
       const res = ST.validateStrategy(strategyRaw);
       if (!res.ok || !res.value) {
@@ -387,7 +389,7 @@
   }
 
   /**
-   * 解析导入文件。返回 { ok, kind, exportedAt, accounts, config, errors, warnings }；
+   * 解析导入文件。返回 { ok, kind, exportedAt, accounts, config, settings, errors, warnings }；
    * kind：account（账号包）| backup（全量备份）| data（旧版决策记录导出）| strategy（战略导出）。
    */
   function parseImport(text) {
@@ -409,6 +411,7 @@
     let kind = '';
     const accounts = [];
     let config = null;
+    let settings = null; // 上游面板设置
 
     if (plain(obj) && obj.format === ACCOUNT_FORMAT) {
       kind = 'account';
@@ -425,13 +428,20 @@
       }
       const dataMap = plain(obj.data) ? obj.data : {};
       const growthMap = plain(obj.growth) ? obj.growth : {};
-      const keys = new Set([...strategies.keys()]);
+      const up = UP ? UP.parseUpstream(obj.upstream) : null;
+      const upAccounts = up ? up.accounts : {};
+      settings = up && up.settings && Object.keys(up.settings).length ? up.settings : null;
+      const keys = new Set([...strategies.keys(), ...Object.keys(upAccounts)]);
       for (const k of Object.keys(dataMap).concat(Object.keys(growthMap))) {
         if (KEY_RE.test(k)) keys.add(k);
         else errors.push(`备份中有无效的账号名「${clip(k, 30)}」，已跳过`);
       }
       for (const k of [...keys].sort().slice(0, MAX_ACCOUNTS)) {
         accounts.push(accountEntry(k, k, strategies.get(k) || null, plain(dataMap[k]) ? dataMap[k] : null, plain(growthMap[k]) ? growthMap[k] : null, errors, warnings));
+        const own = Object.prototype.hasOwnProperty.call(upAccounts, k) ? upAccounts[k] : null;
+        const entry = accounts[accounts.length - 1];
+        entry.upstream = own;
+        if (own && entry.display === k) entry.display = own.account;
       }
       if (keys.size > MAX_ACCOUNTS) warnings.push(`账号超过 ${MAX_ACCOUNTS} 个，只读取前 ${MAX_ACCOUNTS} 个`);
       config = plain(obj.config) ? obj.config : null;
@@ -457,9 +467,9 @@
       warnings.push(...res.warnings);
     }
 
-    const usable = accounts.filter((a) => a.strategy || a.data || a.growth);
-    if (!usable.length && !config) errors.push('文件中没有可以导入的内容');
-    return { ok: usable.length > 0 || Boolean(config), kind, exportedAt, accounts: usable, config, errors, warnings };
+    const usable = accounts.filter((a) => a.strategy || a.data || a.growth || a.upstream);
+    if (!usable.length && !config && !settings) errors.push('文件中没有可以导入的内容');
+    return { ok: usable.length > 0 || Boolean(config || settings), kind, exportedAt, accounts: usable, config, settings, errors, warnings };
   }
 
   /** 导入项的条数（预览用） */
@@ -471,6 +481,8 @@
       decisions: e.data ? e.data.decisions.length : 0,
       links: e.growth ? Object.keys(e.growth.links).length : 0,
       drafts: e.growth ? Object.keys(e.growth.drafts).length : 0,
+      creators: e.upstream ? e.upstream.creators.length : 0,
+      blacklist: e.upstream ? e.upstream.blacklist.length : 0,
     };
   }
 

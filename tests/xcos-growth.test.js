@@ -424,7 +424,7 @@ test('后台：功能关闭时拒绝写入（清除除外），已有记录保�
   assert.deepEqual(area.data['xcos:growth:archasset'].drafts, {});
 });
 
-test('清除：本账号清除只动本账号；设置页「清除评估、决策与续写记录」清掉所有账号的续写记录；备份带上续写记录', async () => {
+test('清除：本账号清除只动本账号；设置页「清除评估、决策、续写与草稿」清掉所有账号的续写记录；备份带上续写记录', async () => {
   const a = post(0);
   const area = fakeArea({
     'acct:archasset': { handle: 'ArchAsset', posts: [a] },

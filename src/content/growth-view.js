@@ -258,9 +258,15 @@
           <button type="button" class="chip-xs" data-act="seq-ai-use" data-idx="${i}">${esc(L('用这版替换草稿', 'Use this version'))}</button>
         </div>`).join('')}</div>`
       : '';
+    /* X Creator OS：「专业视角」开关（x.expertise 为 main.js 算好的 expertiseView；没有时不显示），默认跟随原帖的初筛 */
+    const ex = x.expertise && typeof x.expertise.on === 'boolean' ? x.expertise : null;
+    const exHtml = ex && ex.label
+      ? `<div class="seq-expertise"><button type="button" class="cp-expertise${ex.on ? ' on' : ''}" data-act="copilot-expertise" data-xcos-expertise="${ex.on ? 'on' : 'off'}" aria-pressed="${ex.on ? 'true' : 'false'}" title="${esc(ex.title || '')}">${esc(ex.label)}</button></div>`
+      : '';
     const aiHtml = `<div class="seq-ai">
         <div class="seq-scope" data-seq-scope>${esc(scopeText(sq, x.lang))}</div>
-        ${x.engineNote('sequel', {})}
+        ${exHtml}
+        ${x.engineNote('sequel', ex ? { expertise: ex.on } : {})}
         ${ai.loading ? `<div class="seq-loading"><span class="cp-spin" aria-hidden="true"></span><span>${esc(L('正在请 AI 起草…', 'Asking AI…'))}</span></div>` : ''}
         ${ai.error ? `<div class="cp-err">${esc(ai.error)}</div>` : ''}
         ${aiCards}
@@ -374,7 +380,7 @@
     const cp = ui && ui.copilot;
     const sq = cp && cp.sequel;
     if (!cp || !cp.open || !sq) return null;
-    const x = helpers(h);
+    const x = Object.assign(helpers(h), { expertise: cp.expertiseView || null });
     const { L, esc } = x;
     const TITLES = {
       home: L('续篇', 'Follow-ups'),

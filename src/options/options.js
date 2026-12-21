@@ -15,6 +15,8 @@
   const DL = XP.decisionLog;
   const XS = XP.xcosStore;
   const Pack = XP.xcosPack;
+  const UP = XP.xcosUpstream;
+  const Upstream = XP.store; // 上游的存储：面板设置与账号数据
   const Plan = XP.chatgptPlan;
   const store = XS && typeof chrome !== 'undefined' && chrome.storage ? XS.createStore(chrome.storage.local) : null;
 
@@ -32,7 +34,8 @@
     chatgptModels: null, // { at, models: [{ id, name }] }，ChatGPT 账号可用的模型，只在本页内存中保留
     callbackUrl: '', // 手动粘贴的登录回调网址（只在本页内存中）
     logHandle: '',
-    importPreview: null, // 导入预览：{ kind, exportedAt, rows, plan, restoreConfig, errors, warnings, busy }
+    setupHint: '', // 'move'：换固定 ID 前先备份；'import'：本机还没有任何设置，可以从备份导入
+    importPreview: null, // 导入预览：{ kind, exportedAt, rows, plan, settingsPlan, restoreConfig, fresh, errors, warnings, busy }
   };
 
   /* ---------- DOM 工具 ---------- */
@@ -383,6 +386,52 @@
     }
   }
 
+  async function onBackup() {
+    const backup = await store.exportBackup();
+    download(`xcos-backup-${stamp()}.json`, JSON.stringify(backup, null, 2));
+    setStatus('已导出全量备份（不含 API Key 与登录信息）');
+  }
+
+  /**
+   * manifest 加了固定 key 之后，扩展 ID 会变化一次，新 ID 下没有原来的数据（旧数据留在旧 ID 下）。
+   * 文件已覆盖、还没重新加载时，这个页面已是新文件，但仍以旧 ID 运行、读得到旧数据：正好在这时提醒先备份。
+   * 判断方法：正在运行的 manifest 没有 key，而磁盘上的已经有了。
+   */
+  async function detectSetupHint() {
+    try {
+      if (!chrome.runtime.getManifest().key) {
+        const disk = await (await fetch(chrome.runtime.getURL('manifest.json'))).json();
+        return disk && disk.key ? 'move' : '';
+      }
+      const raw = await readRaw([XS.CONFIG_KEY, UP.SETTINGS_KEY]);
+      return !raw[XS.CONFIG_KEY] && UP.isPristine(raw[UP.SETTINGS_KEY]) && !state.strategies.length ? 'import' : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function setupHintBlock() {
+    if (state.setupHint === 'move') {
+      return h('section', { class: 'card', 'data-setup-hint': 'move' }, [
+        h('h2', { text: '先导出备份，再重新加载扩展' }),
+        h('p', { class: 'hint', text: '这个版本固定了扩展 ID，以后换文件夹加载也能保留设置。代价是 ID 要变化一次：重新加载后，新 ID 下的设置是空的，要用备份恢复。' }),
+        h('div', { class: 'desc', text: '1. 点下面的按钮，导出全量备份。未发布的草稿、API Key 与 ChatGPT 登录不在备份里，需要的草稿请先发布或复制。' }),
+        h('div', { class: 'desc', text: '2. 到 chrome://extensions，点这个扩展的「重新加载」。列表里会多出一个新的，旧的变为停用；先不要移除旧的。' }),
+        h('div', { class: 'desc', text: '3. 打开新扩展的设置页，导入刚才的备份，重新填写 API Key。确认都对了，再移除旧的那个。' }),
+        h('div', { class: 'btns' }, [h('button', { type: 'button', class: 'btn pri', text: '导出全量备份', onclick: onBackup })]),
+      ]);
+    }
+    // 导入结果只显示在这两页
+    if (state.setupHint === 'import' && !state.importPreview && !state.strategies.length && ['strategy', 'privacy'].includes(state.section)) {
+      return h('section', { class: 'card', 'data-setup-hint': 'import' }, [
+        h('h2', { text: '有以前的备份吗？' }),
+        h('p', { class: 'hint', text: '本机还没有任何设置。如果刚更新、重装或换了电脑，可以从全量备份一次恢复；第一次使用可以忽略。' }),
+        h('div', { class: 'btns' }, [h('button', { type: 'button', class: 'btn pri', text: '从备份导入', onclick: startImport })]),
+      ]);
+    }
+    return null;
+  }
+
   /** 选文件 → 校验 → 显示预览；确认前不写入任何数据 */
   async function startImport() {
     const text = await pickFile('application/json,.json', Pack.MAX_FILE_BYTES);
@@ -396,11 +445,12 @@
       return;
     }
     const keys = parsed.accounts.map((a) => a.key);
-    const raw = keys.length ? await readRaw(keys.flatMap((k) => [XS.DATA_PREFIX + k, XS.GROWTH_PREFIX + k])) : {};
+    const raw = await readRaw(keys.flatMap((k) => [XS.DATA_PREFIX + k, XS.GROWTH_PREFIX + k, UP.ACCT_PREFIX + k]).concat(UP.SETTINGS_KEY));
     const rows = parsed.accounts.map((entry) => {
       const local = state.strategies.find((x) => ST.handleKey(x.accountHandle) === entry.key) || null;
       const data = DL.normalizeData(raw[XS.DATA_PREFIX + entry.key], entry.key);
       const g = raw[XS.GROWTH_PREFIX + entry.key];
+      const acct = raw[UP.ACCT_PREFIX + entry.key];
       return {
         entry,
         include: true,
@@ -411,15 +461,20 @@
           decisions: data.decisions.length,
           evaluations: Object.keys(data.evaluations).length,
           links: g && g.links && typeof g.links === 'object' ? Object.keys(g.links).length : 0,
+          creators: acct && acct.benchmarks && Array.isArray(acct.benchmarks.list) ? acct.benchmarks.list.length : 0,
         },
       };
     });
+    /* 本机设置都还是默认值（刚安装）：恢复设置不会盖掉什么，默认勾选；否则由用户自己决定 */
+    const fresh = UP.isPristine(raw[UP.SETTINGS_KEY]) && JSON.stringify(Safety.normalizeConfig(state.config)) === JSON.stringify(Safety.normalizeConfig(null));
     state.importPreview = {
       kind: parsed.kind,
       exportedAt: parsed.exportedAt,
       rows,
       plan: parsed.config ? Pack.configPlan(state.config, parsed.config) : null,
-      restoreConfig: false,
+      settingsPlan: parsed.settings ? UP.settingsPlan(raw[UP.SETTINGS_KEY], parsed.settings) : null,
+      restoreConfig: fresh && Boolean(parsed.config || parsed.settings),
+      fresh,
       errors: parsed.errors,
       warnings: parsed.warnings,
       busy: false,
@@ -436,12 +491,12 @@
     const pv = state.importPreview;
     if (!pv || pv.busy) return;
     const rows = pv.rows.filter((r) => r.include);
-    const withConfig = Boolean(pv.plan && pv.restoreConfig);
+    const withConfig = Boolean((pv.plan || pv.settingsPlan) && pv.restoreConfig);
     if (!rows.length && !withConfig) {
       setStatus('没有选择要导入的内容', true);
       return;
     }
-    if (withConfig && pv.plan.turnsOn.length && !window.confirm(`恢复应用设置会打开以下上游高风险功能：\n\n${pv.plan.turnsOn.join('\n')}\n\n确定恢复？`)) return;
+    if (withConfig && pv.plan && pv.plan.turnsOn.length && !window.confirm(`恢复应用设置会打开以下上游高风险功能：\n\n${pv.plan.turnsOn.join('\n')}\n\n确定恢复？`)) return;
     pv.busy = true;
     render();
     const okList = [];
@@ -477,6 +532,11 @@
             errors.push(`@${e.display} 的续写记录：${(res && (res.error || res.code)) || '导入失败'}`);
           }
         }
+        if (e.upstream) {
+          let c = null;
+          await Upstream.update(e.display, (acct) => { c = UP.mergeAccount(acct, e.upstream, Date.now()); });
+          parts.push(`对标账号 +${c.creators} 位、风格卡 +${c.cards} 张、黑名单 +${c.blacklist} 人`);
+        }
         okList.push(`@${e.display}：${parts.join('；') || '没有需要写入的内容'}`);
       } catch (err) {
         errors.push(`@${e.display}：${(err && err.message) || err}`);
@@ -484,7 +544,8 @@
     }
     if (withConfig) {
       try {
-        state.config = await Safety.save(pv.plan.next);
+        if (pv.settingsPlan && Object.keys(pv.settingsPlan.patch).length) await Upstream.saveSettings(pv.settingsPlan.patch);
+        if (pv.plan) state.config = await Safety.save(pv.plan.next);
         okList.push('应用设置已恢复。API Key 与 ChatGPT 登录不在备份里：请在「AI 模型」重新填写 Key 并点「保存并授权」，或重新登录 ChatGPT。');
       } catch (err) {
         errors.push(`应用设置：${(err && err.message) || err}`);
@@ -492,6 +553,7 @@
     }
     await reloadStrategies();
     state.importPreview = null;
+    state.setupHint = await detectSetupHint();
     state.messages = { ok: '导入完成（合并：本机原有的记录没有删除）', okList, errors, warnings: pv.warnings };
     setStatus(errors.length ? '导入完成，部分内容失败' : '导入完成', errors.length > 0);
     render();
@@ -508,6 +570,7 @@
       if (e.strategy) lines.push(`战略 v${c.strategyVersion}（本机：${r.localVersion ? `v${r.localVersion}` : '没有'}${r.relation === 'same' ? '，内容相同' : ''}）`);
       if (hasData(e.data)) lines.push(`决策 ${c.decisions} 条、评估缓存 ${c.evaluations} 条（本机：决策 ${r.local.decisions} 条、评估 ${r.local.evaluations} 条）`);
       if (e.growth) lines.push(`续写关联 ${c.links} 条、草稿 ${c.drafts} 份（本机关联 ${r.local.links} 条）`);
+      if (e.upstream) lines.push(`对标账号 ${c.creators} 位（本机：${r.local.creators} 位）、评论区黑名单 ${c.blacklist} 人`);
       const pick = h('input', { type: 'checkbox', checked: r.include, disabled: pv.busy, 'aria-label': `导入 @${e.display}` });
       pick.addEventListener('change', () => { r.include = pick.checked; render(); });
       let over = null;
@@ -526,22 +589,24 @@
       ]);
     });
     let configBlock = null;
-    if (pv.plan) {
+    if (pv.plan || pv.settingsPlan) {
+      const changes = (pv.plan ? pv.plan.changes : []).concat(pv.settingsPlan ? pv.settingsPlan.changes : []);
+      const turnsOn = pv.plan ? pv.plan.turnsOn : [];
       const box = h('input', { type: 'checkbox', checked: pv.restoreConfig, disabled: pv.busy });
       box.addEventListener('change', () => { pv.restoreConfig = box.checked; });
       configBlock = h('div', { class: 'row' }, [
         box,
         h('div', { class: 'info' }, [
           h('div', { class: 'title', text: '同时恢复应用设置（所有账号共用）' }),
-          h('div', { class: 'desc', text: '包括 AI 模型与各项开关；不含 API Key、ChatGPT 登录与「记住登录」。' }),
-          ...(pv.plan.changes.length ? pv.plan.changes.map((t) => h('div', { class: 'desc', text: `· ${t}` })) : [h('div', { class: 'desc', text: '与本机设置相同。' })]),
-          pv.plan.turnsOn.length ? h('div', { class: 'notice err-notice', text: `会打开上游高风险功能：${pv.plan.turnsOn.join('、')}` }) : null,
+          h('div', { class: 'desc', text: `包括 AI 模型、各项开关与面板设置（小精灵设定、时区、语言等）；不含 API Key、ChatGPT 登录与「记住登录」。${pv.fresh ? '本机还是默认设置，已替你勾选。' : ''}` }),
+          ...(changes.length ? changes.map((t) => h('div', { class: 'desc', text: `· ${t}` })) : [h('div', { class: 'desc', text: '与本机设置相同。' })]),
+          turnsOn.length ? h('div', { class: 'notice err-notice', text: `会打开上游高风险功能：${turnsOn.join('、')}` }) : null,
         ]),
       ]);
     }
     return h('section', { class: 'card' }, [
       h('h2', { text: `导入预览 · ${KIND[pv.kind] || '文件'}` }),
-      h('p', { class: 'hint', text: `${Date.parse(pv.exportedAt) ? `导出时间 ${fmtTime(Date.parse(pv.exportedAt))}。` : ''}导入是合并：决策按记录编号去重，评估缓存保留较新的，续写关联与本机冲突时保留本机；本机原有的记录不会被删除。确认前不会写入任何数据。` }),
+      h('p', { class: 'hint', text: `${Date.parse(pv.exportedAt) ? `导出时间 ${fmtTime(Date.parse(pv.exportedAt))}。` : ''}导入是合并：决策按记录编号去重，评估缓存保留较新的，续写关联与本机冲突时保留本机，对标账号与黑名单只补本机没有的；本机原有的记录不会被删除。确认前不会写入任何数据。` }),
       ...(pv.errors || []).map((t) => h('div', { class: 'notice err-notice', text: `错误：${t}` })),
       ...(pv.warnings || []).map((t) => h('div', { class: 'notice', text: `提示：${t}` })),
       h('div', {}, rows),
@@ -1340,16 +1405,10 @@
       toggle(false, null, true),
     ]);
 
-    async function onBackup() {
-      const backup = await store.exportBackup();
-      download(`xcos-backup-${stamp()}.json`, JSON.stringify(backup, null, 2));
-      setStatus('已导出全量备份（不含 API Key 与登录信息）');
-    }
-
     async function onClear(scope) {
       const text = scope === 'all'
-        ? '清除全部 X Creator OS 数据（账号战略、评估缓存、决策记录、续写记录、当日用量）？API Key、ChatGPT 登录与开关设置保留。此操作不可撤销，建议先导出备份。'
-        : '清除所有账号的评估缓存、决策记录与续写记录（续篇草稿与已确认的关联）？账号战略保留。此操作不可撤销，建议先导出备份。';
+        ? '清除全部 X Creator OS 数据（账号战略、评估缓存、决策记录、续写记录、自动保存的未发布草稿、当日用量）？API Key、ChatGPT 登录与开关设置保留。此操作不可撤销，建议先导出备份。'
+        : '清除所有账号的评估缓存、决策记录与续写记录（续篇草稿与已确认的关联），以及自动保存的未发布草稿？账号战略保留。此操作不可撤销，建议先导出备份。';
       if (!window.confirm(text)) return;
       const removed = await store.clear({ scope });
       await reloadStrategies();
@@ -1393,11 +1452,12 @@
           }),
         ]),
         h('h3', { text: '本地数据' }),
-        h('p', { class: 'hint', text: '所有数据只保存在本机 chrome.storage.local；本插件没有遥测，不上传运营数据。全量备份包含所有账号的账号级数据与应用设置（不含 API Key 与登录信息），可在新电脑上一次导入；只要一个账号时，在「账号战略」或「决策记录」导出账号包。' }),
+        h('p', { class: 'hint', text: '所有数据只保存在本机 chrome.storage.local；本插件没有遥测，不上传运营数据。全量备份包含所有账号的战略、评估、决策与续写记录，应用设置，以及面板设置（小精灵设定、时区等）、对标账号与评论区黑名单，可在新电脑或重装后一次导入。不含 API Key 与登录信息，也不含自动保存的未发布草稿（只在本机留 7 天）。只要一个账号时，在「账号战略」或「决策记录」导出账号包。' }),
+        h('div', { class: 'notice', text: '更新插件时不要点「移除」：Chrome 会连同本机的全部设置、Key 与草稿一起删除。请用新文件覆盖原来的文件夹，到 chrome://extensions 点这个插件卡片上的「重新加载」（圆形箭头）；或者直接加载新文件夹，会替换旧版本。两种方式都会保留设置，之后刷新 X 页面即可。换电脑或必须移除时，先导出全量备份，装好后再导入。' }),
         h('div', { class: 'btns' }, [
           h('button', { type: 'button', class: 'btn', text: '导出全量备份（JSON）', onclick: onBackup }),
           h('button', { type: 'button', class: 'btn', text: '从备份或账号包导入', onclick: startImport }),
-          h('button', { type: 'button', class: 'btn danger', text: '清除评估、决策与续写记录', onclick: () => onClear('data') }),
+          h('button', { type: 'button', class: 'btn danger', text: '清除评估、决策、续写与草稿', onclick: () => onClear('data') }),
           h('button', { type: 'button', class: 'btn danger', text: '清除全部 X Creator OS 数据', onclick: () => onClear('all') }),
         ]),
       ]),
@@ -1511,8 +1571,7 @@
     const main = document.getElementById('main');
     main.textContent = '';
     const sec = SECTIONS.find((s) => s.id === state.section) || SECTIONS[0];
-    const preview = importPreviewBlock();
-    if (preview) main.appendChild(preview);
+    for (const top of [setupHintBlock(), importPreviewBlock()]) if (top) main.appendChild(top);
     const out = sec.render();
     for (const node of [].concat(out)) if (node) main.appendChild(node);
   }
@@ -1569,6 +1628,7 @@
     watchLoginTab();
     await reloadStrategies();
     await refreshAiStatus();
+    state.setupHint = await detectSetupHint();
     render();
   }
 

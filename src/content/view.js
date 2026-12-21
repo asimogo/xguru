@@ -1718,6 +1718,12 @@
     </div>`;
   }
 
+  /** X Creator OS 总开关已开启（安全策略已加载）；关闭时面板与上游相同 */
+  function xcosUiOn() {
+    const safety = root.XP && root.XP.safety;
+    return Boolean(safety && typeof safety.isLoaded === 'function' && safety.isLoaded() && typeof safety.getConfig === 'function' && safety.getConfig().enabled);
+  }
+
   /** X Creator OS：上游选中的引擎被安全策略关闭时改用 X Creator OS 的 AI 设置；在生成按钮旁写明引擎与发送范围 */
   function xcosEngineFor(settings) {
     const XD = root.XP && root.XP.xcosDraft;
@@ -1769,9 +1775,11 @@
   }
 
   /** 强度（自动 / L1–L5）、输出模式、语言；改动后出现「重新生成」提示，不自动调用（V3.1 起没有「自动判断」风格） */
-  function renderCoarseOptions(opts, busy) {
+  /** outLang：写稿面板「语言」一行的数据（xcos-draft.js outputLanguageChoices），只取默认项的文字放到「跟随原推」上 */
+  function renderCoarseOptions(opts, busy, outLang) {
     const XC = coarseApi();
     const dis = busy ? ' disabled' : '';
+    const autoOpt = outLang && Array.isArray(outLang.options) ? outLang.options.find((o) => o && o.v === 'auto') : null;
     const seg = (key, label, items, cur) => `<div class="cp-co-seg" role="group" aria-label="${esc(label)}"><span class="cp-co-k">${esc(label)}</span>${items.map(([val, lb, tip]) => {
       const on = String(cur) === String(val);
       return `<button type="button" class="cp-co-opt${on ? ' on' : ''}" data-act="coarse-opt" data-k="${key}" data-v="${esc(String(val))}" aria-pressed="${on ? 'true' : 'false'}" title="${esc(tip)}"${dis}>${esc(lb)}</button>`;
@@ -1787,7 +1795,9 @@
         ['variants', L('多版本', 'Variants'), L('2–4 个在角度或强度上不同的版本', '2–4 distinct versions')],
       ], opts.mode)}
       ${seg('lang', L('语言', 'Lang'), [
-        ['auto', L('跟随原推', 'Source'), L('默认：与原推（回复时为要回复的推文）相同的语言；没有原推时用账号战略的主要语言。中文按账号战略的繁简；思路方向里写明其他语言时以你为准', 'Default: same language as the source post (or the post you reply to); account language when there is none')],
+        ['auto',
+          autoOpt && autoOpt.label ? autoOpt.label : L('跟随原推', 'Source'),
+          autoOpt && autoOpt.title ? autoOpt.title : L('默认：与原推（回复时为要回复的推文）相同的语言；没有原推时用账号战略的主要语言。中文按账号战略的繁简；思路方向里写明其他语言时以你为准', 'Default: same language as the source post (or the post you reply to); account language when there is none')],
         ['zh-Hant', '繁體', L('繁体中文', 'Traditional Chinese')],
         ['zh-Hans', '简体', L('简体中文', 'Simplified Chinese')],
       ], opts.lang)}
@@ -2209,9 +2219,10 @@
   }
 
   function logoHtml() {
-    const url = typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getURL === 'function'
-      ? chrome.runtime.getURL('icons/icon48.png')
-      : null;
+    let url = null;
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getURL === 'function') url = chrome.runtime.getURL('icons/icon48.png');
+    } catch (e) { /* 扩展更新后旧页面与扩展断开时会抛错：不能因此整个面板都画不出来（草稿「未能保存」的提示也靠它） */ }
     return url ? `<img class="logo" src="${esc(url)}" alt="">` : '<span class="dot"></span>';
   }
 
@@ -3208,6 +3219,29 @@
     return Math.max(2, Math.min(4, lines));
   }
 
+  /** X Creator OS：没发布的草稿（xcos-drafts.js describe），默认折叠；点一条接回面板 */
+  function renderSavedDrafts(list, open, now) {
+    const items = Array.isArray(list) ? list : [];
+    if (!items.length) return '';
+    const rows = open ? `<div class="cp-drafts-list">${items.map((d) => {
+      const meta = [
+        d.mode === 'reply' ? L('回复', 'Reply') : L('写稿', 'Post'),
+        d.author ? `@${d.author}` : (d.topic || ''),
+        fmtAgo(d.updatedAt, now),
+        d.filled ? L('已填入 X', 'Filled in X') : '',
+      ].filter(Boolean).join(' · ');
+      return `<div class="cp-dr"><button type="button" class="cp-dr-open" data-act="copilot-draft-open" data-v="${esc(d.id)}" title="${esc(L('打开这份草稿', 'Open this draft'))}"><span class="cp-dr-t">${esc(d.title)}</span><span class="cp-dr-m">${esc(meta)}</span></button><button type="button" class="cp-dr-x" data-act="copilot-draft-del" data-v="${esc(d.id)}" title="${esc(L('删除这份草稿', 'Delete this draft'))}" aria-label="${esc(L('删除这份草稿', 'Delete this draft'))}">✕</button></div>`;
+    }).join('')}<div class="cp-dr-tip">${L('只存在本机，7 天后自动清除', 'Stored on this device only; cleared after 7 days')}</div></div>` : '';
+    return `<div class="cp-drafts" data-xcos-drafts="${items.length}"><button type="button" class="cp-drafts-bar" data-act="copilot-drafts-toggle" aria-expanded="${open ? 'true' : 'false'}"><span>${L('未发布草稿', 'Unpublished drafts')}</span><span class="cp-p-badge on">${items.length}</span><span class="cp-p-act">${open ? L('收起 ▴', 'Hide ▴') : L('查看 ▾', 'View ▾')}</span></button>${rows}</div>`;
+  }
+
+  /** 草稿是否已存到本机；写不进去时（扩展刚更新、存储已满）提醒先复制 */
+  function renderSaveState(state) {
+    if (state === 'ok') return `<span class="cp-saved" title="${esc(L('刷新、换页或关掉面板后都能接回；只存在本机，保留 7 天', 'Survives reload, navigation and closing; stored on this device for 7 days'))}">${L('已自动保存', 'Saved')}</span>`;
+    if (state === 'err') return `<span class="cp-saved err" title="${esc(L('扩展可能刚更新过，或存储已满。刷新页面前请先复制或填入到 X', 'The extension may have just been updated, or storage is full. Copy or fill the draft before reloading'))}">${L('未能保存，请先复制', 'Not saved — copy it')}</span>`;
+    return '';
+  }
+
   function renderCopilotParts(m, ui) {
     const cp = ui && ui.copilot;
     const isTimelineTrigger = Boolean(cp && cp.source && cp.source.sourceType === 'timeline');
@@ -3371,7 +3405,14 @@
     const pendingTopicChange = Boolean(needTopic && cp.generatedTemplateId && normalizeTopicFn(topicVal) !== normalizeTopicFn(cp.generatedTopic));
     const pendingIdeaChange = Boolean(cp.generatedTemplateId && normalizeIdeaFn(ideaVal) !== normalizeIdeaFn(cp.generatedIdea));
     const pendingCoarseOpts = Boolean(coarseGen && co && co.genKey && co.genKey !== XC.optionsKey(coOpts));
-    const pendingParamsChange = pendingVoiceSwitch || pendingTplSwitch || pendingTopicChange || pendingIdeaChange || pendingCoarseOpts;
+    /* X Creator OS：「专业视角」开关（cp.expertiseView，由 main.js 计算）与生成时不同 */
+    const expView = !isCoarse && cp.expertiseView && typeof cp.expertiseView.on === 'boolean' ? cp.expertiseView : null;
+    const pendingExpertise = Boolean(cp.generatedTemplateId && !coarseGen && expView && typeof cp.generatedExpertise === 'boolean' && cp.generatedExpertise !== expView.on);
+    /* X Creator OS：「语言」一行（cp.outLang，由 main.js 计算）选的语言与生成时不同；粗鄙流用自己的语言选项 */
+    const langView = !isCoarse && cp.outLang && Array.isArray(cp.outLang.options) && cp.outLang.options.length ? cp.outLang : null;
+    const langPickNow = langView && langView.pick !== 'auto' ? langView.pick : null;
+    const pendingLang = Boolean(cp.generatedTemplateId && !coarseGen && langView && (cp.generatedLangPick || null) !== langPickNow);
+    const pendingParamsChange = pendingVoiceSwitch || pendingTplSwitch || pendingTopicChange || pendingIdeaChange || pendingCoarseOpts || pendingExpertise || pendingLang;
 
     let headline;
     if (isPreGen) {
@@ -3537,6 +3578,12 @@
       pendingBarText = L(`已选「${activeTplLabel}」，点击重新生成`, `"${activeTplLabel}" selected — regenerate`);
     } else if (pendingTopicChange) {
       pendingBarText = L('创作选题已更新，点击重新生成', 'Topic updated — regenerate');
+    } else if (pendingLang && !pendingIdeaChange) {
+      pendingBarText = L('已改选输出语言，点击重新生成', 'Language changed — regenerate');
+    } else if (pendingExpertise && !pendingIdeaChange) {
+      pendingBarText = expView.on
+        ? L('已打开专业视角，点击重新生成', 'Expertise on — regenerate')
+        : L('已关闭专业视角，点击重新生成', 'Expertise off — regenerate');
     } else if (pendingCoarseOpts && !pendingIdeaChange) {
       pendingBarText = L('粗鄙流设置已更新，点击重新生成', 'Coarse Satire options changed — regenerate');
     } else {
@@ -3553,7 +3600,7 @@
 
     let bodyHtml;
     if (isPreGen) {
-      bodyHtml = '';
+      bodyHtml = xcosUiOn() ? renderSavedDrafts(ui.savedDrafts, Boolean(cp.draftsOpen), m.now) : '';
     } else if (cp.loading) {
       const loadingCopy = isCoarse
         ? (isReplyMode && cp.contextLoading
@@ -3620,8 +3667,29 @@
           <textarea class="cp-text" data-draft-idx="${i}" rows="${cardRows}" placeholder="${cardPh}">${esc(txt || '')}</textarea>
         </div>`;
       }).join('');
+      /*
+       * X Creator OS：原创的多个方向改用卡片上方的一排分页（点哪个就显示并选中哪个，推荐的标 ★），不再横向滑动；
+       * 回复本来就是纵向全部列出。X Creator OS 关闭时与上游相同（横向滑动 + 圆点）。
+       */
+      const tabbed = !isReplyMode && items.length > 1 && xcosUiOn();
       let metaHtml = '';
-      if (isReplyMode) {
+      let tabsHtml = '';
+      if (tabbed) {
+        tabsHtml = `<div class="cp-angle-tabs" role="group" aria-label="${esc(L('切换方向', 'Switch angle'))}" data-xcos-angle-tabs="1">${items.map((_, i) => {
+          const on = i === draftIdx;
+          const angleText = String(angles[i] || '').trim();
+          const isPick = Boolean(rec && rec.pick === i);
+          const full = coRes
+            ? coarseCardTag(i, items.length, angleText)
+            : (angleText ? L(`方向 ${i + 1} · ${angleText}`, `Angle ${i + 1} · ${angleText}`) : L(`方向 ${i + 1}`, `Angle ${i + 1}`));
+          /* 有方向名时「序号 + 方向名」（最多两行），没有时「方向 1」 */
+          const labelHtml = angleText
+            ? `<span class="cp-at-n">${i + 1}</span><span class="cp-at-t">${esc(angleText)}</span>`
+            : `<span class="cp-at-t">${esc(coRes ? L(`版本 ${i + 1}`, `Version ${i + 1}`) : L(`方向 ${i + 1}`, `Angle ${i + 1}`))}</span>`;
+          const tip = isPick ? `${full}\n${L('推荐', 'Pick')}：${recTip}` : full;
+          return `<button type="button" class="cp-angle-tab${on ? ' on' : ''}" data-act="copilot-pick" data-v="${i}" aria-pressed="${on ? 'true' : 'false'}" title="${esc(tip)}">${labelHtml}${isPick ? `<span class="cp-at-rec" aria-label="${esc(L('推荐', 'Pick'))}">★</span>` : ''}</button>`;
+        }).join('')}</div>`;
+      } else if (isReplyMode) {
         if (cachedVoiceSet.size >= 2 && items.length > 1) {
           metaHtml = `<div class="cp-carousel-meta stack"><span class="cp-swipe-tip">${esc(L('点选任意回复 · 切换分身保留草稿', 'Pick a reply · Voices cached'))}</span></div>`;
         }
@@ -3636,8 +3704,8 @@
             : L(`右滑看 ${items.length} 个方向 · 点选发布`, `Swipe ${items.length} angles · Click to pick`));
         metaHtml = `<div class="cp-carousel-meta"><span class="cp-dots">${dotsHtml}</span><span class="cp-swipe-tip">${esc(swipeTip)}</span></div>`;
       }
-      const carouselCls = isReplyMode ? 'cp-carousel stack' : `cp-carousel${items.length > 1 ? ' multi' : ''}`;
-      bodyHtml = `<div class="${carouselCls}">${cardsHtml}</div>
+      const carouselCls = isReplyMode ? 'cp-carousel stack' : (tabbed ? 'cp-carousel tabbed' : `cp-carousel${items.length > 1 ? ' multi' : ''}`);
+      bodyHtml = `${tabsHtml}<div class="${carouselCls}">${cardsHtml}</div>
         ${metaHtml}
         ${cp.fillNote ? `<div class="cp-note${cp.fillNoteKind === 'err' ? ' err' : ''}">${esc(cp.fillNote)}</div>` : ''}
         ${coRes && items.length ? `${renderCoarseMeta(coRes)}${renderCoarseRevise(co, Boolean(cp.loading || cp.publishing))}` : ''}`;
@@ -3690,15 +3758,10 @@
       : (isFreeWrite
         ? L('补充切入角度、亲身经历或重点观点；留空则按默认直接生成 3 个版本…', 'Optional angle, story, or key points; leave blank to auto-draft 3 angles…')
         : L('写一句你想表达的观点、经历或切入角度；留空则按默认直接生成 3 个版本…', 'Share your take, story, or angle; leave blank to auto-draft 3 angles…'));
-    /* X Creator OS：输出语言跟随原推，显示在思路方向旁（要换语言就在思路方向里写明） */
-    const outLangHtml = cp.outLang && cp.outLang.label
-      ? `<span class="cp-out-lang" data-xcos-out-lang="1" title="${esc(cp.outLang.title || '')}">${esc(cp.outLang.label)}</span>`
-      : '';
     const ideaHtml = `${topicHtml}<div class="cp-idea-box">
       <div class="cp-idea-head">
         <span class="cp-idea-lbl">${ideaLbl}</span>
         ${ideaBadge}
-        ${outLangHtml}
         <button type="button" class="cp-mute cp-idea-clr" data-act="copilot-idea-clear"${ideaVal.trim() ? '' : ' style="display:none"'}>${L('清空', 'Clear')}</button>
       </div>
       <textarea class="cp-idea-inp" rows="${isPreGen ? 3 : 2}" maxlength="${maxIdeaLen}" placeholder="${ideaPh}">${esc(ideaVal)}</textarea>
@@ -3711,10 +3774,20 @@
       ${srcPreviewHtml}
       ${voiceSectionHtml}
       ${tplRowHtml}
-      ${isCoarse ? renderCoarseOptions(coOpts, Boolean(cp.loading)) : ''}
+      ${cp.restoredAt && items.length && !cp.loading ? `<div class="cp-restored" data-xcos-restored="1"><span>${esc(L(`已恢复${fmtAgo(cp.restoredAt, m.now)}的草稿`, `Restored draft from ${fmtAgo(cp.restoredAt, m.now)}`))}</span><button type="button" class="cp-mute-act" data-act="copilot-draft-fresh" title="${esc(L('从头开始写；这份草稿仍保留在「未发布草稿」里', 'Start over; this draft stays under Unpublished drafts'))}">${L('重新写', 'Start over')}</button></div>` : ''}
+      ${isCoarse ? renderCoarseOptions(coOpts, Boolean(cp.loading), cp.outLang) : ''}
       ${pendingBar}`;
-    // 粗鄙流不发送「小精灵设定」，选中时不显示设定入口
-    const personaHtml = isCoarse ? '' : `${personaBar}${personaDrawer}`;
+    /* X Creator OS：「专业视角」开关放在小精灵设定右侧（它和小精灵设定一样决定用什么身份写，不属于思路方向）；只对这次面板有效 */
+    const expertiseHtml = expView && expView.label
+      ? `<button type="button" class="cp-expertise${expView.on ? ' on' : ''}" data-act="copilot-expertise" data-xcos-expertise="${expView.on ? 'on' : 'off'}" aria-pressed="${expView.on ? 'true' : 'false'}" title="${esc(expView.title || '')}">${esc(expView.label)}</button>`
+      : '';
+    const personaRowHtml = expertiseHtml ? `<div class="cp-persona-row${personaOpen ? ' open' : ''}">${personaBar}${expertiseHtml}</div>` : personaBar;
+    /* X Creator OS：输出语言单独一行，放在小精灵设定上方；默认跟随原推（没有原推时按账号主要语言），可改选，只对这次面板有效 */
+    const langRowHtml = langView
+      ? `<div class="cp-co-seg cp-lang-seg" role="group" aria-label="${esc(L('输出语言', 'Output language'))}" data-xcos-out-lang="${esc(langView.pick)}"><span class="cp-co-k">${L('语言', 'Lang')}</span>${langView.options.map((o) => `<button type="button" class="cp-co-opt${o.on ? ' on' : ''}" data-act="copilot-lang" data-v="${esc(o.v)}" aria-pressed="${o.on ? 'true' : 'false'}" title="${esc(o.title || '')}">${esc(o.label)}</button>`).join('')}</div>`
+      : '';
+    // 粗鄙流不发送「小精灵设定」，选中时不显示设定入口；语言由粗鄙流自己的选项决定
+    const personaHtml = isCoarse ? '' : `${langRowHtml}${personaRowHtml}${personaDrawer}`;
     const startBtnLabel = isCoarse && coOpts.mode === 'angles'
       ? L('✨ 分析角度', '✨ Find angles')
       : (isReplyMode ? L('✨ 生成回复', '✨ Draft replies') : L('✨ 开始写稿', '✨ Start drafting'));
@@ -3754,6 +3827,7 @@
           </div>
           <div class="cp-foot-sub">
             ${muteBtnHtml}
+            ${items.length && !cp.loading ? renderSaveState(cp.saveState) : ''}
             ${pendingParamsChange
               ? `<button type="button" class="cp-mute-act" data-act="copilot-tpl-regen"${cp.loading || cp.publishing ? ' disabled' : ''}>${L('重新生成', 'Regenerate')}</button>`
               : `<button type="button" class="cp-mute-act" data-act="copilot-regen"${cp.loading || cp.publishing ? ' disabled' : ''}>${L('换个角度', 'New angle')}</button>`}
@@ -3773,7 +3847,7 @@
           <span class="cp-cc-foil" aria-hidden="true"></span>
         </div>`
       : '';
-    const engineNoteHtml = isCoarse ? renderCoarseEngineNote(isReplyMode) : `${renderCopilotGrokQuotaNotice(m)}${renderCopilotXcosEngineNote(m, isReplyMode ? 'reply' : 'post')}`;
+    const engineNoteHtml = isCoarse ? renderCoarseEngineNote(isReplyMode) : `${renderCopilotGrokQuotaNotice(m)}${renderCopilotXcosEngineNote(m, isReplyMode ? 'reply' : 'post', expView ? { expertise: expView.on } : undefined)}`;
     const mainHtml = `${bodyHtml}${engineNoteHtml}${footHtml}`;
     return { headHtml, ideaHtml, personaHtml, mainHtml, isCasting: Boolean(cp.loading), castCardHtml, hasVoiceCard: Boolean(activeVoiceBm) };
   }

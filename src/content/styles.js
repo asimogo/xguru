@@ -1971,12 +1971,17 @@ b { font-weight: 700; }
 }
 .cp-idea-opt.req { background: rgba(29,155,240,.1); color: var(--blue); border-color: rgba(29,155,240,.3); }
 .cp-idea-clr { margin-left: auto; }
-/* X Creator OS：输出语言（跟随原推），悬停看依据 */
-.cp-out-lang {
-  padding: 0 6px; border-radius: 999px; background: rgba(0,186,124,.1); color: #00a36c;
-  border: 1px solid rgba(0,186,124,.3); font-size: 10px; font-weight: 600; line-height: 15px;
-  white-space: nowrap; max-width: 150px; overflow: hidden; text-overflow: ellipsis; cursor: help;
+/* X Creator OS：写稿面板「语言」一行（小精灵设定上方），按钮沿用粗鄙流的 .cp-co-seg / .cp-co-opt，悬停看依据 */
+.cp-lang-seg { margin: 0 0 6px; }
+/* X Creator OS：「专业视角」开关（开时带入账号的身份背景与赛道），悬停看默认依据。写稿面板放在小精灵设定右侧（.cp-persona-row），续写放在「请 AI 协助」上方 */
+.cp-expertise {
+  padding: 0 6px; border-radius: 999px; background: var(--bg); color: var(--mute);
+  border: 1px solid var(--line); font: inherit; font-size: 10px; font-weight: 600; line-height: 15px;
+  white-space: nowrap; cursor: pointer;
 }
+.cp-expertise.on { background: rgba(29,155,240,.1); color: var(--blue); border-color: rgba(29,155,240,.3); }
+.cp-expertise:hover { border-color: var(--blue); }
+.cp-expertise:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .cp-idea-inp {
   width: 100%; box-sizing: border-box; padding: 0 10px 0 0; border: 0; background: transparent;
   color: var(--fg); font: inherit; font-size: 12px; line-height: 1.45; resize: vertical;
@@ -2054,6 +2059,43 @@ b { font-weight: 700; }
 .wrap.dark .cp-text::-webkit-scrollbar-thumb:active { background: rgba(139,152,165,.6); }
 .cp-text:focus { outline: none; }
 .cp-carousel-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+/* X Creator OS：草稿自动保存——未发布草稿列表、「已恢复」一行与「已自动保存」 */
+.cp-drafts { margin: 2px 0 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--soft); overflow: hidden; }
+.cp-drafts-bar { width: 100%; display: flex; align-items: center; gap: 6px; padding: 5px 9px; font-size: 11.5px; font-weight: 600; color: var(--fg); text-align: left; }
+.cp-drafts-list { max-height: 216px; overflow-y: auto; border-top: 1px solid var(--line); }
+.cp-dr { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.cp-dr-open { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 6px 0 6px 9px; text-align: left; }
+.cp-dr-open:hover .cp-dr-t { color: var(--blue); }
+.cp-dr-t, .cp-dr-m { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-dr-t { font-size: 12px; font-weight: 600; color: var(--fg); }
+.cp-dr-m { font-size: 10.5px; color: var(--mute); }
+.cp-dr-x { flex: none; width: 30px; height: 30px; font-size: 11px; color: var(--mute); }
+.cp-dr-x:hover { color: var(--bad); }
+.cp-dr-tip { padding: 5px 9px; font-size: 10.5px; color: var(--mute); }
+.cp-restored { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; padding: 5px 9px; border-radius: 9px; background: rgba(0,186,124,.1); font-size: 11.5px; font-weight: 600; color: var(--fg); }
+.cp-saved { font-size: 10.5px; color: var(--mute); white-space: nowrap; cursor: help; }
+.cp-saved.err { color: var(--bad); font-weight: 600; }
+/* X Creator OS：原创的多个方向用分页切换（点哪个就显示并选中哪个），代替横向滑动；卡片头的方向名与「已选中」由分页显示 */
+.cp-angle-tabs { display: flex; gap: 3px; margin: 0 0 6px; padding: 3px; border-radius: 10px; background: var(--soft); border: 1px solid var(--line); }
+.cp-angle-tab {
+  flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 28px; padding: 3px 6px; border: 0; border-radius: 7px; background: transparent; color: var(--mute);
+  font: inherit; font-size: 11.5px; font-weight: 600; line-height: 1.25; cursor: pointer;
+}
+.cp-angle-tab:hover { color: var(--fg); }
+.cp-angle-tab.on { background: var(--bg); color: var(--blue); font-weight: 700; box-shadow: 0 0 0 1px rgba(29,155,240,.45), 0 1px 2px rgba(0,0,0,.06); }
+.cp-angle-tab:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.cp-at-n { flex: none; font-weight: 800; }
+.cp-at-t {
+  min-width: 0; overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+.cp-at-rec { flex: none; color: #e08a00; font-size: 11px; }
+.wrap.dark .cp-at-rec { color: #ffc457; }
+.cp-carousel.tabbed { display: block; overflow: visible; padding: 2px 2px 8px; margin: 0 -2px; }
+.cp-carousel.tabbed .cp-draft-card { width: 100%; cursor: default; }
+.cp-carousel.tabbed .cp-draft-card:not(.on) { display: none; }
+.cp-carousel.tabbed .cp-dc-head { display: none; }
 .cp-dots { display: inline-flex; align-items: center; gap: 5px; }
 .cp-dot {
   width: 6px; height: 6px; padding: 0; border-radius: 999px; background: var(--line);
@@ -2393,6 +2435,12 @@ b { font-weight: 700; }
 }
 .cp-persona-bar:hover { border-color: rgba(29,155,240,.45); }
 .cp-persona-bar.open { margin-bottom: 6px; border-color: rgba(29,155,240,.45); }
+.cp-persona-row { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; margin: 0 0 8px; }
+.cp-persona-row.open { margin-bottom: 6px; }
+/* 一行放不下（英文界面）时开关换到下一行：设定条里的文字都不折行，最小宽度即整条内容 */
+.cp-persona-row > .cp-persona-bar { flex: 1 1 200px; width: auto; margin: 0; }
+.cp-persona-row .cp-p-lbl, .cp-persona-row .cp-p-badge, .cp-persona-row .cp-p-act { white-space: nowrap; }
+.cp-persona-row > .cp-expertise { flex: 0 0 auto; padding: 0 10px; border-radius: 9px; font-size: 11px; line-height: 16px; }
 .cp-p-lbl { font-weight: 600; }
 .cp-p-badge {
   padding: 0 6px; border-radius: 999px; background: var(--bg); color: var(--mute);
@@ -3267,6 +3315,8 @@ b { font-weight: 700; }
 .seq-ai { display: flex; flex-direction: column; gap: 6px; }
 .seq-scope, .seq-sub, .seq-src { line-height: 1.45; }
 .seq-scope { color: var(--mute); font-size: 11px; }
+/* X Creator OS：续写的「专业视角」开关（样式同写稿面板的 .cp-expertise） */
+.seq-expertise { display: flex; margin: 6px 0 2px; }
 .seq-sub { color: var(--mute); font-size: 11px; }
 .seq-loading { display: flex; align-items: center; gap: 6px; color: var(--mute); font-size: 11.5px; }
 .seq-ai-list { display: flex; flex-direction: column; gap: 6px; }

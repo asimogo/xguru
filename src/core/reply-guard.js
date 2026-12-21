@@ -299,6 +299,8 @@
     const isEn = o.lang === 'en';
     /* X Creator OS 开启时：评论给原文（不用 X 的翻译），回复跟随每条评论自己的语言 */
     const followLang = Boolean(o.followCommentLanguage);
+    /* X Creator OS：每条候选的 expertise（true / false）为本地初筛得出的「专业视角」标注；不传时与上游相同 */
+    const exLabels = Boolean(o.expertiseLabels);
     const useBenchmarkVoice = Boolean(voice && voice.mode === 'benchmark');
     const C = Copilot();
 
@@ -329,7 +331,8 @@
       const parentLine = c.parentText
         ? `\n  Root post: ${String(c.parentText).replace(/\s+/g, ' ').slice(0, 140)}`
         : '';
-      return `[${idx + 1}] id="${c.id}" author="@${c.authorHandle}" (${c.authorName || c.authorHandle})${parentLine}\n  Comment: ${String(displayComment).replace(/\s+/g, ' ').slice(0, 280)}`;
+      const exLine = exLabels ? `\n  Expertise: ${c.expertise ? 'on' : 'off'}` : '';
+      return `[${idx + 1}] id="${c.id}" author="@${c.authorHandle}" (${c.authorName || c.authorHandle})${parentLine}\n  Comment: ${String(displayComment).replace(/\s+/g, ' ').slice(0, 280)}${exLine}`;
     }).join('\n\n');
 
     if (isEn) {
@@ -339,7 +342,8 @@
         voiceBlock,
         `For EACH item below:`,
         `1. Draft a natural, concise 1-2 sentence reply matching that comment's language and addressing both the root post context and the commenter.`,
-        followLang ? `   Reply in the language of the original comment text (not the interface language); use idiomatic, X-native phrasing common in the account's niche, no translationese.` : '',
+        followLang ? `   Reply in the language of the original comment text (not the interface language); use idiomatic, X-native phrasing common in ${exLabels ? "the community of that comment's topic" : "the account's niche"}, no translationese.` : '',
+        exLabels ? `   Each item is marked Expertise (from a local check of whether the root post or comment matches the account's tracks): "on" — you may bring in the account's professional angle; "off" — reply to the root post and comment on their own topic, and do not mention or hint at the account's profession, background, tracks or work experience, or use them for analogies.` : '',
         `2. Assess risk for whether this account/comment looks like an AI bot, spam/promo shill, or needs human judgment:`,
         `   - "none": genuine human comment worth replying to.`,
         `   - "bot": generic AI engagement bot / templated praise / obvious bot pattern.`,
@@ -357,7 +361,8 @@
       voiceBlock,
       `请针对以下每一条评论完成两件事：`,
       `1. 结合原帖语境与对方评论内容，用与该评论相同的语言起草 1–2 句自然、接地气、像真人聊天的回复；避免空洞客套或说教。`,
-      followLang ? '   回复的语言以评论原文为准（不是界面语言）；用该语言在 X 上地道的口语，贴近账号所在赛道圈内常用的说法，不要翻译腔。' : '',
+      followLang ? `   回复的语言以评论原文为准（不是界面语言）；用该语言在 X 上地道的口语，贴近${exLabels ? '该评论话题所在圈子' : '账号所在赛道圈内'}常用的说法，不要翻译腔。` : '',
+      exLabels ? '   每条评论都标了 Expertise（本地按原帖与评论是否命中账号赛道得出）：on——可以结合账号的专业视角；off——按原帖与评论的话题本身接话，不要提及或暗示账号的职业、专业背景、赛道或从业经历，也不要拿它们做类比。' : '',
       `2. 客观判断对方是否属于以下几类并给出 risk 字段：`,
       `   - "none"：正常真人互动，推荐回复。`,
       `   - "bot"：疑似 AI 刷评机器人（套话、机械附和、无关泛赞等）。`,

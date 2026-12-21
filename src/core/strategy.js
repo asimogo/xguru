@@ -458,11 +458,24 @@
   }
 
   /** 供 AI 评估使用的战略摘要（纯文本，不含任何凭证） */
-  function summarizeForPrompt(strategy) {
+  /**
+   * opts.expertise === false：写稿面板关掉「专业视角」时用，只给内容原则（排除领域、回复 / 原创原则、创作风格、语言），
+   * 不含账号名称、身份与背景、运营阶段、赛道、目标受众与运营目标。
+   */
+  function summarizeForPrompt(strategy, opts) {
     const s = strategy || {};
+    const list = (arr) => (arr || []).filter(Boolean).join('；');
+    const langLabel = (id) => (LANGUAGES.find((l) => l.id === id) || { label: id }).label;
+    if (opts && opts.expertise === false) {
+      const rows = [`明确排除的领域：${(s.excludedDomains || []).map((t) => t.name).join('、') || '未设置'}`];
+      if (s.replyPrinciples && s.replyPrinciples.length) rows.push(`回复原则：${list(s.replyPrinciples)}`);
+      if (s.originalPrinciples && s.originalPrinciples.length) rows.push(`原创原则：${list(s.originalPrinciples)}`);
+      if (s.writingStyle && s.writingStyle.length) rows.push(`创作风格：${list(s.writingStyle)}`);
+      rows.push(`主要内容语言：${langLabel(s.primaryLanguage)}`);
+      return rows.join('\n');
+    }
     const stage = stageById(s.stage);
     const lines = [];
-    const list = (arr) => (arr || []).filter(Boolean).join('；');
     lines.push(`账号：${s.accountName || ''}（@${s.accountHandle || ''}）`);
     if (s.background || s.bio) lines.push(`身份与背景：${s.background || s.bio}`);
     lines.push(`当前运营阶段：${stage.code}. ${stage.label}（重点：${stage.focus.join('；')}）`);
@@ -477,7 +490,6 @@
     if (s.replyPrinciples && s.replyPrinciples.length) lines.push(`回复原则：${list(s.replyPrinciples)}`);
     if (s.originalPrinciples && s.originalPrinciples.length) lines.push(`原创原则：${list(s.originalPrinciples)}`);
     if (s.writingStyle && s.writingStyle.length) lines.push(`创作风格：${list(s.writingStyle)}`);
-    const langLabel = (id) => (LANGUAGES.find((l) => l.id === id) || { label: id }).label;
     lines.push(`主要内容语言：${langLabel(s.primaryLanguage)}`);
     return lines.join('\n');
   }

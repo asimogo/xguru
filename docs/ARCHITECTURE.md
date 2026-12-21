@@ -110,7 +110,9 @@
 | `src/core/strategy.js` | 内容脚本 / 设置页 / Node | 战略 Schema、五个阶段、觀筑先生预设、校验、版本号、导入导出、提示词摘要 |
 | `src/core/content-judge.js` | 内容脚本 / 设置页 / Node | L0 初筛、评估提示词、AI 输出校验、本地约束与最终评分、缓存键；手动转交的提示词合成与回复解析（`buildRelayPrompt` / `parseRelayReply`） |
 | `src/core/decision-log.js` | 内容脚本 / 设置页 / Node | 评估缓存、决策记录、已处理状态、导出（JSON / CSV）与脱敏 |
-| `src/core/xcos-store.js` | 内容脚本 / 设置页 | `chrome.storage.local` 适配与按键串行写入；备份与清除 |
+| `src/core/xcos-store.js` | 内容脚本 / 设置页 | `chrome.storage.local` 适配与按键串行写入；备份与清除（备份里的上游设置由 `xcos-upstream.js` 取出） |
+| `src/core/xcos-drafts.js` | 内容脚本 / Node | 写稿草稿自动保存（§7.11）：存什么、读出校验、保留期与份数上限、接回规则、列表内容；存储读写 |
+| `src/core/xcos-upstream.js` | 设置页 / Node | 全量备份里的上游设置（§7.9）：带哪些、不带哪些及原因、导入校验、变化列表、合并对标账号与黑名单 |
 | `src/core/xcos-draft.js` | 内容脚本 / Node | 写稿、爆款拆解、评论区巡检、风格卡与爆款公式通道（Phase 2 先行项）：引擎选择、生成前的发送范围说明、写稿 / 拆解 / 巡检 / 风格卡 / 爆款公式消息（系统规则 + 账号战略摘要 + 上游提示词原文；风格卡不带战略）、推文事实转写稿素材、原创角度转写稿方式、各类输出上限（`maxTokensFor`：写稿与续写 16000 token，即 `LONG_DRAFT_TOKENS`，单条草稿最长 12000 字；拆解、风格卡、爆款公式 2000；批量巡检 3000）、写作输出语言（`outputLanguage` / `promptLanguage`：跟随原推，没有原推时按账号主要语言）；纯函数 |
 | `src/core/xcos-coarse.js` | 内容脚本 / Node | 粗鄙流（Coarse Satire，`coarse_satire`）写作风格（Phase 2 先行项，规范见 [COARSE_SATIRE_SPEC.md](COARSE_SATIRE_SPEC.md)）：原创版 / 回复版提示词与示例（逐字取自规范原样发送；V3.2 起不带入账号的个人特征，不收账号名称、Handle 或账号战略，所有账号得到相同的消息）、选项与请求规范化（V3.1 起没有风格选项与题材适配判断：选了就直接起草，指定强度照写）、消息构建（素材 JSON 编码后放在 `<source_content>` 中）、结构化结果校验、结果转草稿卡片（多版本带每版的「适合」与推荐的那版）、采用记录的风格信息、发送范围说明、风格卡片与图标（`icons/tpl-coarse_satire.png`）；只经 X Creator OS 网关；纯函数 |
 | `src/core/radar.js`（扩展） | 内容脚本 / Node | `extractTweetFacts / extractTimelineFacts`：缺失字段保留 `null` |
@@ -177,6 +179,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | 写稿失败的按钮、XGuru 设置的引擎卡片 | `xcos-open-options` → `xcosCall('openOptions')`；切换引擎卡片时显示或隐藏 X Creator OS 说明 |
 | `openCopilotForSource` / `ensureReplyThreadContext` | 新选项 `noContextFetch`：为真时只用页面与已捕获的数据补全原帖上下文，不重放 `TweetDetail` |
 | `setHandle`、`handleCopilotInput`、写稿面板的 `keydown` 与点击处理、`renderCopilotPortal` | 续写与回看：`sequelCall('onHandle', h)`；带 `data-seq-field` 的输入转给 `onInput` / `onKey`；`seq-` 开头的操作转给 `onAction`；输入框 `cp-seq-inp` 有焦点时不重绘主区。`view.js` 的 `renderCopilotParts` 在 `cp.mode === 'sequel'` 时交给 `growthView.renderSequelParts`，`renderTop` 在功能开启时给每行加「续写」、列表下方加入口（关闭时输出与原来相同） |
+| `openCopilotForSource`、`generateCopilotDraft` / `generateCoarseDraft` 完成时、`handleCopilotInput`、`selectCopilotDraft`、`copilot-fill`、`setHandle`、`storage.onChanged`、`pagehide` | 草稿自动保存（§7.11）：X Creator OS 开启时保存与接回；`copilot-drafts-toggle` / `copilot-draft-open` / `copilot-draft-del` / `copilot-draft-fresh` 四个操作 |
 
 `xcosCall` 捕获异常并写诊断日志，X Creator OS 出错不会影响上游功能。反方向，`main.js` 暴露 `XP.xcosHost = { requestScan, getHandle, openDraft, getOwnPost }`（`getOwnPost` 只读本账号已同步的帖子，返回副本），以及续写用的 `XP.sequelHost = { getHandle, getAcct, getUi, render, lang, callAi, outputLang, fill }`（`fill` 只填入、不发布；`sequelCall` 同样捕获异常）。
 
@@ -222,7 +225,8 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:chatgptState`（**会话存储**） | 后台 | 最近一次登录或调用错误、账号是否被判定为不符合条件 |
 | `xcos:chatgptSaved` | 后台 | 只在用户打开「记住登录」（`ai.chatgptRemember`，默认关闭）后存在：续期令牌、`client_id`、账号 `sub`、授权范围、保存时间；**不含访问令牌与 ID 令牌**；浏览器重启或扩展重载后用它换取新的访问令牌；刷新令牌轮换时覆盖；关闭开关、退出登录、换用其他账号、续期被拒时删除；不进备份与导出 |
 | `xcos:onboardDismissed` | 内容脚本（`main.js`） | 上游首次引导弹窗的关闭时间；存在时不再弹出（所有账号通用） |
-| `xcos:growth:<handle 小写>` | 后台（`xcos:growth-op`） | 续写与回看：已确认的关联（按续篇 ID）与草稿；不含评论、素材与 AI 回复；进备份，随「清除评估、决策与续写记录」删除。结构见 [GROWTH_ENGINE.md](GROWTH_ENGINE.md) §4 |
+| `xcos:growth:<handle 小写>` | 后台（`xcos:growth-op`） | 续写与回看：已确认的关联（按续篇 ID）与草稿；不含评论、素材与 AI 回复；进备份，随「清除评估、决策、续写与草稿」删除。结构见 [GROWTH_ENGINE.md](GROWTH_ENGINE.md) §4 |
+| `xcos:draft:<handle 小写>:<id>` | 内容脚本（`main.js`） | 自动保存的写稿草稿，一份一个键：各方向正文、所选参数、切换过的版本、参考推文的公开内容；不含账号战略与提示词。保留 7 天，每个账号最多 20 份；不进备份，随「清除评估、决策、续写与草稿」删除（§7.11） |
 
 上游面板的「清空数据」（`store.clearAll`）只删除不以 `xcos:` 开头的键，上表中的数据全部保留；它们由扩展设置页导出、导入或清除（§7.9）。
 
@@ -230,7 +234,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 ### 7.5 内容脚本加载顺序
 
-`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
+`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `xcos-drafts.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
 
 ### 7.6 帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式（Phase 2 先行项）
 
@@ -274,10 +278,12 @@ copilot.parseDraftResponse（上游；X Creator OS 改了单条上限与没有�
         │ xcosDraft.outputLanguage：有原推 → 原推语言；没有 → 账号主要语言（creatorOs.writingLanguage）→ 界面语言；中文按账号繁简
         ▼
 xcosDraft.promptLanguage → buildDraftPrompt({ outputLang })：候选语言、原文素材、【输出语言与表达】一节
-buildMessages(kind 'draft' / 'replyGuard')：系统规则第 6 条（语言与赛道圈内的地道说法）
+buildMessages(kind 'draft' / 'replyGuard')：系统规则第 6 条（语言与赛道圈内的地道说法；写稿关了「专业视角」时为话题所在的圈子）
 批量巡检：buildBatchReplyPrompt({ followCommentLanguage: true })：评论原文，回复跟随评论语言
 粗鄙流：语言「跟随原推」（默认）时 req.outputLang → 用户消息的【语言】
-面板：outputLanguageLabel → 思路方向旁的「输出：…」
+面板：outputLanguageChoices → 小精灵设定上方的「语言」一行（默认「跟随原推 · 语言」，可选繁體 / 简体 / English，只对这次面板有效）
+        │ 选了语言：applyLangPick → { from: 'pick' }，【输出语言与表达】写明「创作者在面板上选定」；cp.generatedLangPick，缓存键末尾加 |l:语言
+        │ 粗鄙流不用这一行，它的「跟随原推」显示默认项的文字
 ```
 
 写稿方向推荐（使用反馈；X Creator OS 开启时，与用的是哪个引擎无关；只是建议，不是流量预测）：
@@ -296,6 +302,31 @@ parseDraftResponse → fits / pick（按模型输出的第几条换算成去重�
 粗鄙流多版本：用户消息【版本说明与推荐】+ OUTPUT_SPEC 的 variants[].fit / recommendedVariant / recommendReason
         → parseResult（不合法时不推荐，不拒绝结果）→ draftsFromResult 的 fits / pick / pickReason → 同一套 cp.rec
 评论区巡检的单条重写只取一条，不带 recommend
+```
+
+「专业视角」开关（使用反馈：回一条和账号赛道无关的推文，也被写进账号的职业；只在经 X Creator OS 引擎写稿、已配置战略、不是粗鄙流时显示）：
+
+```
+打开面板：cp.expertise = null（跟随默认）
+        │ copilotExpertise(cp)：xcosCall('expertiseDefault', copilotLangSource(cp))
+        │   creator-os：content-judge.localScreen（与推文旁的初筛相同）→ xcosDraft.expertiseDefault
+        │   命中核心或延伸赛道 → 开；未命中 → 关；没有参考推文（自由写作）、从爆款拆解进入（{ topic: true }）→ 开
+        │ xcosDraft.expertiseView(def, cp.expertise) → cp.expertiseView { on, auto, label, title }
+        ▼
+面板：小精灵设定右侧「专业视角：开 / 关」（点一下切换，只对这次面板有效，不保存）；已生成过时提示重新生成
+生成：cp.generatedExpertise = on
+        │ 关：promptLanguage(…, { expertise: false })——地道说法贴近话题所在圈子
+        │     callCopilotAi({ xcosExpertise: false }) → creator-os aiGenerate → buildMessages({ expertise: false })：
+        │     【账号战略】只给内容原则（strategy.summarizeForPrompt(st, { expertise: false })：排除领域、回复 / 原创原则、
+        │     创作风格、语言），第 5 条改为「按话题本身写，不提账号的职业、背景、赛道或从业经历」，第 6 条贴近话题所在圈子
+        │ 开或没有开关：与原来逐字相同
+缓存：buildDraftCacheKey({ expertise: false }) 末尾加 |x:off；发送范围说明随开关
+续写「请 AI 协助」：同样的开关（发送内容下方，按原帖初筛），sequelHost.expertise() → xcosKind 'sequel' 带上 xcosExpertise
+评论区巡检（不加开关，逐条自动）：rgExpertiseFor(c)——原帖与评论一起做 localScreen
+        │ 批量：buildBatchReplyPrompt({ expertiseLabels: true }) 每条标 Expertise: on / off；
+        │       全部 off → buildMessages({ expertise: false })，部分 off → { expertise: 'mixed' }（第 5、6 条按标注），全部 on → 原样
+        │ 单条重写：该评论 off 时与写稿关开关相同
+拆解、爆款公式、风格卡不受影响
 ```
 
 ### 7.7 粗鄙流（Phase 2 先行项）
@@ -355,9 +386,9 @@ chrome.storage.onChanged → 各标签页的 sequel.js 刷新面板
 | 文件 | 格式 | 内容 | 入口 |
 |---|---|---|---|
 | 账号包 `xcos-account-<账号>-<时间>.json` | `xcos.account.v1` | 一个账号的战略（含内容评估设置）、评估缓存、决策记录、已处理状态、续写关联与草稿 | 「账号战略」每张战略卡的「导出账号包」；「决策记录」的「导出账号包」 |
-| 全量备份 `xcos-backup-<时间>.json` | `xcos.backup.v1` | 所有账号的上述数据 + 应用设置（`xcos:config`） | 「数据与隐私」的「导出全量备份」 |
+| 全量备份 `xcos-backup-<时间>.json` | `xcos.backup.v1` | 所有账号的上述数据 + 应用设置（`xcos:config`）+ `upstream`：上游面板设置（`settings` 的白名单项）与各账号的对标账号、风格卡、评论区黑名单 | 「数据与隐私」的「导出全量备份」 |
 
-两种文件都不含 API Key、ChatGPT 令牌与登录信息、`xcos:usage`、`xcos:aiCompat` 与上游 XGuru 数据（`acct:*`）。
+两种文件都不含 API Key、ChatGPT 令牌与登录信息、`xcos:usage`、`xcos:aiCompat`、自动保存的草稿（`xcos:draft:*`），以及上游的统计数据、推文缓存、接口模板、Pro 资料与自带 AI 引擎的接口设置。上游设置逐项归类在 `xcos-upstream.js` 的 `SETTINGS`（带）与 `EXCLUDED`（不带，写明原因）；合并上游后如有新增设置，测试会要求归类。
 
 导入入口：「账号战略」的「导入（账号包 / 备份 / 战略）」与「数据与隐私」的「从备份或账号包导入」，同一流程：
 
@@ -367,7 +398,7 @@ chrome.storage.onChanged → 各标签页的 sequel.js 刷新面板
         │ 逐条校验：不合格或重复的记录跳过并计数（预览里提示）；战略经 strategy.validateStrategy
         ▼
 导入预览（不写入）：逐账号列出文件与本机的战略版本、记录数；战略不同时给「覆盖」选项（默认不勾选）；
-                   全量备份另有「同时恢复应用设置」（默认不勾选），列出变化与会被打开的上游高风险功能
+                   全量备份另有「同时恢复应用设置」（本机设置都是默认值时默认勾选，否则不勾选），列出变化与会被打开的上游高风险功能
         │ 「导入所选」
         ▼
 战略：本机没有 → 按文件保存（保留 id 与版本，评估缓存键仍然对得上）；内容相同 → 不动；
@@ -383,6 +414,22 @@ chrome.storage.onChanged → 各标签页的 sequel.js 刷新面板
 
 已知限制：记录合并在设置页按 `xcos:data:<handle>` 排队写入，与 x.com 标签页的写入不在同一个队列；两边恰好同时读写同一个账号时，后写的一方会覆盖先写的那次改动（与原有的设置页写入相同）。被覆盖的是导入的记录时，再导入一次即可补上；被覆盖的是 x.com 上同一时刻的改动（例如刚记下的一条决策）时，那条改动会丢失。建议导入时不要同时在 x.com 上操作同一个账号。续写记录经后台排队写入，没有这个问题。
 
+对标账号、风格卡与黑名单跟着各自的账号导入，经上游 `store.update` 写入 `acct:<handle>`：只补本机没有的，不改也不删本机已有的。面板设置经 `store.saveSettings` 写入，只写有变化的项。
+
+更新扩展的方式与本机数据（Chrome 159 实测，临时用户目录）：
+
+| 方式 | 扩展 ID | 本机数据 |
+|---|---|---|
+| 覆盖原文件夹后点「重新加载」 | 不变 | 保留 |
+| 从另一个文件夹加载（没有固定 `key`） | 变化 | 空（旧数据仍在旧 ID 下） |
+| 「移除」后再加载（不论有没有固定 `key`） | 不变 | 清空，IndexedDB 也一样 |
+| 从另一个文件夹加载（有固定 `key`） | 不变 | 保留 |
+| 中途给 `manifest.json` 加上 `key` | 变化一次 | 空（旧数据仍在旧 ID 下） |
+
+`manifest.json` 从 2026-12-22 起有固定 `key`（公钥），ID 为 `ohjpfaagoabkcakjddciolkpndnebipc`，与上游商店版不同；不要改动或删除它，否则所有人的设置都会变空（`xcos-upstream.test.js` 有检查）。对应的私钥没有保存：加载已解压的扩展用不到；以后如果要自己打包 .crx 并沿用这个 ID，做不到。
+
+从没有 `key` 的旧版本切换时 ID 变化一次。文件已覆盖、还没重新加载时，设置页已是新文件、但仍以旧 ID 运行，读得到旧数据；`options.js` 的 `detectSetupHint` 比较正在运行的 manifest 与磁盘上的 manifest，在这时提醒先导出备份。重新加载后旧 ID 的扩展变为停用、数据仍在，去掉 `key` 再加载即可回到旧 ID。
+
 ### 7.10 参照上游商店版的功能
 
 上游商店版 0.1.35 中选出的 5 项（`DEVELOPMENT_PLAN.md` §3.10），按思路重写，只用页面已经收到的数据，不另外向 X 发请求，不调用 xguru.org。
@@ -395,3 +442,19 @@ chrome.storage.onChanged → 各标签页的 sequel.js 刷新面板
 
 **通知页显示被回复的原帖**：`decorate` 在徽章之后调用 `decorateReplyParents`，只在 `/notifications` 路径工作。对每条推文卡片，用它的推文事实（接口响应里的 `in_reply_to_status_id_str`；只有 DOM 兜底时没有，不显示）经 `xcos-reply-parent.parentFor` 找原帖：先查本页的推文事实缓存，再经 `main.js` 的 `xcosHost.getOwnPost` 查本账号已同步的帖子（`acct:<handle>.posts`，按 ID 建索引，返回副本）。找到后在卡片里回复正文（没有正文时是图片、视频、链接卡片或操作栏）所在的那一块前面插入一个带封闭 Shadow DOM 的节点；节点按「回复 ID + 原帖内容 + 主题」记键，重绘时内容与位置不变就不动。Shadow 根上拦下 `click`、`auxclick`、`pointerdown`、`mousedown`、`mouseup`、`keydown` 的冒泡，因此点原帖链接只打开链接（新标签页），不触发 X 的整行跳转。卡片消失、离开通知页、X Creator OS 关闭时移除。
 
+### 7.11 写稿草稿自动保存
+
+```
+生成完成 → onDraftGenerated → 立即保存；修改正文 / 切换方向 → scheduleDraftSave（0.6 秒）；pagehide → 立即保存并记下「离开时开着」
+        │ saveDraftNow：xcosDrafts.buildEntry（内容没变就不写）→ chrome.storage.local['xcos:draft:<handle>:<id>']
+        ▼
+setHandle → loadSavedDrafts：读出并校验，清掉过期与损坏的
+        ├ 离开时开着、同一页面、2 分钟内、没填入 X → 自动接回
+        ├ 同一条推文再点写稿 / 评价 → openCopilotForSource 直接接回（带了新的思路或选题、自由写作、拆解来的除外）
+        └ 其他 → 写稿面板的「未发布草稿」列表
+```
+
+- 一次写稿一个键，各标签页只写自己的键，不会互相覆盖；列表经 `storage.onChanged` 同步。
+- 接回（`restoreSavedDraft`）不调用 AI、不发请求。「重新写」从头开始，原来那份留在列表里。
+- 由插件点击发布成功后删除，并标 `draftClosed`：待写的保存和离开页面时的保存都不会把它写回去；继续修改或重新生成时另存一份。只填入的标「已填入 X」。由用户自己点 X 的发布按钮时插件不知道是否已发布，草稿留到过期或手动删除。
+- 只在 X Creator OS 开启时工作。续写草稿由 `growth.js` 保存，不经过这里。
