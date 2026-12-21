@@ -122,7 +122,8 @@
 | `src/content/growth-view.js` | 内容脚本 / Node | 「近期我的爆款」的「续写」按钮与列表下方入口；写稿面板的续篇主页 / 写稿 / 确认 / 回看视图 HTML，全部转义 |
 | `src/content/sequel.js` | 内容脚本 / Node | 续写面板的状态与操作（打开、输入、AI 协助、填入、确认、解除、账号切换、其他标签页写入后的同步）；写入只经后台 `xcos:growth-op` |
 | `src/core/xcos-pack.js` | 设置页 / Node | 账号包与导入（§7.9）：生成账号包（`xcos.account.v1`）；解析账号包、全量备份、旧版决策记录导出与战略导出；逐条校验导入记录（不合格的跳过并计数，链接只留 https 的 x.com / twitter.com）；合并评估缓存、决策记录与已处理状态（不删本机记录）；比较战略；应用设置的恢复计划；纯函数 |
-| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、徽章注入、面板交互、评估流程（API / ChatGPT 账号 / 手动转交）、决策记录；写稿通道（`aiGenerate`）、粗鄙流（`coarseGenerate`）与「用这个角度写稿」 |
+| `src/core/xcos-velocity.js` | 内容脚本 / Node | 观测区间流速（§7.10）：记录同一条推文在本页先后读到的公开浏览数（1 分钟内合并、变小或迟到的读数不记、最多 8 次），取最新读数与至少相隔 5 分钟的最近一次读数算每小时增量，并与发布以来的平均流速对比；纯函数 |
+| `src/content/creator-os.js` | 内容脚本 | 推文事实缓存、观测区间流速的读数（只在内存）、徽章注入、面板交互、评估流程（API / ChatGPT 账号 / 手动转交）、决策记录；写稿通道（`aiGenerate`）、粗鄙流（`coarseGenerate`）与「用这个角度写稿」 |
 | `src/options/*` | 扩展设置页 | 账号战略、内容评估、AI 模型、数据与隐私、决策记录；账号包导出、导入预览与合并 |
 
 战略引擎的规则见 [STRATEGY_ENGINE.md](STRATEGY_ENGINE.md)。
@@ -226,7 +227,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 ### 7.5 内容脚本加载顺序
 
-`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `growth.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
+`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `growth.js` → `xcos-velocity.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
 
 ### 7.6 帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式（Phase 2 先行项）
 
@@ -378,3 +379,10 @@ chrome.storage.onChanged → 各标签页的 sequel.js 刷新面板
 导入是合并，可以重复导入：第二次导入同一文件，所有计数都是 +0。
 
 已知限制：记录合并在设置页按 `xcos:data:<handle>` 排队写入，与 x.com 标签页的写入不在同一个队列；两边恰好同时读写同一个账号时，后写的一方会覆盖先写的那次改动（与原有的设置页写入相同）。被覆盖的是导入的记录时，再导入一次即可补上；被覆盖的是 x.com 上同一时刻的改动（例如刚记下的一条决策）时，那条改动会丢失。建议导入时不要同时在 x.com 上操作同一个账号。续写记录经后台排队写入，没有这个问题。
+
+### 7.10 参照上游商店版的功能
+
+上游商店版 0.1.35 中选出的 5 项（`DEVELOPMENT_PLAN.md` §3.10），按思路重写，只用页面已经收到的数据，不另外向 X 发请求，不调用 xguru.org。
+
+**观测区间流速**：`creator-os.js` 的 `ingestJson` 每收到一份 X 接口响应，就把其中每条推文的公开浏览数（`views.count`）与本机收到响应的时间记一次读数（`viewSamples`，按推文 ID，最多 1500 条，只在内存）。页面显示的四舍五入数字（DOM 兜底）不记。详情面板的「X 公开数据」加一行「观测区间流速」：`xcos-velocity.intervalVelocity` 取最新读数与它之前至少相隔 5 分钟的最近一次读数，算每小时增量、时间段与增量，并与发布以来的平均流速对比（≥1.2 倍为高于、≤0.8 倍为低于）；不足两次合格读数时写明原因。面板打开时这条推文有了新读数会自动刷新。刷新页面后读数重新开始。
+

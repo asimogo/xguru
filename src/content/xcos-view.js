@@ -114,7 +114,23 @@
     return '<span class="src src-data">X 公开数据</span>';
   }
 
-  function renderFacts(facts, viral) {
+  function fmtClock(ms) {
+    const d = new Date(Number(ms));
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  /** 观测区间流速（xcos-velocity.intervalVelocity 的结果）→ 一行文字；没有结果对象时返回空串 */
+  function intervalText(iv) {
+    if (!iv) return '';
+    if (iv.perHour == null) {
+      const why = iv.reason === 'too_close' ? '读数相隔不到 5 分钟' : iv.reason === 'one_reading' ? '本页只读到 1 次' : '本页还没读到';
+      return `需要两次相隔 5 分钟以上的接口读数（${why}）`;
+    }
+    const cmp = { above: ' · 高于平均流速', below: ' · 低于平均流速', near: ' · 接近平均流速' }[iv.compare] || '';
+    return `每小时 +${fmtNum(Math.round(iv.perHour))}（${fmtClock(iv.from)} → ${fmtClock(iv.to)}，${iv.minutes} 分钟 +${fmtNum(iv.delta)}）${cmp}`;
+  }
+
+  function renderFacts(facts, viral, interval) {
     const f = facts || {};
     const kind = { post: '原帖', reply: '回复', quote: '引用帖', retweet: '转帖', article: 'X 长文' }[f.contentKind] || '未知';
     const rows = [
@@ -124,7 +140,10 @@
       ['浏览 / 赞 / 回复 / 转发 / 收藏', [f.views, f.likes, f.replies, f.retweets, f.bookmarks].map(fmtNum).join(' / ')],
     ];
     if (viral && Number.isFinite(viral.score)) rows.push(['传播评分（上游爆款模型）', `${Math.round(viral.score)}${viral.velocityLabel ? ` · 平均流速 ${viral.velocityLabel}` : ''}`]);
-    const srcNote = f.source === 'dom' ? '<p class="muted">数据来自页面显示（未捕获到接口数据），0 可能表示 X 未显示该计数。</p>' : '';
+    const ivText = intervalText(interval);
+    if (ivText) rows.push(['观测区间流速', ivText]);
+    const srcNote = (f.source === 'dom' ? '<p class="muted">数据来自页面显示（未捕获到接口数据），0 可能表示 X 未显示该计数。</p>' : '') +
+      (ivText ? '<p class="muted">区间流速用 X 公开的浏览数；读数时间是本机收到接口数据的时间，只保存在本页，刷新页面后重新开始。</p>' : '');
     return `<section class="blk"><div class="blk-h">${sourceTag('data')}</div>
       <table class="kv">${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>${srcNote}</section>`;
   }
@@ -357,7 +376,7 @@
     }
     sections.push(renderDecisionArea(s));
     sections.push(renderScreen(s.screen));
-    sections.push(renderFacts(s.facts, s.viral));
+    sections.push(renderFacts(s.facts, s.viral, s.interval));
     if (s.evaluation && manual && !s.relay) {
       sections.push('<section class="blk"><div class="btns"><button type="button" class="btn" data-act="relay-start">重新转交（复制新的提示词）</button></div></section>');
     } else if (s.evaluation && !manual) {
@@ -467,6 +486,7 @@
     badgeModel,
     renderBadgeInner,
     renderPanel,
+    intervalText,
     colorForEvaluation,
     colorForScreen,
     CHOICE_BUTTONS,

@@ -20,6 +20,7 @@
   const SAFE = XP.safety;
   const XD = XP.xcosDraft;
   const XC = XP.xcosCoarse;
+  const XVEL = XP.xcosVelocity;
   if (!TM || !ST || !CJ || !DL || !XS || !XV || !SAFE || typeof chrome === 'undefined' || !chrome.storage) return;
 
   const store = XS.createStore(chrome.storage.local);
@@ -29,6 +30,8 @@
   const STYLE_ID = 'xcos-badge-style';
 
   const factsCache = new Map();
+  // 观测区间流速：每条推文在本页从 X 接口读到的公开浏览数（只在内存，刷新页面后重新开始）
+  const viewSamples = new Map();
   const domFactsCache = new Map();
   const textHashOwner = new Map();
   const uiState = new Map();
@@ -173,10 +176,30 @@
     }
   }
 
+  function rememberViewSample(f) {
+    if (!XVEL || !f || !f.id || f.views == null) return;
+    const prev = viewSamples.get(f.id);
+    const next = XVEL.addSample(prev, f.views, f.observedAt);
+    if (next === prev) return;
+    viewSamples.delete(f.id);
+    viewSamples.set(f.id, next);
+    while (viewSamples.size > FACTS_MAX) viewSamples.delete(viewSamples.keys().next().value);
+  }
+
+  function intervalFor(facts) {
+    if (!XVEL || !facts || !facts.id) return null;
+    return XVEL.intervalVelocity(viewSamples.get(facts.id), { createdAt: facts.createdAt });
+  }
+
   function ingestJson(json) {
     if (!R || typeof R.extractTimelineFacts !== 'function' || !json) return;
     const list = R.extractTimelineFacts(json, Date.now());
-    for (const f of list) rememberFacts(f);
+    for (const f of list) {
+      rememberFacts(f);
+      rememberViewSample(f);
+    }
+    // 打开着的面板这条推文有了新读数：刷新区间流速
+    if (panel && panel.tweetId && list.some((f) => f.id === panel.tweetId)) renderPanel();
     if (list.length && enabled()) requestScan();
   }
 
@@ -488,6 +511,7 @@
     const screen = strategy ? screenFor(facts, now) : CJ.localScreen(facts, null, { now });
     const ev = strategy ? evaluationFor(facts, screen) : null;
     const viral = viralFor(facts, now);
+    const interval = intervalFor(facts);
     let sentFields = [];
     if (strategy && !ev) {
       try { sentFields = CJ.buildEvaluationMessages(facts, strategy, screen, { now }).sentFields; } catch (e) { sentFields = []; }
@@ -513,6 +537,7 @@
       ai: aiReadiness(aiStatus),
       sentFields,
       viral,
+      interval,
       handled: data ? DL.isHandled(data, tweetId) : null,
       showDetails: s.showDetails,
       feedbackOpen: s.feedbackOpen,
