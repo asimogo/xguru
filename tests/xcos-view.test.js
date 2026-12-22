@@ -192,7 +192,7 @@ test('manifest 与设置页：脚本顺序、最小权限、设置页无内联�
   assert.ok(idx('src/core/xcos-draft.js') >= 0 && idx('src/core/xcos-draft.js') < idx('src/content/view.js') && idx('src/core/xcos-draft.js') < idx('src/content/main.js'), 'xcos-draft 在 view.js / main.js 之前加载');
   assert.equal(js[js.length - 1], 'src/content/creator-os.js');
   assert.deepEqual(manifest.permissions, ['storage']);
-  assert.deepEqual(manifest.host_permissions, ['https://x.com/*', 'https://twitter.com/*', 'https://xguru.org/*']);
+  assert.deepEqual(manifest.host_permissions, ['https://x.com/*', 'https://twitter.com/*']);
   assert.ok(manifest.optional_host_permissions.includes('https://*/*'), '自定义 API 域名按需申请');
   const html = read('src', 'options', 'options.html');
   assert.ok(!/<script>(?!\s*<\/script>)/.test(html), '不允许内联脚本');

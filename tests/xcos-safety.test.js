@@ -13,14 +13,15 @@ const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
 
 test('安全策略：上游高风险功能默认全部关闭，非 true 值一律视为关闭', () => {
   const keys = Safety.SAFETY_FEATURES.map((f) => f.key);
-  for (const k of ['autoAnalyticsSync', 'autoRadarSync', 'autoBenchmarkSync', 'autoReplyGuardScan', 'copilotAutoPeek', 'autoTopFormula', 'autoPublishClick', 'xGrok', 'proCloud']) {
+  for (const k of ['autoAnalyticsSync', 'autoRadarSync', 'autoBenchmarkSync', 'autoReplyGuardScan', 'copilotAutoPeek', 'autoTopFormula', 'autoPublishClick', 'xGrok']) {
     assert.ok(keys.includes(k), `missing feature ${k}`);
     assert.equal(Safety.DEFAULT_SAFETY[k], false);
   }
-  const cfg = Safety.normalizeConfig({ safety: { autoRadarSync: 'true', xGrok: 1, proCloud: true, unknownKey: true } });
+  const cfg = Safety.normalizeConfig({ safety: { autoRadarSync: 'true', xGrok: 1, autoPublishClick: true, proCloud: true, unknownKey: true } });
   assert.equal(cfg.safety.autoRadarSync, false);
   assert.equal(cfg.safety.xGrok, false);
-  assert.equal(cfg.safety.proCloud, true);
+  assert.equal(cfg.safety.autoPublishClick, true);
+  assert.ok(!('proCloud' in cfg.safety), 'XGuru Pro 没有开关，旧配置或备份里开过的也不生效');
   assert.ok(!('unknownKey' in cfg.safety));
   assert.equal(Safety.normalizeConfig(null).enabled, true);
   assert.equal(Safety.normalizeConfig({ enabled: false }).enabled, false);
@@ -155,7 +156,7 @@ test('share.js：海报「一键 X 发布」在安全策略未允许时隐藏且
   assert.match(src, /if \(busy \|\| postLockedAfterNeedsCheck \|\| !autoPublishAllowed\) return;/);
 });
 
-test('background：Pro / xguru.org 消息在安全策略未允许时被拒绝，允许后才转交处理', async () => {
+test('background：Pro / xguru.org 消息一律拒绝，旧配置里开过也一样', async () => {
   const fakeArea = (cfg) => ({ async get(key) { return cfg === undefined ? {} : { [key]: cfg }; } });
   for (const type of Bg.PRO_MESSAGE_TYPES) {
     let handled = 0;
@@ -177,7 +178,7 @@ test('background：Pro / xguru.org 消息在安全策略未允许时被拒绝，
       handlePro: (_msg, reply) => { handled++; reply({ ok: true }); },
     });
   });
-  assert.equal(handled, 1);
+  assert.equal(handled, 0);
   assert.equal(await Bg.isProCloudAllowed({ async get() { throw new Error('boom'); } }), false);
 });
 

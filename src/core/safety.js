@@ -1,8 +1,9 @@
 /*
  * X Creator OS 全局配置与安全策略：
  * 1. 统一维护 chrome.storage.local['xcos:config']（页内开关、上游高风险功能开关、AI 网关配置）；
- * 2. 上游高风险功能（定时重放、自动巡检、自动发布、Grok、Pro 云服务）默认全部关闭，
+ * 2. 上游高风险功能（定时重放、自动巡检、自动发布、Grok）默认全部关闭，
  *    配置加载完成前一律按关闭处理（fail-closed）；
+ *    上游的 XGuru Pro 云服务（proCloud）不在列表里，因此始终关闭、没有开关，由自己的后端代替（ARCHITECTURE.md §7.15）；
  * 3. 纯函数部分（normalizeConfig 等）可在 Node 中测试。
  */
 (function (root) {
@@ -52,11 +53,6 @@
       key: 'xGrok',
       zh: '使用 X Grok 引擎',
       desc: '借用 X 网页签名与登录会话调用 Grok 内部接口，并读取 ct0 Cookie。存在账号风控风险。',
-    },
-    {
-      key: 'proCloud',
-      zh: '连接 XGuru Pro 云服务',
-      desc: '向 xguru.org 发送 Pro 校验、云端备份、托管 AI 与官方包请求。',
     },
   ];
 

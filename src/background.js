@@ -164,7 +164,7 @@
     'xguru:packs-preview',
   ]);
 
-  const PRO_BLOCKED_ERROR = '已按 X Creator OS 安全策略关闭 XGuru Pro 云服务（可在扩展设置页「数据与隐私」中开启）';
+  const PRO_BLOCKED_ERROR = '本版本不连接 XGuru Pro 云服务；云端同步用你自己的后端（扩展设置页「云端同步」）';
 
   async function readSafetyConfig(storageArea) {
     const area = storageArea || (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local);
@@ -1064,6 +1064,34 @@
     });
   }
 
+  /* ---------- X Creator OS · 云端同步（docs/ARCHITECTURE.md §7.15）：只在后台读写与请求 ---------- */
+
+  function loadSyncModule() {
+    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try { return require('./core/xcos-sync.js'); } catch (e) { return null; }
+    }
+    if (typeof importScripts === 'function' && !(root.XP && root.XP.xcosSync)) {
+      try {
+        importScripts('core/store.js', 'core/xcos-upstream.js', 'core/xcos-sync-items.js', 'core/xcos-sync.js');
+      } catch (e) { /* 缺失时云端同步不可用，其他功能照常 */ }
+    }
+    return (root.XP && root.XP.xcosSync) || null;
+  }
+
+  const Sync = loadSyncModule();
+  /** 续写记录由后台按账号排队写入，同步写回时排在同一个队列里 */
+  const syncLock = (keys, fn) => keys.filter((k) => k.startsWith('xcos:growth:')).reduceRight((run, k) => () => growthQueued(k, run), fn)();
+  const sync = Sync && typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && chrome.storage.onChanged
+    ? Sync.createSync({ area: chrome.storage.local, lock: syncLock, hasPermission: (url) => hasHostPermission(url) })
+    : null;
+
+  if (sync) {
+    const kick = () => { sync.kick().catch(() => {}); };
+    chrome.storage.onChanged.addListener(sync.onChanged);
+    if (chrome.runtime.onStartup) chrome.runtime.onStartup.addListener(kick);
+    if (chrome.runtime.onInstalled) chrome.runtime.onInstalled.addListener(kick);
+  }
+
   const CHATGPT_MESSAGE_TYPES = new Set(['xcos:chatgpt-signin', 'xcos:chatgpt-finish', 'xcos:chatgpt-signout', 'xcos:chatgpt-remember', 'xcos:chatgpt-cancel', 'xcos:chatgpt-ack-welcome']);
 
   /** 统一处理运行时消息；返回 true 表示异步回复 */
@@ -1135,8 +1163,27 @@
       handleGrowthOp(msg, d).then(sendResponse, (err) => sendResponse({ ok: false, code: 'error', error: (err && err.message) || '续写记录保存失败' }));
       return true;
     }
+    if (msg.type === 'xcos:sync-kick' || msg.type === 'xcos:sync') {
+      const rt = d.runtime || (typeof chrome !== 'undefined' && chrome.runtime);
+      const engine = d.sync || sync;
+      // X 页面只能叫一声「看看有没有新内容」；连接、断开、历史版本只接受扩展设置页
+      const allowed = msg.type === 'xcos:sync-kick' ? isTrustedXcosSender(sender, rt) : isExtensionPageSender(sender, rt);
+      if (!allowed || !engine) {
+        sendResponse({ ok: false, code: allowed ? 'unavailable' : 'untrusted_sender', error: allowed ? '云端同步不可用' : '只允许在扩展设置页操作' });
+        return false;
+      }
+      const job = msg.type === 'xcos:sync-kick' ? engine.kick().then(() => ({ ok: true })) : engine.handle(msg);
+      job.then(sendResponse, (err) => sendResponse({ ok: false, code: 'error', error: (err && err.message) || '云端同步出错' }));
+      return true;
+    }
     if (msg.type === 'xcos:open-options') {
       const rt = d.runtime || (typeof chrome !== 'undefined' && chrome.runtime);
+      // 直接打开设置页的某一栏（openOptionsPage 不能带位置）
+      if (/^[a-z]+$/.test(msg.section || '') && typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
+        chrome.tabs.create({ url: `${rt.getURL('src/options/options.html')}#${msg.section}` });
+        sendResponse({ ok: true });
+        return false;
+      }
       if (rt && typeof rt.openOptionsPage === 'function') {
         Promise.resolve(rt.openOptionsPage()).then(
           () => sendResponse({ ok: true }),

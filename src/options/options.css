@@ -176,3 +176,7 @@ details.adv[open] > summary { margin-bottom: 10px; }
 .btns .hint { flex-basis: 100%; margin: 0; }
 .field.remember { margin: 12px 0 4px; }
 .field.remember .hint { margin: 0; }
+
+table.sync-history td:last-child { width: 1%; white-space: nowrap; }
+.btns + .row, .sync-made { margin-top: 16px; }
+table.sync-history .hint { margin: 2px 0 0; }

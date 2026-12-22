@@ -1642,11 +1642,33 @@
     </div>`;
   }
 
+  const CLOUD_ICON = '<svg class="pro-cloud-ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H7a4.5 4.5 0 0 1-.4-8.98A6 6 0 0 1 18.2 8.2 4 4 0 0 1 17.5 19Z"/></svg>';
+
+  /* X Creator OS · 云端同步（自己的后端）：代替上游的 XGuru Pro。总开关开启时面板上不再出现 Pro 入口；关闭时与上游相同 */
+
+  function renderCloudButton(ui) {
+    const c = ui && ui.cloud;
+    const title = !c ? L('云端同步：换电脑或重装后恢复设置', 'Cloud sync: restore your setup on any computer')
+      : (c.error ? L('云端同步暂时连不上，点开查看', 'Cloud sync is offline, open for details') : L('云端同步已连接，点开查看', 'Cloud sync connected, open for details'));
+    return `<button type="button" class="pro-head-btn xc-cloud-btn${c ? (c.error ? ' is-err' : ' is-pro') : ''}" data-act="cloud-sync" title="${title}" aria-label="${title}">${CLOUD_ICON}<span>${L('云同步', 'Sync')}</span></button>`;
+  }
+
+  function renderCloudStrip(m, ui) {
+    const c = ui && ui.cloud;
+    if (!c) return '';
+    const wait = Number(c.pending) || 0;
+    const txt = c.error
+      ? L(`云端同步暂时连不上${wait ? `，${wait} 项改动已记在本机` : '，本机照常使用'}`, `Cloud sync offline${wait ? `, ${wait} changes saved locally` : ''}`)
+      : (c.lastSyncAt ? L(`已同步到云端（${fmtAgo(c.lastSyncAt, m.now)}）`, `Synced to cloud (${fmtAgo(c.lastSyncAt, m.now)})`) : L('正在第一次同步…', 'First sync in progress…'));
+    return `<button type="button" class="pro-cloud-strip${c.error ? ' is-err' : ''}" data-act="cloud-sync" title="${L('打开云端同步设置', 'Open cloud sync settings')}">${CLOUD_ICON}<span class="pro-cloud-txt">${esc(txt)}</span></button>`;
+  }
+
   function renderProCloudStrip(m, ui) {
+    if (xcosUiOn()) return renderCloudStrip(m, ui);
     const s = (m && m.settings) || {};
     if (!s.proActive) return '';
     const syncing = !!(ui && ui.proSyncing);
-    const cloudIcon = '<svg class="pro-cloud-ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H7a4.5 4.5 0 0 1-.4-8.98A6 6 0 0 1 18.2 8.2 4 4 0 0 1 17.5 19Z"/></svg>';
+    const cloudIcon = CLOUD_ICON;
     let txt = '';
     if (syncing) {
       txt = L('正在自动云同步…', 'Auto-syncing to cloud…');
@@ -2188,17 +2210,17 @@
               <div class="set-lbl">${L('AI 模型 · 全局大脑', 'Global AI Brain')}</div>
               <span class="set-lbl-sub">${L('写稿、拆解、公式与评论巡检共用', 'Shared by drafting, breakdowns & patrol')}</span>
             </div>
-            <div class="ai-engine-grid" data-set-choice="aiProvider" data-val="${esc(s.aiProvider === 'openai-compatible' ? 'openai-compatible' : (s.aiProvider === 'xguru-pro' ? 'xguru-pro' : 'x-grok'))}">
+            <div class="ai-engine-grid${xcosUiOn() ? ' is-two' : ''}" data-set-choice="aiProvider" data-val="${esc(s.aiProvider === 'openai-compatible' ? 'openai-compatible' : (s.aiProvider === 'xguru-pro' ? 'xguru-pro' : 'x-grok'))}">
               <button type="button" class="ai-engine-card${s.aiProvider !== 'openai-compatible' && s.aiProvider !== 'xguru-pro' ? ' on' : ''}" data-act="set-choice" data-v="x-grok">
                 <span class="ai-eng-art" aria-hidden="true">${AI_ENGINE_SPIRITS.grok}</span>
                 <span class="ai-eng-name">X Grok</span>
                 <span class="ai-eng-sub is-free">${L('免费', 'Free')}</span>
               </button>
-              <button type="button" class="ai-engine-card${s.aiProvider === 'xguru-pro' ? ' on' : ''}" data-act="set-choice" data-v="xguru-pro">
+              ${xcosUiOn() ? '' : `<button type="button" class="ai-engine-card${s.aiProvider === 'xguru-pro' ? ' on' : ''}" data-act="set-choice" data-v="xguru-pro">
                 <span class="ai-eng-art" aria-hidden="true">${AI_ENGINE_SPIRITS.pro}</span>
                 <span class="ai-eng-name">${L('Pro 云端', 'Pro Cloud')}</span>
                 <span class="ai-eng-sub is-pro">${L('官方托管', 'Hosted')}</span>
-              </button>
+              </button>`}
               <button type="button" class="ai-engine-card${s.aiProvider === 'openai-compatible' ? ' on' : ''}" data-act="set-choice" data-v="openai-compatible">
                 <span class="ai-eng-art" aria-hidden="true">${AI_ENGINE_SPIRITS.custom}</span>
                 <span class="ai-eng-name">${L('自定义 API', 'Custom API')}</span>
@@ -2220,7 +2242,7 @@
               <input type="text" class="set-inp" data-set-str="aiModel" value="${esc(s.aiModel || '')}" placeholder="${L('模型名（如 deepseek-chat）', 'Model (e.g. gpt-4o-mini)')}">
               <input type="password" class="set-inp" data-set-aikey="1" value="${esc((ui && ui.aiKeyMasked) || '')}" placeholder="${L('API Key（仅存本机）', 'API Key (stored locally)')}">
             </div>
-            <div class="set-pro-ai-note${s.proActive ? ' is-active' : ' is-upsell'}${s.aiProvider === 'xguru-pro' ? '' : ' hidden'}" data-pro-ai-box="1">
+            <div class="set-pro-ai-note${s.proActive ? ' is-active' : ' is-upsell'}${s.aiProvider === 'xguru-pro' && !xcosUiOn() ? '' : ' hidden'}" data-pro-ai-box="1">
               <span class="set-pro-ai-mascot" aria-hidden="true">${PRO_MASCOT_SVG}</span>
               ${s.proActive
                 ? `<div class="set-pro-ai-copy"><b>${L('XGuru Pro 已启用', 'XGuru Pro active')}</b><span>${L('每日 100 次官方稳定出稿', '100 hosted drafts/day')}</span></div>
@@ -2402,7 +2424,7 @@
         return `<button type="button" class="cp-tpl celeb-spirit-card${on ? ' on' : ''}" data-act="celebrate-persona-chip" data-v="${esc(c.val)}" aria-pressed="${on ? 'true' : 'false'}" title="${esc(c.val)}">${ic ? `<img class="cp-tpl-ic" src="${esc(ic)}" alt="" aria-hidden="true">` : ''}<span class="cp-tpl-lb">${esc(c.label)}</span></button>`;
       }).join('');
       const isPro = !!(m.settings && m.settings.proActive);
-      const proNudgeHtml = isPro ? '' : `<button type="button" class="celeb-pro-card" data-act="celebrate-open-pro">
+      const proNudgeHtml = isPro || xcosUiOn() ? '' : `<button type="button" class="celeb-pro-card" data-act="celebrate-open-pro">
         <span class="celeb-pro-ic" aria-hidden="true">${PRO_MASCOT_MINI_SVG}</span>
         <span class="celeb-pro-txt">
           <b>${L('需要更高额度与跨设备同步？', 'Want higher quota & cloud sync?')}</b>
@@ -2943,7 +2965,7 @@
     const utilBar = `<div class="bm-util-bar">
       <span class="bm-util-st">${bms.length ? L(`已关注 ${bms.length} 位分身 · 自动保鲜`, `${bms.length} persona${bms.length === 1 ? '' : 's'} · auto-fresh`) : L('添加或导入分身包即可使用', 'Add or import a persona pack')}</span>
       <span class="bm-util-acts">
-        <button type="button" class="chip-xs bm-official-btn${ui.bmPackMode === 'official' ? ' pri' : ''}" data-act="bm-pack-official-open">✦ ${L('官方精选包', 'Official Packs')}</button>
+        ${xcosUiOn() ? '' : `<button type="button" class="chip-xs bm-official-btn${ui.bmPackMode === 'official' ? ' pri' : ''}" data-act="bm-pack-official-open">✦ ${L('官方精选包', 'Official Packs')}</button>`}
         <button type="button" class="chip-xs${ui.bmPackMode === 'import' ? ' pri' : ''}" data-act="bm-pack-import-open">${L('导入', 'Import')}</button>
         ${bms.length ? `<button type="button" class="chip-xs${ui.bmPackMode === 'export' ? ' pri' : ''}" data-act="bm-pack-export-open">${L('分享分身包', 'Share Pack')}</button>` : ''}
       </span>
@@ -4071,7 +4093,7 @@
           ${!inSubView && !m.analyticsLocked && (m.hasOverview || (m.earnings && m.earnings.total != null)) ? `<button type="button" class="icon-btn share-btn" data-act="share" title="${L('分享数据卡片', 'Share stats card')}" aria-label="${L('分享数据卡片', 'Share stats card')}">${ICONS.share}</button>` : ''}
           ${!inSubView && !m.analyticsLocked ? `<button type="button" class="icon-btn rg-head-btn${ui.replyGuard && ui.replyGuard.pendingCount > 0 ? ' has-dot' : ''}" data-act="reply-guard-open" title="${L('评论区巡检 · 批量起草回复', 'Reply Patrol · Batch draft comments')}" aria-label="${L('评论区巡检 · 批量起草回复', 'Reply Patrol · Batch draft comments')}">${ICONS.replyGuard}${ui.replyGuard && ui.replyGuard.pendingCount > 0 ? '<i class="rg-badge-dot" aria-hidden="true"></i>' : ''}</button>` : ''}
           ${!ui.showSettings && !ui.showPro ? `<button type="button" class="icon-btn${ui.syncing ? ' spinning' : ''}" data-act="sync-now" title="${L('立即同步', 'Sync now')}" aria-label="${L('立即同步', 'Sync now')}">${ICONS.sync}</button>` : ''}
-          ${!ui.showPro ? `<button type="button" class="pro-head-btn${isPro ? ' is-pro' : ''}${ui.showPro ? ' active' : ''}" data-act="pro-panel" title="${L('XGuru Pro 会员权益', 'XGuru Pro Benefits')}" aria-label="${L('XGuru Pro 会员权益', 'XGuru Pro Benefits')}">${PRO_MASCOT_MINI_SVG}<span>${isPro ? 'Pro ✓' : 'Pro'}</span></button>` : ''}
+          ${xcosUiOn() && !ui.showPro ? renderCloudButton(ui) : !ui.showPro ? `<button type="button" class="pro-head-btn${isPro ? ' is-pro' : ''}${ui.showPro ? ' active' : ''}" data-act="pro-panel" title="${L('XGuru Pro 会员权益', 'XGuru Pro Benefits')}" aria-label="${L('XGuru Pro 会员权益', 'XGuru Pro Benefits')}">${PRO_MASCOT_MINI_SVG}<span>${isPro ? 'Pro ✓' : 'Pro'}</span></button>` : ''}
           <button type="button" class="icon-btn${ui.showSettings ? ' active' : ''}" data-act="settings" title="${ui.showSettings ? L('返回面板', 'Back to panel') : L('设置', 'Settings')}" aria-label="${ui.showSettings ? L('返回面板', 'Back to panel') : L('设置', 'Settings')}">${ICONS.settings}</button>
           <button type="button" class="icon-btn" data-act="collapse" title="${L('收起', 'Collapse')}" aria-label="${L('收起', 'Collapse')}">${ICONS.collapse}</button>
         </span>

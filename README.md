@@ -2,7 +2,7 @@
 > **本分支 `creator-os` 是基于 XGuru 的个人自用二次开发版本「X Creator OS」，不是 XGuru / 蓝V大神 的官方版本，也不对外分发。**
 > 扩展名称与工具栏图标已更换；上游源码继续遵循 AGPL-3.0，原作者的品牌与商店资产归原作者所有。
 > 二开说明见 [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md)、[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/STRATEGY_ENGINE.md](docs/STRATEGY_ENGINE.md)、[docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md)、[docs/ACCEPTANCE_TESTS.md](docs/ACCEPTANCE_TESTS.md) 与 [CHANGELOG.md](CHANGELOG.md)。
-> 本版本默认关闭上游的定时重放、自动巡检、一键发布、X Grok 与 Pro 云服务，且不通过任何接口代发内容。
+> 本版本默认关闭上游的定时重放、自动巡检、一键发布与 X Grok，且不通过任何接口代发内容；XGuru Pro 云服务换成你自己的后端（可选，见 [sync-server](sync-server/README.md)）。
 > 新增的「战略徽章」在信息流中做本地初筛；只有点击「分析价值」时才会调用你自己配置的 OpenAI 兼容 API，或用 ChatGPT 账号登录（Sign in with ChatGPT）使用 ChatGPT 套餐的额度；也可以选择「手动转交」：复制提示词到 ChatGPT 等聊天工具，再把回复粘贴回来，扩展不发任何 AI 请求。配置入口：扩展详情 →「扩展程序选项」。所有互动和发布都由你本人完成。
 
 <div align="center">
@@ -105,7 +105,7 @@ npm run pack    # 打出可上传或分发的 zip 包到 dist/
 
 | 目录与文件 | 职责 |
 | --- | --- |
-| `manifest.json` | MV3 清单：仅申请 `storage`，`host_permissions` 默认聚焦 `x.com` / `twitter.com` / `xguru.org`，自定义 API 域名按需触发 `optional_host_permissions` |
+| `manifest.json` | MV3 清单：仅申请 `storage`，`host_permissions` 只有 `x.com` / `twitter.com`，自定义 API 与云端同步的域名按需触发 `optional_host_permissions` |
 | `src/page/net-tap.js` | MAIN world 只读拦截页面自身分析请求、时间线爆款数据与路由切换，支持跨天同源重放 |
 | `src/core/parse.js` | 解析分析与收益页数据、Relay / classic 双协议适配与面板白名单路由判断 |
 | `src/core/estimate.js` / `tz.js` | 周二截止窗口校准、单价区间估算、滚动 90 天预测与多时区统计切分 |
@@ -121,7 +121,7 @@ npm run pack    # 打出可上传或分发的 zip 包到 dist/
 ## 隐私与安全边界
 
 - **本地免费为主**：扩展仅声明 `storage` 权限，不申请 `tabs`、`cookies` 或 `<all_urls>`。所有免费核心能力（收益校准、达标追踪、流速雷达、对标库、X Grok 与自带 API Key 创作）全部在你的浏览器本机 `chrome.storage.local` 运行。
-- **可选云端与外网连接**：`https://xguru.org/*` 仅在你主动打开精选博主分身包预览，或主动粘贴激活可选的 XGuru Pro 凭证时用于云同步、精选包与托管 AI；当你配置自己的第三方 OpenAI 兼容接口时，才会按需向 Chrome 申请对应站点的 `optional_host_permissions`。
+- **可选云端与外网连接**：本版本不连接 `xguru.org`；当你配置自己的第三方 OpenAI 兼容接口，或把云端同步连到自己的后端时，才会按需向 Chrome 申请对应站点的 `optional_host_permissions`。
 - **非官方工具**：收益预估基于你本人的历史实发记录推算，实际结算以 X 官方为准。
 
 ## 开源协议与品牌说明

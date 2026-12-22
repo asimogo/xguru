@@ -796,7 +796,9 @@ test('「近期我的爆款」：功能开启时每行有「续写」（与链�
     assert.ok(!/<a class="post[^>]*>(?:(?!<\/a>)[\s\S])*seq-open/.test(on), '按钮不在链接里');
     // 关闭本功能：与原来相同
     globalThis.XP.safety.getConfig = () => Safety.normalizeConfig({ growth: { enabled: false } });
-    assert.equal(view.render(view.buildModel(acct, settings, now), { collapsed: false }), off);
+    // 总开关打开时，标题栏的 Pro 入口换成云端同步（xcos-sync），与本功能无关，比较时不算
+    const rest = (html) => html.replace(/<button type="button" class="pro-head-btn[\s\S]*?<\/button>/, '');
+    assert.equal(rest(view.render(view.buildModel(acct, settings, now), { collapsed: false })), rest(off));
     // 排行与数值不受影响
     assert.deepEqual(view.buildModel(acct, settings, now).top.map((p) => [p.id, p.impressions]), m.top.map((p) => [p.id, p.impressions]));
   } finally {

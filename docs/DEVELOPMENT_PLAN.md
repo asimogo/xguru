@@ -196,6 +196,22 @@
 - 做法见 `ARCHITECTURE.md` §7.14。
 - 对上游文件的修改：`view.js` 抽出 `renderStyleCardBlock`，`renderVoicePicker` 加排列、候选与展开；`main.js` 的 `copilot-/rg-style-card-open`、`copilot-/rg-quick-voice-submit`、`copilot-go-bm`、`bm-style-*` 与输入框按键。`benchmarks.js` 不改。
 
+### 3.15 云端同步（使用反馈）
+
+- 问题：换电脑或删掉插件重装后，要手动导入备份才能恢复；上游的 Pro 云同步要付费，也不带 X Creator OS 的内容。
+- 试过又放弃的做法：把备份自动存进本机文件夹（「保险箱」）。每次重装要重新授权文件夹，换电脑也帮不上忙，账号主人觉得太麻烦，没有提交。
+- 比较过的做法：
+
+  | 做法 | 结论 |
+  |---|---|
+  | Google Drive | 不用自己维护服务，但要在 Google Cloud 登记应用并处理登录，新增权限；没有「别的电脑先改过就不覆盖」的写入 |
+  | 自己的 NAS | **采用**。账号主人已有 PostgreSQL 与 Cloudflare 隧道，数据留在自己手里 |
+
+- 决定：账号主人担心停电，因此以本机为主，服务器只是中转与备份，关机时不影响使用。只给一个人用，所以一段连接码就够，不做账号系统。服务端用账号主人熟悉的 NestJS。
+- 做法见 `ARCHITECTURE.md` §7.15，安装见 `sync-server/README.md`。
+- 对上游文件的修改：`background.js` 载入同步模块并处理 `xcos:sync-kick`、`xcos:sync`，`xcos:open-options` 支持 `section`；`main.js` 读取同步状态、切回页面时叫后台、`cloud-sync` 与清空数据的确认文字；`view.js` 标题栏按钮与状态条，X Creator OS 开启时不显示其他 Pro 入口；`styles.js` 三条样式；`manifest.json` 去掉 `xguru.org`。
+- 2026-12-22 已部署到账号主人的 NAS：单独的容器、数据库与用户，隧道接到自己的域名。地址与令牌不写进仓库。
+
 ## 4. 同步上游
 
 ```bash

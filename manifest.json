@@ -31,8 +31,7 @@
   ],
   "host_permissions": [
     "https://x.com/*",
-    "https://twitter.com/*",
-    "https://xguru.org/*"
+    "https://twitter.com/*"
   ],
   "optional_host_permissions": [
     "https://api.openai.com/*",

@@ -115,6 +115,10 @@
 | `src/core/xcos-voices.js` | 内容脚本 / 设置页 / Node | 写作分身（§7.14）：排列顺序、使用次数、输入时从分身库匹配 |
 | `src/content/xcos-quote.js` | 内容脚本 / Node | 「引用短评」直接引用原推（§7.12）：判断哪些草稿要引用、找原推的转推按钮与菜单里的「引用」、确认引用卡片 |
 | `src/core/xcos-upstream.js` | 设置页 / Node | 全量备份里的上游设置（§7.9）：带哪些、不带哪些及原因、导入校验、变化列表、合并对标账号与黑名单 |
+| `src/core/xcos-sync-items.js` | 后台 / 设置页 / Node | 云端同步（§7.15）：哪些内容同步、怎么拆成小项与写回、两边都改过时怎么合、内容指纹、给人看的名称；纯函数 |
+| `src/core/xcos-sync.js` | 后台 / 设置页 / Node | 云端同步（§7.15）：连接码、密钥派生与加密、请求与错误说明、同步过程（扫描 → 读取 → 送出） |
+| `src/options/sync-panel.js` | 设置页 | 「云端同步」一栏：生成与填写连接码、选择以哪边为准、状态、API Key 开关、历史版本 |
+| `sync-server/` | 自己的服务器 | 同步服务（NestJS + PostgreSQL），单独安装，不随扩展打包；说明见 `sync-server/README.md` |
 | `src/core/xcos-draft.js` | 内容脚本 / Node | 写稿、爆款拆解、评论区巡检、风格卡与爆款公式通道（Phase 2 先行项）：引擎选择、生成前的发送范围说明、写稿 / 拆解 / 巡检 / 风格卡 / 爆款公式消息（系统规则 + 账号战略摘要 + 上游提示词原文；风格卡不带战略）、推文事实转写稿素材、原创角度转写稿方式、各类输出上限（`maxTokensFor`：写稿与续写 16000 token，即 `LONG_DRAFT_TOKENS`，单条草稿最长 12000 字；拆解、风格卡、爆款公式 2000；批量巡检 3000）、写作输出语言（`outputLanguage` / `promptLanguage`：跟随原推，没有原推时按账号主要语言）；纯函数 |
 | `src/core/xcos-coarse.js` | 内容脚本 / Node | 粗鄙流（Coarse Satire，`coarse_satire`）写作风格（Phase 2 先行项，规范见 [COARSE_SATIRE_SPEC.md](COARSE_SATIRE_SPEC.md)）：原创版 / 回复版提示词与示例（逐字取自规范原样发送；V3.2 起不带入账号的个人特征，不收账号名称、Handle 或账号战略，所有账号得到相同的消息）、选项与请求规范化（V3.1 起没有风格选项与题材适配判断：选了就直接起草，指定强度照写）、消息构建（素材 JSON 编码后放在 `<source_content>` 中）、结构化结果校验、结果转草稿卡片（多版本带每版的「适合」与推荐的那版）、采用记录的风格信息、发送范围说明、风格卡片与图标（`icons/tpl-coarse_satire.png`）；只经 X Creator OS 网关；纯函数 |
 | `src/core/radar.js`（扩展） | 内容脚本 / Node | `extractTweetFacts / extractTimelineFacts`：缺失字段保留 `null` |
@@ -201,7 +205,9 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:chatgpt-signout` | 仅设置页 | 吊销刷新令牌（会话中的与「记住登录」保存的；网络或服务端错误时各最多 3 次），清除内存与本机保存的令牌；`forget: true` 时同时忘记账号注册，保留本机标识（未登录时也可用，即设置页的「重新注册应用」） |
 | `xcos:chatgpt-remember` | 仅设置页 | 设置页保存「记住登录」开关后调用：开关打开且已登录时把当前续期令牌写入 `xcos:chatgptSaved`，关闭时立即删除 |
 | `xcos:chatgpt-ack-welcome` | 仅设置页 | 记录已看过「You’re using your ChatGPT plan」提示 |
-| `xcos:open-options` | 内容脚本 | 打开扩展设置页 |
+| `xcos:open-options` | 内容脚本 | 打开扩展设置页；`section` 指定打开哪一栏 |
+| `xcos:sync-kick` | 内容脚本、设置页 | 叫后台看看其他电脑有没有新内容；没有连接时什么都不做。不带参数，也不返回内容 |
+| `xcos:sync` | 仅设置页 | 云端同步的操作 `op`：`connect`、`now`、`disconnect`、`keys`（API Key 同步开关）、`code`（取回连接码）、`history`、`restore` |
 | `xcos:growth-op` | 内容脚本、设置页 | 续写与回看的唯一写入入口：检查账号名与功能开关（关闭时只接受 `clear` 与 `merge`），按存储键排队，读 `xcos:growth:<handle>` 与 `acct:<handle>.posts` 核对帖子归属后执行 `growth.applyOp`，有变化才写入；返回 `{ ok, code, changed, state, counts }`。`merge`（导入，不核对帖子归属，见 §7.9）只接受本扩展页面 |
 
 调用方式为「ChatGPT 账号」时：`xcos:ai-chat` 依次检查已登录（内存中有令牌，或打开了「记住登录」且本机保存了续期令牌）、已授权订阅额度（`chatgpt.tokens.use.direct`）、本次会话未被判定为不符合条件、已选模型、已授权 api.openai.com 与每日预算，然后用 `chatgpt-plan.runResponses` 调用 `POST https://api.openai.com/v1/responses`（Bearer 访问令牌，快过期时先刷新，401 时强制刷新一次再试；内存中没有令牌时用本机保存的续期令牌换取），返回 `channel: 'chatgpt'`；额度用完时返回 `chatgpt_usage_limit` 与 `manageUsageUrl`。`xcos:ai-models` 改为 `GET https://api.openai.com/v1/models`。`xcos:ai-status` 增加 `chatgpt` 对象（是否登录、是否只是记住的登录（`restorable`，查询状态不发网络请求）、「记住登录」开关、是否授权订阅额度、令牌到期时间、是否有进行中的登录、最近错误、所选模型、权限），邮箱只返回给设置页。
@@ -210,7 +216,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 调用方式为「手动转交」时，`xcos:ai-chat` 与 `xcos:ai-models` 一律返回 `manual_mode`，不发请求；`xcos:ai-status` 返回 `mode` 与 `relayModelLabel`。手动转交的复制、粘贴与解析都在内容脚本内完成，不经过后台。
 
-后台只接受本扩展发出的消息，且来源必须是 x.com 页面或本扩展页面；`xcos:ai-models`、`xcos:ai-compat-reset` 与所有 `xcos:chatgpt-*` 消息只接受本扩展页面。
+后台只接受本扩展发出的消息，且来源必须是 x.com 页面或本扩展页面；`xcos:ai-models`、`xcos:ai-compat-reset`、`xcos:sync` 与所有 `xcos:chatgpt-*` 消息只接受本扩展页面。
 
 ### 7.4 新增存储键
 
@@ -230,6 +236,9 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:onboardDismissed` | 内容脚本（`main.js`） | 上游首次引导弹窗的关闭时间；存在时不再弹出（所有账号通用） |
 | `xcos:growth:<handle 小写>` | 后台（`xcos:growth-op`） | 续写与回看：已确认的关联（按续篇 ID）与草稿；不含评论、素材与 AI 回复；进备份，随「清除评估、决策、续写与草稿」删除。结构见 [GROWTH_ENGINE.md](GROWTH_ENGINE.md) §4 |
 | `xcos:draft:<handle 小写>:<id>` | 内容脚本（`main.js`） | 自动保存的写稿草稿，一份一个键：各方向正文、所选参数、切换过的版本、参考推文的公开内容；不含账号战略与提示词。保留 7 天，每个账号最多 20 份；不进备份，随「清除评估、决策、续写与草稿」删除（§7.11） |
+| `xcos:sync` | 后台 | 云端同步的连接与状态：服务地址、设备标识与名称、上次同步时间、待送出的项数、错误说明；不含密钥。存在就表示已连接 |
+| `xcos:syncSecret` | 后台 | 连接码里的密钥。能读写云端的全部内容，不进备份与同步，断开时删除 |
+| `xcos:syncState` | 后台 | 每一项上次同步时的指纹与版本号、本机改过还没送出的项与改动时间；不含内容 |
 
 上游面板的「清空数据」（`store.clearAll`）只删除不以 `xcos:` 开头的键，上表中的数据全部保留；它们由扩展设置页导出、导入或清除（§7.9）。
 
@@ -489,3 +498,50 @@ setHandle → loadSavedDrafts：读出并校验，清掉过期与损坏的
 - **输入匹配**（`xcosVoices.suggest / pick`）：账号与名字经 `textMatch.foldText` 折叠后比较，依次为账号相同、名字相同、账号开头、名字开头、包含；最多 5 条。输入的是主页链接时只认那一个账号。输入时 `patchVoiceSuggest` 只换候选列表，不重绘输入框。回车与「设为分身」使用高亮的那一条。
 - **风格卡**（`view.renderStyleCardBlock`，从对标详情页抽出，三处共用）：展开状态是 `ui.copilot.styleCardFor` / `ui.replyGuard.styleCardFor`，值为账号名，换了分身自然收起。编辑与报错记着属于哪个账号（`bmStyleEditFor`、`bmStyleErrorFor`），不会显示到别的账号上。正在编辑风格卡时，面板头部不重绘。
 - 没有主面板的页面（`!isPanelAllowed()`，如推文页）上，「+ 对标」改为打开输入框。
+
+### 7.15 云端同步
+
+账号主人要在换电脑、重装插件后自动恢复原来的设置，并且只用自己的服务器。上游的 Pro 云同步要付费、数据存在 xguru.org，也不认识 X Creator OS 的内容，因此另做一套来代替它：`proCloud` 不再列入 `SAFETY_FEATURES`，没有开关、始终关闭，上游代码里的检查保留，合并上游时不用改。
+
+```
+各台电脑的扩展后台 ──HTTPS──> Cloudflare 隧道 ──> sync-server（NAS 上的容器）──> PostgreSQL
+```
+
+**拆成小项**（`xcos-sync-items.js`）。本机存储里一个键常常装着很多东西，例如一个 X 账号的全部上游数据是一个键。整键同步的话，两台电脑各改一处就会互相盖掉，所以拆开：每个设置一项、每个分身一项、每份草稿一项、每天的评估与决策各一项。写回时只改收到的那几项，同一个键里的其他内容不动。
+
+| 类 | 内容 | 何时送出 | 旧版本 |
+|---|---|---|---|
+| `note` | 用户自己写的、选的：上游设置、账号战略、分身与风格卡、黑名单 | 改动后约 3 秒 | 改掉与删掉的都留 |
+| `mark` | 自动产生的记录：评估、决策、续写、草稿、使用次数 | 改动后约 3 秒 | 只在删除时留 |
+| `stat` | 从 X 取来的统计：每日数据、帖子数据、请求模板 | 最多每 30 分钟一次 | 只在删除时留 |
+| `sealed` | API Key、AI 接口设置、总开关与安全开关 | 改动后约 3 秒，加密 | 不留 |
+
+不同步的有：ChatGPT 登录、XGuru Pro 令牌、诊断日志、AI 用量、连接码本身、抓来的热点与标杆推文。完整清单与原因在 `EXCLUDED` 与 `ACCT_SKIPPED`；上游新增设置或账号字段时，测试会失败并提醒归类。请求模板只在 `authorization` 是 X 网页版对所有访客相同的公开标识时才同步。
+
+**同步一次**（`xcos-sync.js` 的 `cycle`，只在后台运行，一次一件事）：
+
+1. 扫描：把本机存储拆成小项，与上次同步时的指纹比较，得到本机改了哪些、什么时候改的，先存进 `xcos:syncState`。
+2. 读取：`GET /v1/changes?since=<上次读到的版本号>`。本机没改过的直接写回；两边都改过的合并。
+3. 送出：`POST /v1/push`，每一项带「我上次看到的版本号」。服务器发现别的电脑先改过时不覆盖，把它的那份带回来，再合一次（最多 4 轮）。
+
+触发时机：本机存储变化、浏览器启动、扩展更新、打开或切回 X 页面（离上次同步不到 1 分钟时不再读）、设置页点「立即同步」。没有定时器，因此不需要 `alarms` 权限：两台电脑同时开着时，另一台的改动在下次切回 X 页面时出现；连不上时积下的改动，恢复后在下一次触发时送出（失败后 30 秒到 5 分钟内不重试，「立即同步」除外）。
+
+**两边都改过同一项**（`merge`）：记录类取合集，同一条以后改的为准；风格卡看它自己的更新时间，一边提炼了风格卡、另一边只改了赛道时两处都保留；其余以改动时间晚的为准。用的是各台电脑自己的时钟，比服务器快的按服务器时间算。
+
+**第一次连接**：本机没有自己的内容（刚装好）时直接恢复。两边都有、且有不同的 `note` 或 `sealed` 项时不连接，先列出差别让用户选以哪边为准；其余的项合并。连接后若打开了上游高风险功能，设置页会写明是哪几个。
+
+**特殊情况**：
+
+- 页面恰好在同步写回的同一刻存了旧内容：写回后 1.5 秒内又变回原样的，再写一次；超过这个时间的当成用户自己改的。
+- 服务器换了数据库或从旧备份恢复：版本号或数据库标识对不上时，本机从头比较并补送。
+- 加密项解不开（换过连接码、密文被改过）：当作云端没有，重新送本机的，不删本机内容。
+- 没有同步 Key 时，两台电脑可以各用各的 AI 服务：接口换了域名而本机存着自己的 Key，就不跟着换，免得把这家的 Key 发给另一家。
+- 另一台电脑清掉了 Key 或关掉了 Key 同步：本机的 Key 保留。
+- 认不出的项（别的电脑上版本更新）：不动它。
+- 续写记录原本由后台按账号排队写入，同步写回时排在同一个队列里（`syncLock`）。
+
+**连接码**：`xcsync1.<服务地址>.<密钥>`，在设置页生成。密钥经 HKDF 得到两把互不相关的：访问令牌交给服务器验证，加密密钥（AES-GCM）不离开各台电脑。服务器只存访问令牌的 SHA-256。项的名字参与校验，服务器不能把一项的密文换到另一项上。
+
+**服务端**：三张表，`sync_meta`（数据库标识）、`sync_items`（当前内容）、`sync_history`（旧版本）。内容用 `json` 而不是 `jsonb` 保存，因为后者拒收 `\u0000` 与半个表情。写入用一把事务级的咨询锁排队，版本号取「上一个 + 1」与当前毫秒数中较大的，从旧备份恢复后也不会倒退。
+
+**界面**：设置页「数据与隐私」的「连接我自己的后端服务」（`syncPanel.switchRow`）代替上游的 Pro 开关，连接、历史版本等在「云端同步」。X Creator OS 开启时，主面板标题栏的 Pro 入口换成「云同步」，连接后在下方显示状态，点开是设置页的「云端同步」；其他 Pro 入口（引擎「Pro 云端」、「官方精选包」、开通提示）不显示。关掉 X Creator OS 时面板与上游相同。上游「清空数据」的确认框会写明云端与其他电脑也会一起清空。

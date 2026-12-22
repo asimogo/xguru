@@ -1,7 +1,7 @@
 /*
  * X Creator OS 扩展设置页（运行在扩展自身源，不在 x.com 页面内）。
  * 所有界面用 DOM API 构建，用户数据一律通过 textContent / value 写入，不拼接 HTML。
- * 分区：账号战略、内容评估、AI 模型、数据与隐私、决策记录。
+ * 分区：账号战略、内容评估、AI 模型、云端同步（sync-panel.js）、数据与隐私、决策记录。
  * 应用级（所有账号共用）：AI 模型、数据与隐私里的开关；账号级：战略（含内容评估设置）、评估缓存、决策记录、续写记录，
  * 可按账号一次导出为账号包、一次导入（xcos-pack.js）。
  */
@@ -18,6 +18,7 @@
   const UP = XP.xcosUpstream;
   const Upstream = XP.store; // 上游的存储：面板设置与账号数据
   const Plan = XP.chatgptPlan;
+  const SyncPanel = XP.syncPanel;
   const store = XS && typeof chrome !== 'undefined' && chrome.storage ? XS.createStore(chrome.storage.local) : null;
 
   const state = {
@@ -425,8 +426,11 @@
     if (state.setupHint === 'import' && !state.importPreview && !state.strategies.length && ['strategy', 'privacy'].includes(state.section)) {
       return h('section', { class: 'card', 'data-setup-hint': 'import' }, [
         h('h2', { text: '有以前的备份吗？' }),
-        h('p', { class: 'hint', text: '本机还没有任何设置。如果刚更新、重装或换了电脑，可以从全量备份一次恢复；第一次使用可以忽略。' }),
-        h('div', { class: 'btns' }, [h('button', { type: 'button', class: 'btn pri', text: '从备份导入', onclick: startImport })]),
+        h('p', { class: 'hint', text: '本机还没有任何设置。如果刚更新、重装或换了电脑，可以连接云端同步，或从全量备份一次恢复；第一次使用可以忽略。' }),
+        h('div', { class: 'btns' }, [
+          h('button', { type: 'button', class: 'btn pri', text: '从备份导入', onclick: startImport }),
+          h('button', { type: 'button', class: 'btn', text: '连接云端同步', onclick: () => go('sync') }),
+        ]),
       ]);
     }
     return null;
@@ -1407,9 +1411,13 @@
 
     async function onClear(scope) {
       const text = scope === 'all'
-        ? '清除全部 X Creator OS 数据（账号战略、评估缓存、决策记录、续写记录、自动保存的未发布草稿、当日用量）？API Key、ChatGPT 登录与开关设置保留。此操作不可撤销，建议先导出备份。'
-        : '清除所有账号的评估缓存、决策记录与续写记录（续篇草稿与已确认的关联），以及自动保存的未发布草稿？账号战略保留。此操作不可撤销，建议先导出备份。';
-      if (!window.confirm(text)) return;
+        ? '清除全部 X Creator OS 数据（账号战略、评估缓存、决策记录、续写记录、自动保存的未发布草稿、当日用量）？API Key、ChatGPT 登录与开关设置保留。'
+        : '清除所有账号的评估缓存、决策记录与续写记录（续篇草稿与已确认的关联），以及自动保存的未发布草稿？账号战略保留。';
+      const synced = (await readRaw([XP.xcosSync.CONN_KEY]))[XP.xcosSync.CONN_KEY];
+      const undo = synced
+        ? '已连接云端同步：云端和其他电脑上的这些数据也会一起清除。清错了可以在「云端同步 → 历史版本」撤销。'
+        : '此操作不可撤销，建议先导出备份。';
+      if (!window.confirm(`${text}\n\n${undo}`)) return;
       const removed = await store.clear({ scope });
       await reloadStrategies();
       setStatus(`已清除 ${removed.length} 项数据`);
@@ -1452,14 +1460,18 @@
           }),
         ]),
         h('h3', { text: '本地数据' }),
-        h('p', { class: 'hint', text: '所有数据只保存在本机 chrome.storage.local；本插件没有遥测，不上传运营数据。全量备份包含所有账号的战略、评估、决策与续写记录，应用设置，以及面板设置（小精灵设定、时区等）、对标账号与评论区黑名单，可在新电脑或重装后一次导入。不含 API Key 与登录信息，也不含自动保存的未发布草稿（只在本机留 7 天）。只要一个账号时，在「账号战略」或「决策记录」导出账号包。' }),
-        h('div', { class: 'notice', text: '更新插件时不要点「移除」：Chrome 会连同本机的全部设置、Key 与草稿一起删除。请用新文件覆盖原来的文件夹，到 chrome://extensions 点这个插件卡片上的「重新加载」（圆形箭头）；或者直接加载新文件夹，会替换旧版本。两种方式都会保留设置，之后刷新 X 页面即可。换电脑或必须移除时，先导出全量备份，装好后再导入。' }),
+        h('p', { class: 'hint', text: '数据保存在本机 chrome.storage.local；本插件没有遥测。只有你连接「云端同步」后，才会同步到你自己的服务器。全量备份包含所有账号的战略、评估、决策与续写记录，应用设置，以及面板设置（小精灵设定、时区等）、对标账号与评论区黑名单，可在新电脑或重装后一次导入。不含 API Key 与登录信息，也不含自动保存的未发布草稿（只在本机留 7 天）。只要一个账号时，在「账号战略」或「决策记录」导出账号包。' }),
+        h('div', { class: 'notice', text: '更新插件时不要点「移除」：Chrome 会连同本机的全部设置、Key 与草稿一起删除。请用新文件覆盖原来的文件夹，到 chrome://extensions 点这个插件卡片上的「重新加载」（圆形箭头）；或者直接加载新文件夹，会替换旧版本。两种方式都会保留设置，之后刷新 X 页面即可。换电脑或必须移除时，先连接「云端同步」或导出全量备份，装好后再连接或导入。' }),
         h('div', { class: 'btns' }, [
           h('button', { type: 'button', class: 'btn', text: '导出全量备份（JSON）', onclick: onBackup }),
           h('button', { type: 'button', class: 'btn', text: '从备份或账号包导入', onclick: startImport }),
           h('button', { type: 'button', class: 'btn danger', text: '清除评估、决策、续写与草稿', onclick: () => onClear('data') }),
           h('button', { type: 'button', class: 'btn danger', text: '清除全部 X Creator OS 数据', onclick: () => onClear('all') }),
         ]),
+      ]),
+      h('section', { class: 'card' }, [
+        h('h2', { text: '后端服务' }),
+        syncPanel.switchRow(() => go('sync')),
       ]),
       h('section', { class: 'card' }, [
         h('h2', { text: '上游高风险功能' }),
@@ -1543,6 +1555,7 @@
     { id: 'strategy', label: '账号战略', render: renderStrategy },
     { id: 'evaluation', label: '内容评估', render: renderEvaluation },
     { id: 'ai', label: 'AI 模型', render: renderAi },
+    { id: 'sync', label: '云端同步', render: () => syncPanel.view() },
     { id: 'privacy', label: '数据与隐私', render: renderPrivacy },
     { id: 'decisions', label: '决策记录', render: renderDecisions },
   ];
@@ -1555,15 +1568,36 @@
         type: 'button',
         class: state.section === s.id ? 'on' : '',
         text: s.label,
-        onclick: () => {
-          state.section = s.id;
-          state.messages = null;
-          if (s.id !== 'strategy') state.draft = null;
-          if (s.id === 'ai') refreshAiStatus().then(render);
-          render();
-        },
+        onclick: () => go(s.id),
       }));
     }
+  }
+
+  function go(id) {
+    state.section = id;
+    state.messages = null;
+    if (id !== 'strategy') state.draft = null;
+    if (id === 'ai') refreshAiStatus().then(render);
+    render();
+  }
+
+  /** 云端同步写回本机后，重新读取本页已经读过的内容；正在编辑战略时不动 */
+  async function reloadAll() {
+    if (state.draft) return;
+    await reloadStrategies();
+    await refreshAiStatus();
+    state.setupHint = await detectSetupHint();
+  }
+
+  const syncPanel = SyncPanel.create({ h, field, toggle, setStatus, sendMessage, fmtTime, render, reload: reloadAll });
+
+  function watchSync() {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local' || !changes[XP.xcosSync.CONN_KEY]) return;
+      Promise.all([syncPanel.load(), reloadAll()]).then(() => {
+        if (state.section === 'sync' || state.section === 'privacy') render();
+      }).catch(() => {});
+    });
   }
 
   function render() {
@@ -1626,6 +1660,8 @@
     Safety.onChange((cfg) => { state.config = cfg; });
     watchChatgptState();
     watchLoginTab();
+    watchSync();
+    await syncPanel.load();
     await reloadStrategies();
     await refreshAiStatus();
     state.setupHint = await detectSetupHint();

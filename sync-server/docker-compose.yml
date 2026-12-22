@@ -1,0 +1,41 @@
+# 群晖 Container Manager：「项目 → 新增」，路径选本文件夹。密码与令牌写在同目录的 .env（照 .env.example 填）
+name: xcos-sync
+
+services:
+  api:
+    build: .
+    image: xcos-sync
+    container_name: xcos-sync
+    # 停电后随 NAS 一起启动；数据库还没起来时会自己等
+    restart: unless-stopped
+    init: true
+    environment:
+      SYNC_TOKEN_HASH: ${SYNC_TOKEN_HASH:?在 .env 里填 SYNC_TOKEN_HASH}
+      PGHOST: ${PGHOST:-host.docker.internal}
+      PGPORT: ${PGPORT:-5432}
+      PGDATABASE: ${PGDATABASE:-xcos_sync}
+      PGUSER: ${PGUSER:-xcos_sync}
+      PGPASSWORD: ${PGPASSWORD:?在 .env 里填 PGPASSWORD}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # 只在 NAS 本机上开放，外面只能经过隧道进来
+    ports:
+      - "127.0.0.1:8787:3000"
+    logging: &logging
+      options:
+        max-size: 5m
+        max-file: "3"
+
+  # 本服务专用的 Cloudflare 隧道，指向 http://api:3000。.env 里有 COMPOSE_PROFILES=tunnel 时才启动；
+  # 已经有别的隧道可用时不需要它
+  tunnel:
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:2026.11.2
+    container_name: xcos-sync-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      - api
+    logging: *logging

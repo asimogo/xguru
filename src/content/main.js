@@ -129,6 +129,25 @@
       return false;
     }
   }
+  /* X Creator OS · 云端同步：同步在后台进行；页面只显示状态，并在打开、切回页面时叫后台看看其他电脑有没有新内容 */
+  const XCOS_SYNC_KEY = 'xcos:sync';
+  const CLOUD_KICK_MS = 5 * 60000;
+  let cloudKickAt = 0;
+  async function loadCloudState() {
+    try {
+      const got = await chrome.storage.local.get(XCOS_SYNC_KEY);
+      ui.cloud = (got && got[XCOS_SYNC_KEY]) || null;
+    } catch (e) {
+      ui.cloud = null;
+    }
+  }
+  function kickCloudSync(minGap) {
+    if (!ui.cloud || document.visibilityState !== 'visible' || Date.now() - cloudKickAt < minGap) return;
+    cloudKickAt = Date.now();
+    try {
+      chrome.runtime.sendMessage({ type: 'xcos:sync-kick' }, () => { void chrome.runtime.lastError; });
+    } catch (e) { /* 扩展更新过：刷新页面后恢复 */ }
+  }
   function persistOnboardDismissed() {
     try {
       Promise.resolve(chrome.storage.local.set({ [XCOS_ONBOARD_DISMISSED_KEY]: Date.now() })).catch(() => {});
@@ -2553,7 +2572,7 @@
   async function loadOfficialPacksCatalog({ force = false } = {}) {
     if (!safetyAllows('proCloud')) {
       ui.officialPacksLoading = false;
-      ui.officialPacksError = safetyBlockedNote('连接 XGuru Pro 云服务', 'XGuru Pro cloud');
+      ui.officialPacksError = V.L('本版本不连接 XGuru Pro 云服务，没有官方包', 'XGuru Pro is not available in this build');
       renderSoon();
       return [];
     }
@@ -6228,6 +6247,11 @@
     } else if (act === 'xcos-open-options') {
       xcosCall('openOptions');
       return;
+    } else if (act === 'cloud-sync') {
+      try {
+        chrome.runtime.sendMessage({ type: 'xcos:open-options', section: 'sync' }, () => { void chrome.runtime.lastError; });
+      } catch (e) { /* 扩展更新过：刷新页面后恢复 */ }
+      return;
     } else if (act === 'coarse-opt') {
       const cp = ui.copilot;
       if (!cp || !XC || cp.loading) return;
@@ -6910,7 +6934,10 @@
       if (!confirm(V.L(
         '清空 蓝V大神 在本机保存的数据？\n\nX Creator OS 的账号战略、评估与决策记录、AI 设置与 Key 会保留，可在扩展设置页单独导出或清除。',
         'Clear XGuru data stored on this device?\n\nX Creator OS strategies, evaluations, decision log, AI settings and key are kept. Export or clear them in the extension options page.'
-      ))) return;
+      ) + (ui.cloud ? V.L(
+        '\n\n已连接云端同步：云端和其他电脑上的这些数据也会一起清空。清错了可以在扩展设置页「云端同步 → 历史版本」撤销。',
+        '\n\nCloud sync is on: this data is also cleared in the cloud and on your other computers. You can undo it in the extension options page, Cloud sync history.'
+      ) : ''))) return;
       await S.clearAll();
       if (Log && typeof Log.clearLogs === 'function') await Log.clearLogs();
       settings = await S.loadSettings();
@@ -6991,6 +7018,7 @@
       syncFeedVelocityBadges();
       if (settings.copilotFeedBtn !== false || settings.feedVelocityBadge !== false) scheduleTimelineScan();
     }
+    if (changes[XCOS_SYNC_KEY]) ui.cloud = changes[XCOS_SYNC_KEY].newValue || null;
     if (handle && changes['acct:' + handle.toLowerCase()]) {
       acct = changes['acct:' + handle.toLowerCase()].newValue || S.emptyAccount(handle);
       await syncOnboardingState();
@@ -7013,9 +7041,11 @@
     checkRadarAutoSync();
     checkBenchmarkAutoSync();
     checkReplyGuardAutoScan();
+    kickCloudSync(CLOUD_KICK_MS);
   }, 30000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
+      kickCloudSync(0);
       checkAutoSync();
       checkRadarAutoSync();
       checkBenchmarkAutoSync();
@@ -7738,8 +7768,9 @@
 
   (async () => {
     logEvent('info', 'boot', { path: location.pathname });
-    const [s, cachedHandle, onboardDismissed] = await Promise.all([S.loadSettings(), S.loadLastHandle(), loadOnboardDismissed()]);
+    const [s, cachedHandle, onboardDismissed] = await Promise.all([S.loadSettings(), S.loadLastHandle(), loadOnboardDismissed(), loadCloudState()]);
     settings = s;
+    kickCloudSync(0);
     if (onboardDismissed) ui.dismissOnboard = true;
     ui.collapsed = !!settings.collapsed;
     if (settings.embedSidebar !== false) startMountObserver();

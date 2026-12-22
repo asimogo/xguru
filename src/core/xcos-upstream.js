@@ -221,7 +221,7 @@
     return counts;
   }
 
-  const api = { SETTINGS_KEY, ACCT_PREFIX, SETTINGS, EXCLUDED, MAX_CREATORS, MAX_BLACKLIST, exportUpstream, parseUpstream, settingsPlan, isPristine, mergeAccount };
+  const api = { SETTINGS_KEY, ACCT_PREFIX, SETTINGS, EXCLUDED, MAX_CREATORS, MAX_BLACKLIST, exportUpstream, parseUpstream, settingsPlan, isPristine, mergeAccount, safeAvatar };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { xcosUpstream: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
