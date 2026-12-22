@@ -682,6 +682,8 @@
     };
   }
 
+  const isStopword = (w) => EN_STOPWORDS.has(w) || ZH_STOPWORDS.has(w);
+
   function tokenizeText(text) {
     const s = String(text || '').toLowerCase();
     const tokens = new Set();
@@ -919,6 +921,7 @@
     extractDomTweetMetrics,
     extractCreatorProfile,
     matchRelevance,
+    isStopword,
     mergeSeen,
     radarTweets,
     mergeRadar,

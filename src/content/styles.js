@@ -1349,7 +1349,7 @@ b { font-weight: 700; }
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   margin-top: 6px;
 }
-.cp-row-tags { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.cp-row-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .cp-row-btns { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; margin-top: 1px; }
 .cp-row-foot .cp-row-btns {
   flex-direction: row; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 0;
@@ -1370,7 +1370,7 @@ b { font-weight: 700; }
 .rp-switch i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: transform .15s ease; }
 .rp-switch.on i { background: var(--blue); opacity: 1; }
 .rp-switch.on i::after { transform: translateX(12px); }
-.rp-switch:focus-visible, .rp-fold:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
+.rp-switch:focus-visible, .rp-fold:focus-visible, .rp-vote:focus-visible, .rp-link:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
 .rp-form { margin: 0 0 8px; padding: 9px 10px; border-radius: 12px; background: var(--soft); border: 1px solid var(--line); }
 .rp-field { display: block; margin-top: 8px; font-size: 11px; line-height: 1.4; color: var(--mute); }
 .rp-field b { color: var(--fg); font-size: 12px; }
@@ -1386,6 +1386,13 @@ b { font-weight: 700; }
 .rp-sim a { display: block; padding: 2px 0; font-size: 11.5px; line-height: 1.4; color: var(--mute); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-sim a:hover { color: var(--blue); }
 .rp-sim b { color: var(--fg); }
+.rp-sim li { display: flex; align-items: center; gap: 6px; }
+.rp-sim li a { flex: 1 1 auto; min-width: 0; }
+.rp-link { flex: none; font-size: 11.5px; font-weight: 600; color: var(--blue); }
+.rp-link:hover { text-decoration: underline; }
+.rp-vote.on, .wrap.dark .rp-vote.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+.rp-undo { padding: 8px 4px; font-size: 11.5px; color: var(--mute); border-bottom: 1px solid var(--line); }
+.cp-tag.rp-learn { background: var(--soft); color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); }
 
 /* 对标账号列表与详情 */
 .bm-top .pill-filters.scroll-x { width: 100%; }

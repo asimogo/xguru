@@ -39,6 +39,7 @@
       gqlTemplates: {},
       radar: { items: [], updatedAt: 0, lastAutoSyncAt: 0 },
       radarPrefilter: {},
+      radarFeedback: {},
       benchmarks: { list: [], candidates: [], dismissed: [], updatedAt: 0, lastAutoSyncAt: 0 },
       copilot: { peekDay: '', peekCount: 0, lastPeekAt: 0, mutedUntil: 0, seenIds: [], adopted: [] },
       replyGuard: { blacklist: [], repliedIds: [], skippedIds: [], lastScanAt: 0, lastPeekAt: 0, peekDay: '', peekCount: 0, mutedUntil: 0 },

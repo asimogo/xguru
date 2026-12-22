@@ -12,6 +12,7 @@
   const isNode = typeof module !== 'undefined' && module.exports;
   const UP = () => (isNode ? require('./xcos-upstream.js') : root.XP.xcosUpstream);
   const Store = () => (isNode ? require('./store.js') : root.XP.store);
+  const Learn = () => (isNode ? require('./radar-learn.js') : root.XP.radarLearn);
   const Safety = () => (isNode ? require('./safety.js') : root.XP.safety);
 
   const SETTINGS = 'settings';
@@ -45,7 +46,7 @@
     stats: ['analyticsLocked', 'recent', 'recentHourly', 'todayTrace', 'backfillHourly', 'verifiedFollowers', 'followers', 'ocr', 'updated'],
   };
   /** 单独成一项的字段 */
-  const ACCT_SINGLE = { daily: 'daily', posts: 'posts', titles: 'articleTitles', formula: 'topFormula', prefilter: 'radarPrefilter' };
+  const ACCT_SINGLE = { daily: 'daily', posts: 'posts', titles: 'articleTitles', formula: 'topFormula', prefilter: 'radarPrefilter', learn: 'radarFeedback' };
   const TEMPLATES = ['syncTemplates', 'radarTemplates', 'gqlTemplates'];
   /** 只同步其中一部分的字段：benchmarks 不含抓来的推文与候选，copilot 只要采用记录，replyGuard 不含提醒计数，postSnaps 只要近两天 */
   const ACCT_PARTIAL = ['benchmarks', 'copilot', 'replyGuard', 'postSnaps'].concat(TEMPLATES);
@@ -69,7 +70,7 @@
   const SEALED = new Set(['cfg/ai', 'set/ai', 'key/ai', 'key/xguru']);
   const KIND = { set: 'note', cfg: 'sealed', strategy: 'note', flag: 'mark', opt: 'mark', data: 'mark', growth: 'mark', draft: 'mark' };
   const ACCT_KIND = {
-    voice: 'note', blacklist: 'note', prefilter: 'note', base: 'mark', voiceuse: 'mark', dismissed: 'mark', replied: 'mark', adopted: 'mark', formula: 'mark',
+    voice: 'note', blacklist: 'note', prefilter: 'note', base: 'mark', voiceuse: 'mark', dismissed: 'mark', replied: 'mark', adopted: 'mark', formula: 'mark', learn: 'mark',
     stats: 'stat', daily: 'stat', posts: 'stat', titles: 'stat', templates: 'stat', snaps: 'stat',
   };
 
@@ -398,6 +399,7 @@
     if (part === 'posts') return unionBy(older, newer, (p) => p.id, (a, b) => (a.seenAt || 0) >= (b.seenAt || 0)).sort(desc('createdAt'));
     if (part === 'blacklist') return unionBy(older, newer, (x) => low(x && x.handle)).sort(desc('addedAt')).slice(0, UP().MAX_BLACKLIST);
     if (part === 'adopted') return unionBy(older, newer, (x) => `${x.at}|${x.snippet}`).sort(desc('at')).slice(0, 50);
+    if (part === 'learn') return Learn().merge(older, newer);
     if (part === 'dismissed') return tail(older, newer, 500);
     if (part === 'replied') return { repliedIds: tail(older.repliedIds, newer.repliedIds, 400), skippedIds: tail(older.skippedIds, newer.skippedIds, 400) };
     if (part === 'voiceuse') {
@@ -451,7 +453,7 @@
 
   const PART_LABELS = {
     base: '账号资料', stats: '数据统计', daily: '每日数据', posts: '帖子数据', titles: '文章标题', templates: '同步模板', snaps: '当日曝光记录',
-    voiceuse: '分身使用次数', dismissed: '不再推荐的账号', replied: '巡检已处理记录', adopted: '采用过的草稿记录', formula: '爆款公式', blacklist: '评论区黑名单', prefilter: '智能初筛与关注的主题',
+    voiceuse: '分身使用次数', dismissed: '不再推荐的账号', replied: '巡检已处理记录', adopted: '采用过的草稿记录', formula: '爆款公式', blacklist: '评论区黑名单', prefilter: '智能初筛与关注的主题', learn: '智能初筛的反馈',
   };
   const DATA_LABELS = { ev: '评估缓存', dec: '决策记录', done: '已处理标记', info: '账号名' };
 

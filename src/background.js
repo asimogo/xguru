@@ -1072,7 +1072,7 @@
     }
     if (typeof importScripts === 'function' && !(root.XP && root.XP.xcosSync)) {
       try {
-        importScripts('core/store.js', 'core/xcos-upstream.js', 'core/xcos-sync-items.js', 'core/xcos-sync.js');
+        importScripts('core/store.js', 'core/xcos-upstream.js', 'core/radar-learn.js', 'core/xcos-sync-items.js', 'core/xcos-sync.js');
       } catch (e) { /* 缺失时云端同步不可用，其他功能照常 */ }
     }
     return (root.XP && root.XP.xcosSync) || null;

@@ -2621,7 +2621,7 @@
       const emptyMsg = filter !== 'all' && allItems.length
         ? L('当前筛选下暂无热帖，试试切换到「全部」或继续刷一会儿时间线。', 'No posts match this filter yet. Switch to All or keep scrolling X.')
         : L('暂无 24h 热帖。刷一下 X 首页时间线，或点击右上角「刷新热点」即可自动捕获圈内起势内容。', 'No 24h hot posts yet. Scroll your X Home feed or click Refresh above.');
-      return `${toolbar}<div class="empty-card">${emptyMsg}</div>`;
+      return `${toolbar}<div class="empty-card">${emptyMsg}</div>${smart ? renderPrefilterRejected(m, ui) : ''}`;
     }
 
     const row = (t, i) => {
@@ -2646,7 +2646,7 @@
             <span>· ${L('互动', 'Eng')} ${(Number(t.engRate || 0) * 100).toFixed(1)}%</span>
           </div>${smart ? renderPrefilterNotes(t) : ''}
           <div class="cp-row-foot">
-            <span class="cp-row-tags">${t.isHighMatch ? `<span class="cp-tag">${L('高匹配', 'Match')}</span>` : ''}</span>
+            <span class="cp-row-tags">${smart ? renderPrefilterVotes(t, m, i) : ''}${t.isHighMatch ? `<span class="cp-tag">${L('高匹配', 'Match')}</span>` : ''}</span>
             <div class="cp-row-btns">
               ${isBm ? '' : `<button type="button" class="chip-xs" data-act="bm-quick-add" data-v="${esc(t.authorHandle)}" title="${L('加入对标账号', 'Add to Watchlist')}">+ ${L('对标', 'Watch')}</button>`}
               <button type="button" class="chip-xs pri" data-act="copilot-open" data-src="radar" data-v="${esc(t.id)}">${ICONS.sparkle}<span>${L('借势写', 'Draft')}</span></button>
@@ -2658,13 +2658,17 @@
     if (!parts) return `${toolbar}<div class="cp-list">${shown.map(row).join('')}</div>`;
 
     const open = ui.radarSmart || {};
+    // 刚标「不要」的那条：在原来的位置留一行，可以马上撤销
+    const { undo } = open;
+    const undoAt = undo && smart.rejected.some((c) => c.rejectedBy.includes(undo.id)) ? undo.at : -1;
+    const line = (t, i) => `${i === undoAt ? `<div class="rp-undo">${L('已移出，之后少推相近的', 'Removed. Fewer like this')} · ${renderPrefilterUndo(undo.id, m)}</div>` : ''}${row(t, i)}`;
     const section = (key, list, from, label) => (list.length
-      ? `<button type="button" class="rp-fold" data-act="radar-smart-open" data-v="${key}" aria-expanded="${open[key] ? 'true' : 'false'}">${label}</button>${open[key] ? `<div class="cp-list">${list.map((t, i) => row(t, from + i)).join('')}</div>` : ''}`
+      ? `<button type="button" class="rp-fold" data-act="radar-smart-open" data-v="${key}" aria-expanded="${open[key] ? 'true' : 'false'}">${label}</button>${open[key] ? `<div class="cp-list">${list.map((t, i) => line(t, from + i)).join('')}</div>` : ''}`
       : '');
     const { home, more, low } = parts;
-    return `${toolbar}<div class="cp-list">${home.map((t, i) => row(t, i)).join('')}</div>${
+    return `${toolbar}<div class="cp-list">${home.map(line).join('')}</div>${
       section('more', more, home.length, open.more ? L('收起其余候选', 'Hide the rest') : L(`查看其余 ${more.length} 条候选`, `Show ${more.length} more`))}${
-      section('low', low, home.length + more.length, open.low ? L('收起低分候选', 'Hide low scores') : L(`${low.length} 条低分候选（D 级）已折叠，点开查看`, `${low.length} low-score posts (tier D) folded — show`))}`;
+      section('low', low, home.length + more.length, open.low ? L('收起低分候选', 'Hide low scores') : L(`${low.length} 条低分候选（D 级）已折叠，点开查看`, `${low.length} low-score posts (tier D) folded — show`))}${renderPrefilterRejected(m, ui)}`;
   }
 
   /** 智能初筛：开关、兴趣设置与一行说明 */
@@ -2673,9 +2677,8 @@
     const smart = m.radar && m.radar.smart;
     const st = ui.radarSmart || {};
     const on = Boolean(prefs.enabled);
-    const note = !smart ? ''
-      : !smart.hasInterest ? L('还没有兴趣可参考，先按热度与时效排序。点「兴趣」填写关注的主题。', 'No interests yet — sorted by heat and freshness. Add topics under Interests.')
-      : L(`入选 ${smart.stats.selected} 条 · 折叠相似 ${smart.stats.folded} 条`, `${smart.stats.selected} picked · ${smart.stats.folded} similar folded`);
+    const note = !smart ? '' : `${!smart.hasInterest ? L('还没有兴趣可参考，先按热度与时效排序。点「兴趣」填写关注的主题。', 'No interests yet — sorted by heat and freshness. Add topics under Interests.')
+      : L(`入选 ${smart.stats.selected} 条 · 折叠相似 ${smart.stats.folded} 条`, `${smart.stats.selected} picked · ${smart.stats.folded} similar folded`)} · ${prefilterLearnText(smart.learn)}`;
     const draft = Object.assign({}, prefs, st.draft);
     const field = (key, label, hint, ph) => `<label class="rp-field"><span><b>${label}</b> ${hint}</span>
         <textarea class="set-textarea" data-rp="${key}" maxlength="2000" spellcheck="false" placeholder="${esc(ph)}">${esc(draft[key])}</textarea></label>`;
@@ -2683,6 +2686,7 @@
       <p class="set-hint">${L(`只用于 @${esc(m.handle)}。每行一个主题，同一行用逗号写别名，第一个是显示名称。`, `For @${esc(m.handle)} only. One topic per line; separate aliases with commas, display name first.`)}</p>
       ${field('core', L('核心', 'Core'), L('优先推荐，刚发布、曝光还低的也会收', 'Preferred; fresh low-view posts count too'), '越南, Vietnam, Việt Nam\n工业园, 工業園, industrial park')}
       ${field('related', L('相关', 'Related'), L('次要方向', 'Secondary'), '供应链, 供應鏈, supply chain')}
+      ${smart && smart.learn.good + smart.learn.bad ? `<p class="set-hint">${L(`你点过：对口 ${smart.learn.good} 条，不要 ${smart.learn.bad} 条。只记作者和部分词语，不存正文。`, `Your feedback: ${smart.learn.good} fit, ${smart.learn.bad} skipped. Only authors and some words are kept, not the posts.`)} <button type="button" class="rp-link" data-act="radar-smart-forget">${L('清空反馈', 'Clear feedback')}</button></p>` : ''}
       <div class="rp-form-foot">
         <button type="button" class="mini-act" data-act="radar-smart-edit">${L('取消', 'Cancel')}</button>
         <button type="button" class="mini-act solid" data-act="radar-smart-save">${L('保存并重排', 'Save & re-rank')}</button>
@@ -2692,6 +2696,32 @@
       <button type="button" class="rp-switch${on ? ' on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" data-act="radar-smart" title="${L('在本机过滤、合并相似稿并按你的兴趣排序，不调用 AI；关闭后恢复原榜', 'Filters, folds near-duplicates and ranks by your interests on this device, no AI. Turn off to restore the original list')}"><i aria-hidden="true"></i><span>${L('智能初筛', 'Smart filter')}</span></button>
       ${on ? `<button type="button" class="mini-act" data-act="radar-smart-edit" aria-expanded="${st.edit ? 'true' : 'false'}">${L('兴趣', 'Interests')}</button>` : ''}
     </div>${note ? `<div class="sub-status">${note}</div>` : ''}${form}`;
+  }
+
+  /** 学习排序的进度：还差多少条反馈才启用 */
+  function prefilterLearnText(l) {
+    const total = l.good + l.bad;
+    if (l.active) return L(`已按你的 ${total} 条反馈微调`, `Tuned by your ${total} votes`);
+    if (total < l.minTotal) return L(`反馈 ${total}/${l.minTotal}，满了开始学习`, `${total}/${l.minTotal} votes until learning starts`);
+    return l.good < l.minEach
+      ? L(`再点 ${l.minEach - l.good} 条「对口」开始学习`, `${l.minEach - l.good} more "Fit" votes until learning starts`)
+      : L(`再点 ${l.minEach - l.bad} 条「不要」开始学习`, `${l.minEach - l.bad} more "Skip" votes until learning starts`);
+  }
+
+  function renderPrefilterVotes(t, m, i) {
+    return [[1, L('对口', 'Fit'), L('之后多推相近的', 'Show more like this')], [-1, L('不要', 'Skip'), L('移出名单，之后少推相近的', 'Remove it and show fewer like this')]].map(([v, label, tip]) => (
+      `<button type="button" class="chip-xs rp-vote${t.vote === v ? ' on' : ''}" data-act="radar-smart-vote" data-v="${esc(t.id)}" data-vote="${t.vote === v ? 0 : v}" data-at="${i}" data-h="${esc(m.handle)}" aria-pressed="${t.vote === v ? 'true' : 'false'}" title="${tip}">${label}</button>`
+    )).join('');
+  }
+
+  const renderPrefilterUndo = (id, m) => `<button type="button" class="rp-link" data-act="radar-smart-vote" data-v="${esc(id)}" data-vote="0" data-h="${esc(m.handle)}">${L('撤销', 'Undo')}</button>`;
+
+  /** 标过「不要」的，折叠在最下面，可逐条撤销 */
+  function renderPrefilterRejected(m, ui) {
+    const list = m.radar.smart.rejected;
+    if (!list.length) return '';
+    const open = Boolean(ui.radarSmart && ui.radarSmart.rejected);
+    return `<button type="button" class="rp-fold" data-act="radar-smart-open" data-v="rejected" aria-expanded="${open ? 'true' : 'false'}">${L(`标过「不要」的 ${list.length} 条`, `${list.length} skipped`)}</button>${open ? `<ul class="rp-sim">${list.map((c) => `<li><a href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(tweetTitleAttr(c))}"><b>@${esc(c.authorHandle)}</b> ${esc([...pickTweetText(c)].slice(0, 40).join(''))}</a>${renderPrefilterUndo(c.rejectedBy[0], m)}</li>`).join('')}</ul>` : ''}`;
   }
 
   function prefilterReason(r) {
@@ -2708,7 +2738,9 @@
     const score = t.prefilterScore === null
       ? tag(' rp-none', L('资料不足', 'Not enough data'))
       : tag(` rp-${t.tier.toLowerCase()}`, L(`初筛 ${Math.round(t.prefilterScore)} · ${t.tier}`, `Filter ${Math.round(t.prefilterScore)} · ${t.tier}`), L('推荐的先后顺序，不是成为爆款的概率', 'Priority for you, not the odds of going viral'));
-    return `<div class="rp-notes">${score}${t.slot === 'explore' ? tag(' rp-none', L('探索', 'Explore'), L('随机留给其他主题的位置', 'A spot kept for other topics')) : ''}${t.near ? tag(' rp-none', L('有相似稿', 'Similar post')) : ''}${esc([L(`热度 ${t.score}`, `Heat ${t.score}`)].concat(t.reasons.map(prefilterReason)).join('\u00a0· '))}</div>`;
+    const pts = Math.round(t.learn.points);
+    const learned = pts ? tag(' rp-learn', L(`学习 ${pts > 0 ? '+' : '−'}${Math.abs(pts)}`, `Learned ${pts > 0 ? '+' : '−'}${Math.abs(pts)}`), L(`按你点过的「对口 / 不要」加减分，已计入初筛分。主要依据：${t.learn.words.join('、')}`, `From your Fit / Skip votes, already in the filter score. Mainly: ${t.learn.words.join(', ')}`)) : '';
+    return `<div class="rp-notes">${score}${learned}${t.slot === 'explore' ? tag(' rp-none', L('探索', 'Explore'), L('随机留给其他主题的位置', 'A spot kept for other topics')) : ''}${t.near ? tag(' rp-none', L('有相似稿', 'Similar post')) : ''}${esc([L(`热度 ${t.score}`, `Heat ${t.score}`)].concat(t.reasons.map(prefilterReason)).join('\u00a0· '))}</div>`;
   }
 
   /** 折叠在这条下面的相似帖，展开后可逐条打开来源 */

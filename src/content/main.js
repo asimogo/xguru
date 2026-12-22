@@ -9,7 +9,7 @@
   if (window.__xguruMain) return;
   window.__xguruMain = true;
 
-  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, prefilter: PF, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosVoices: VX } = window.XP;
+  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, prefilter: PF, radarLearn: LN, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosVoices: VX } = window.XP;
 
   /* X Creator OS：插件不通过内部接口代发任何内容（与 net-tap.js 的 ALLOW_API_POSTING 一致） */
   const API_POSTING_ENABLED = false;
@@ -175,8 +175,8 @@
   let handle = null;
   let settings = null;
   let acct = null;
-  /** 智能初筛的界面状态：兴趣表单、展开了哪些；切换账号时重置，免得把没保存的兴趣带到另一个账号 */
-  const newRadarSmart = () => ({ edit: false, draft: {}, more: false, low: false, similar: '' });
+  /** 智能初筛的界面状态：兴趣表单、展开了哪些、刚移出的那条；切换账号时重置，免得把没保存的兴趣带到另一个账号 */
+  const newRadarSmart = () => ({ edit: false, draft: {}, more: false, low: false, rejected: false, similar: '', undo: null });
   const ui = {
     collapsed: false,
     showSettings: false,
@@ -5807,8 +5807,20 @@
       }
     } else if (act === 'radar-smart-open') {
       const st = ui.radarSmart;
-      if (v === 'more' || v === 'low') st[v] = !st[v];
+      if (v === 'more' || v === 'low' || v === 'rejected') st[v] = !st[v];
       else st.similar = st.similar === v ? '' : v;
+    } else if (act === 'radar-smart-vote') {
+      // 切换账号后还没重绘的旧卡片：不记到新账号名下
+      if (b.dataset.h.toLowerCase() !== handle.toLowerCase()) return;
+      const n = Number(b.dataset.vote);
+      ui.radarSmart.undo = n < 0 ? { id: v, at: Number(b.dataset.at) } : null;
+      await updateAccount(handle, (a) => { PF.vote(a, v, n, Date.now()); });
+    } else if (act === 'radar-smart-forget') {
+      if (!confirm(V.L(
+        `清空 @${handle} 的「对口 / 不要」反馈？\n\n学习从头开始，标过「不要」的帖子会重新参加排序。关注的主题不受影响。`,
+        `Clear Fit / Skip feedback for @${handle}?\n\nLearning starts over and skipped posts can show up again. Your topics are kept.`
+      ) + (ui.cloud ? V.L('\n\n已连接云端同步：其他电脑上的反馈也会一起清空。', '\n\nCloud sync is on: feedback on your other computers is cleared too.') : ''))) return;
+      await updateAccount(handle, (a) => { LN.reset(a, Date.now()); });
     } else if (act === 'bm-track') {
       settings = await S.saveSettings({ bmTrack: v });
     } else if (act === 'bm-toggle-add') {

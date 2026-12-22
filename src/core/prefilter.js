@@ -12,6 +12,7 @@
   const R = () => (isNode ? require('./radar.js') : root.XP.radar);
   const TM = () => (isNode ? require('./text-match.js') : root.XP.textMatch);
   const RG = () => (isNode ? require('./reply-guard.js') : root.XP.replyGuard);
+  const LN = () => (isNode ? require('./radar-learn.js') : root.XP.radarLearn);
 
   const HOUR_MS = 3600000;
 
@@ -96,6 +97,7 @@
       profile,
       hasHistory: profile.keywords.length > 0,
       listed: new Set(bms.map((b) => low(b && b.handle)).filter(Boolean)),
+      learn: LN().modelOf(acct),
       blocked: new Set(RG().ensureReplyGuardState(acct).blacklist.map((b) => low(b && b.handle)).concat((blocked || []).map(low))),
     };
   }
@@ -162,7 +164,7 @@
     return max ? (parts.reduce((sum, p) => sum + p.score, 0) / max) * 100 : null;
   }
 
-  /** 按有值的分项加权平均，再扣罚分；没有任何分项时为 null */
+  /** 按有值的分项加权平均，再扣罚分（学习的加减分并在里面）；没有任何分项时为 null */
   function totalOf(parts, penalty) {
     let sum = 0;
     let weight = 0;
@@ -196,7 +198,8 @@
       novelty: null,
     };
     const penalty = isBait(t.text) ? CONFIG.baitPenalty : 0;
-    return { id: String(t.id), tweet: t, rel, age, fresh, heat, parts, penalty, group: groupOf(rel, ctx), score: totalOf(parts, penalty) };
+    const learn = LN().adjust(ctx.learn, t);
+    return { id: String(t.id), tweet: t, rel, age, fresh, heat, parts, penalty, learn, group: groupOf(rel, ctx), score: totalOf(parts, penalty - learn.points) };
   }
 
   /** 分数高的在前；平手时较早发布的在前，再按 ID */
@@ -354,10 +357,37 @@
     if (entries.length > 1) {
       for (const e of reps) {
         e.parts.novelty = e.near ? CONFIG.novelty.similar : CONFIG.novelty.unique;
-        e.score = totalOf(e.parts, e.penalty);
+        e.score = totalOf(e.parts, e.penalty - e.learn.points);
       }
     }
     return reps.sort(byScore);
+  }
+
+  /* ---------- 对口 / 不要 ---------- */
+
+  const keyOf = (doc) => TM().hashText(`${doc.text}|${doc.source}`);
+
+  /** 记下对候选 id 的反馈（1 对口、-1 不要、0 撤销）。已经不在候选里的不记 */
+  function vote(acct, id, v, now) {
+    if (!v) {
+      LN().undo(acct, id, now);
+      return;
+    }
+    const t = R().radarTweets(acct).find((x) => String(x.id) === String(id));
+    if (t) LN().vote(acct, t, v, keyOf(docOf(t)), now);
+  }
+
+  /** 标过「不要」的稿子：这一组里任何一条标过，或正文与标过的完全相同，就整组移出名单；rejectedBy 是起作用的反馈 */
+  function splitRejected(reps, votes) {
+    const no = Object.entries(votes).filter(([, x]) => x.v < 0);
+    if (!no.length) return { kept: reps, rejected: [] };
+    for (const r of reps) {
+      const group = [r].concat(r.similar);
+      const ids = new Set(group.map((e) => e.id));
+      const keys = new Set(group.map((e) => keyOf(e.doc)));
+      r.rejectedBy = no.filter(([id, x]) => ids.has(id) || keys.has(x.key)).map(([id]) => id);
+    }
+    return { kept: reps.filter((r) => !r.rejectedBy.length), rejected: reps.filter((r) => r.rejectedBy.length) };
   }
 
   /* ---------- 名额 ---------- */
@@ -457,6 +487,9 @@
       group: e.group,
       slot: e.slot || '',
       near: e.near || '',
+      learn: e.learn,
+      vote: (ctx.learn.votes[e.id] || { v: 0 }).v,
+      rejectedBy: e.rejectedBy || [],
       reasons: reasonsOf(e, ctx),
       similar: e.similar.map((s) => s.tweet),
     });
@@ -464,14 +497,16 @@
 
   /**
    * 智能初筛的名单。关闭时返回 null。
-   * home 首屏、more 其余入选的、low 低分折叠的（探索位的低分留在原处）；ranked 是去重后的全部，供「高匹配 / 高流速」筛选。
+   * home 首屏、more 其余入选的、low 低分折叠的（探索位的低分留在原处）；ranked 是去重后的全部，供「高匹配 / 高流速」筛选；
+   * rejected 是标过「不要」、已移出名单的。
    */
   function buildView(acct, now, opts) {
     if (!acct || !readPrefs(acct).enabled) return null;
     const ctx = contextOf(acct, now, opts && opts.blocked);
     const byId = new Map(R().radarTweets(acct).reverse().map((t) => [String(t.id), t]));
     const compared = shortlist([...byId.values()], ctx);
-    const reps = dedupe(compared);
+    const groups = dedupe(compared);
+    const { kept: reps, rejected } = splitRejected(groups, ctx.learn.votes);
     for (const e of reps) e.slot = '';
     const home = pick(reps, CONFIG.home, ctx, []);
     const rest = pick(reps, CONFIG.list, ctx, home, true);
@@ -483,7 +518,9 @@
       more: cards(rest.filter((e) => !folded(e))),
       low: cards(rest.filter(folded)),
       ranked: cards(reps),
-      stats: { compared: compared.length, folded: compared.length - reps.length, selected: home.length + rest.length },
+      rejected: cards(rejected),
+      learn: { good: ctx.learn.good, bad: ctx.learn.bad, active: ctx.learn.active, minTotal: LN().CONFIG.minTotal, minEach: LN().CONFIG.minEach },
+      stats: { compared: compared.length, folded: reps.reduce((n, e) => n + e.similar.length, 0), selected: home.length + rest.length },
     };
   }
 
@@ -495,7 +532,7 @@
   }
 
   const api = {
-    CONFIG, readPrefs, savePrefs, parseTopics, contextOf, evaluate, totalOf, tierOf, isBait, normalizeText, simhash, hamming, docOf, relate, dedupe, updateExtra, buildView, filterView,
+    CONFIG, readPrefs, savePrefs, parseTopics, contextOf, evaluate, totalOf, tierOf, isBait, normalizeText, simhash, hamming, docOf, relate, dedupe, vote, updateExtra, buildView, filterView,
   };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { prefilter: api });
