@@ -322,7 +322,7 @@ test('扩展重新加载后：面板只提示刷新页面；页内控制器停�
 
 test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式：上游引擎被关闭时改走 X Creator OS 网关，只在用户点击时调用，不自动填入或发布', () => {
   const main = read('src', 'content', 'main.js');
-  assert.match(main, /xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT \} = window\.XP;/);
+  assert.match(main, /xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosVoices: VX \} = window\.XP;/);
   assert.match(main, /sharedAiBrain\.registerProvider\('xcos', \{[\s\S]*?xcosCall\('aiGenerate', prompt, o\)/);
   const route = main.slice(main.indexOf('function callCopilotAi('), main.indexOf('function cacheCurrentCopilotDraft('));
   assert.match(route, /XD\.currentEngine\(settings, SAFE\)/);
@@ -352,12 +352,19 @@ test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式�
   assert.equal((main.match(/maybeRefreshTopFormula\(\{ force: true \}\)/g) || []).length, 2, '只有刷新（上游引擎）与「开始解读」两处强制解读');
   assert.match(fnBody('extractStyleCardForBenchmark'), /await callCopilotAi\(prompt, \{ xcosKind: 'styleCard', timeoutMs: 45000 \}\)/);
   assert.ok(!/callAiProvider/.test(fnBody('extractStyleCardForBenchmark')));
-  // 风格卡：写稿面板与巡检设置里的「提炼风格卡」在 X Creator OS 引擎时不直接提炼，改为打开写明发送范围的对标详情页
-  assert.equal((main.match(/extractStyleCardForBenchmark\(/g) || []).length, 4, '定义 1 处 + 详情页按钮 + 两个分身入口');
-  for (const a of ['copilot-style-card-open', 'rg-style-card-open']) {
-    const seg = main.slice(main.indexOf(`act === '${a}'`), main.indexOf('return;\n    }', main.indexOf(`act === '${a}'`)));
+  // 风格卡：写稿面板与巡检设置里就地展开（先写明发送范围），不关窗口；X Creator OS 关闭时走上游的流程
+  assert.equal((main.match(/extractStyleCardForBenchmark\(/g) || []).length, 5, '定义 1 处 + 风格卡里的按钮 + 就地展开 + 两个分身入口（上游流程）');
+  for (const [a, st] of [['copilot-style-card-open', 'ui.copilot'], ['rg-style-card-open', 'ui.replyGuard']]) {
+    const from = main.indexOf(`act === '${a}'`);
+    const seg = main.slice(from, main.indexOf('} else if (act ===', from));
+    assert.ok(seg.includes(`xcosWritingOn()) {\n        toggleVoiceStyleCard(${st}, bm);\n        return;`), a);
+    assert.ok(seg.indexOf('toggleVoiceStyleCard') < seg.indexOf('extractStyleCardForBenchmark'), `${a}：先判断 X Creator OS`);
     assert.match(seg, /&& !styleCardNeedsDisclosure\(\)\) \{\n\s+extractStyleCardForBenchmark\(bm\.handle\);/, a);
   }
+  const at = main.indexOf('  function toggleVoiceStyleCard(');
+  const toggle = main.slice(at, main.indexOf('\n  }\n', at));
+  assert.match(toggle, /const direct = !open && [^\n]+ && !styleCardNeedsDisclosure\(\);/, '要先看发送范围的引擎只展开，不提炼');
+  assert.ok(!/\.open = false|closeReplyGuardSettingsModal|panelTab/.test(toggle), '不关窗口、不切换面板');
   assert.match(main, /function styleCardNeedsDisclosure\(\) \{\n\s+return Boolean\(XD && XD\.currentEngine\(settings, SAFE\)\.id === 'xcos'\);/);
   assert.match(fnBody('runReplyGuardScan'), /await callCopilotAi\(prompt, \{ xcosKind: 'replyGuard', xcosExpertise: exMode, timeoutMs: 55000 \}\)/);
   assert.match(fnBody('regenerateOneReplyGuardCard'), /await callCopilotAi\(prompt, \{ xcosExpertise: rgEx === false \? false : undefined, timeoutMs: 45000 \}\)/);

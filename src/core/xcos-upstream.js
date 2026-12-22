@@ -3,7 +3,7 @@
  *
  * 上游的面板设置在 settings，对标账号、风格卡与评论区黑名单在 acct:<handle>，原先都不在备份里。这里决定带哪些、怎么校验：
  *  - 设置按白名单逐项带出（SETTINGS）；没列进来的一律不带，原因写在 EXCLUDED。上游新增设置时测试会提醒归类。
- *  - 账号级只带用户自己加的：对标账号（名称、赛道、头像、风格卡文字）与黑名单。推文缓存、数据统计、接口模板都能重新获取，不带。
+ *  - 账号级只带用户自己加的：对标账号（名称、赛道、头像、风格卡文字、作为写作分身的使用次数）与黑名单。推文缓存、数据统计、接口模板都能重新获取，不带。
  *  - 导入的文件当作不可信数据：逐项校验类型与取值；合并只补本机没有的，不删也不改本机已有的。
  * 本文件是纯函数，Node 可测；写入在设置页（options.js）。
  */
@@ -15,6 +15,7 @@
   const Store = () => mod('store', './store.js');
   const B = () => mod('benchmarks', './benchmarks.js');
   const RG = () => mod('replyGuard', './reply-guard.js');
+  const Voices = () => mod('xcosVoices', './xcos-voices.js');
 
   const SETTINGS_KEY = 'settings';
   const ACCT_PREFIX = 'acct:';
@@ -110,6 +111,8 @@
       const avatar = safeAvatar(c.avatar);
       if (avatar) item.avatar = avatar;
       if (card) item.styleCard = card;
+      const uses = Voices().usesOf(c);
+      if (uses) item.voiceUses = uses;
       out.push(item);
     }
     return out;
@@ -206,6 +209,8 @@
         Bm.saveBenchmarkStyleCard(acct, c.handle, c.styleCard, { now, isEdited: false });
         counts.cards++;
       }
+      // 写作分身的使用次数（决定分身的排列顺序）：本机没有计数时才用备份里的
+      if (c.voiceUses && !Voices().usesOf(entry)) entry.voiceUses = c.voiceUses;
     }
     const room = MAX_BLACKLIST - Rg.ensureReplyGuardState(acct).blacklist.length;
     const fresh = item.blacklist.filter((x) => !Rg.isBlacklisted(acct, x.handle)).slice(0, Math.max(0, room));

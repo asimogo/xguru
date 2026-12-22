@@ -14,6 +14,32 @@
   const AB = (root.XP && root.XP.aiBrain) || (typeof require === 'function' ? require('../core/ai-brain.js') : null);
   const TZ = (root.XP && root.XP.tz) || (typeof require === 'function' ? require('../core/tz.js') : null);
 
+  /*
+   * X Creator OS：扩展资源（图标）的根地址，脚本启动时取一次。
+   * 扩展重新加载后，没刷新的页面里 chrome.runtime.getURL 会抛错，图标就只剩文字；扩展 ID 固定，这个地址在更新后仍然有效。
+   */
+  const EXT_BASE = (() => {
+    try {
+      return chrome.runtime.getURL('') || '';
+    } catch (e) {
+      return '';
+    }
+  })();
+  function extUrl(path) {
+    if (EXT_BASE) return EXT_BASE + path;
+    try {
+      return chrome.runtime.getURL(path) || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  /** X Creator OS：扩展已更新，这个页面里的脚本与它断开了（见 store.js extensionGone） */
+  function extensionStale() {
+    const store = root.XP && root.XP.store;
+    return Boolean(store && typeof store.extensionGone === 'function' && store.extensionGone());
+  }
+
   /* ---------- 语言 ---------- */
 
   let LANG = 'zh';
@@ -2219,10 +2245,7 @@
   }
 
   function logoHtml() {
-    let url = null;
-    try {
-      if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getURL === 'function') url = chrome.runtime.getURL('icons/icon48.png');
-    } catch (e) { /* 扩展更新后旧页面与扩展断开时会抛错：不能因此整个面板都画不出来（草稿「未能保存」的提示也靠它） */ }
+    const url = extUrl('icons/icon48.png');
     return url ? `<img class="logo" src="${esc(url)}" alt="">` : '<span class="dot"></span>';
   }
 
@@ -2637,6 +2660,71 @@
     return '';
   }
 
+  /**
+   * 一个对标账号的风格卡：还没有时可提炼，有了可查看、重新提炼、编辑。
+   * 对标详情页与写稿面板、巡检设置里的分身共用（X Creator OS）；编辑与报错只显示在对应的账号上。
+   */
+  function renderStyleCardBlock(m, ui, target) {
+    const same = (h) => String(h || '').toLowerCase() === String(target.handle || '').toLowerCase();
+    const postCnt = Array.isArray(target.posts) ? target.posts.length : 0;
+    const isStyleBusy = Boolean(ui.bmStyleBusyHandle && same(ui.bmStyleBusyHandle));
+    const isStyleEditing = Boolean(ui.bmStyleEditing) && (!ui.bmStyleEditFor || same(ui.bmStyleEditFor));
+    const styleCard = target.styleCard && String(target.styleCard.text || '').trim() ? target.styleCard : null;
+    const scEng = xcosEngineFor(m.settings || {});
+    const scXcos = Boolean(scEng && scEng.id === 'xcos');
+    const scNote = renderCopilotXcosEngineNote(m, 'styleCard', { handle: target.handle, hasPosts: postCnt > 0, redo: Boolean(styleCard) });
+    const scErrHtml = ui.bmStyleError && (!ui.bmStyleErrorFor || same(ui.bmStyleErrorFor))
+      ? `<div class="bm-err">${esc(ui.bmStyleError)}${scXcos ? ` <button type="button" class="chip-xs" data-act="xcos-open-options">${L('打开扩展设置', 'Open settings')}</button>` : ''}</div>`
+      : '';
+    const maxScLen = B && B.MAX_STYLE_CARD_LEN ? B.MAX_STYLE_CARD_LEN : 800;
+    if (isStyleEditing) {
+      const draftVal = ui.bmStyleDraft != null ? String(ui.bmStyleDraft) : (styleCard ? styleCard.text : '');
+      return `<div class="bm-style-card editing">
+        <div class="bm-sc-head">
+          <span class="bm-sc-title">${ICONS.sparkle}<span>${L('编辑风格卡', 'Edit Style Card')}</span></span>
+          <span class="bm-sc-cnt">${draftVal.length}/${maxScLen}</span>
+        </div>
+        <textarea class="bm-style-inp" rows="4" maxlength="${maxScLen}" placeholder="${L('写下你希望复刻的开场方式、段落节奏、语气习惯…', 'Describe opening hook, pacing, and tone rules…')}">${esc(draftVal)}</textarea>
+        <div class="bm-sc-foot">
+          <span>${styleCard ? `<button type="button" class="cp-mute" data-act="bm-style-clear" data-v="${esc(target.handle)}">${L('清空', 'Clear')}</button>` : ''}</span>
+          <span class="bm-sc-btns">
+            <button type="button" class="chip-xs" data-act="bm-style-cancel">${L('取消', 'Cancel')}</button>
+            <button type="button" class="chip-xs pri" data-act="bm-style-save" data-v="${esc(target.handle)}">${L('保存', 'Save')}</button>
+          </span>
+        </div>
+      </div>`;
+    }
+    if (styleCard) {
+      const scLines = String(styleCard.text || '').split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
+        const mColon = line.match(/^([^：:]{1,12}[：:])\s*(.+)$/);
+        if (mColon) return `<div class="bm-sc-line"><b>${esc(mColon[1])}</b><span>${esc(mColon[2])}</span></div>`;
+        return `<div class="bm-sc-line"><span>${esc(line)}</span></div>`;
+      }).join('');
+      return `<div class="bm-style-card">
+        <div class="bm-sc-head">
+          <span class="bm-sc-title">${ICONS.sparkle}<span>${L('TA 的风格卡', 'Style Card')}</span><span class="bm-sc-badge">${L('已生效', 'Active')}</span></span>
+          <span class="bm-sc-acts">
+            <button type="button" class="link-btn" data-act="bm-style-extract" data-v="${esc(target.handle)}"${isStyleBusy ? ' disabled' : ''}>${isStyleBusy ? L('提炼中…', 'Distilling…') : L('重新提炼', 'Redistill')}</button>
+            <span class="bm-sc-dot" aria-hidden="true">·</span>
+            <button type="button" class="link-btn" data-act="bm-style-edit" data-v="${esc(target.handle)}">${L('编辑', 'Edit')}</button>
+          </span>
+        </div>
+        <div class="bm-sc-body">${scLines}</div>
+        <div class="bm-sc-note">${L('写稿时与近期推文共同生效，支持手动微调', 'Applied alongside recent posts when drafting — editable anytime')}</div>
+        ${scNote}
+        ${scErrHtml}
+      </div>`;
+    }
+    return `<div class="bm-style-card empty">
+      <div class="bm-sc-empty-row">
+        <span class="bm-sc-empty-txt">${L('提炼 3 条风格特征，与近期推文一起稳定复刻 TA 的写法', 'Distill 3 repeatable style traits to pair with recent posts')}</span>
+        <button type="button" class="chip-xs pri" data-act="bm-style-extract" data-v="${esc(target.handle)}"${isStyleBusy ? ' disabled' : ''}>${ICONS.sparkle}<span>${isStyleBusy ? L('提炼中…', 'Distilling…') : L('提炼风格卡', 'Distill Card')}</span></button>
+      </div>
+      ${scNote}
+      ${scErrHtml}
+    </div>`;
+  }
+
   function renderBenchmarksTab(m, ui) {
     const s = m.settings || {};
     const bms = (m.benchmarks && Array.isArray(m.benchmarks.list)) ? m.benchmarks.list : [];
@@ -2655,15 +2743,6 @@
       const fetching = ui.bmFetchingHandle && ui.bmFetchingHandle.toLowerCase() === target.handle.toLowerCase();
       const postCnt = Array.isArray(target.posts) ? target.posts.length : 0;
       const perf = voicePerf[String(target.handle || '').toLowerCase()] || null;
-      const isStyleBusy = Boolean(ui.bmStyleBusyHandle && ui.bmStyleBusyHandle.toLowerCase() === target.handle.toLowerCase());
-      const isStyleEditing = Boolean(ui.bmStyleEditing);
-      const styleCard = target.styleCard && String(target.styleCard.text || '').trim() ? target.styleCard : null;
-      const scEng = xcosEngineFor(s);
-      const scXcos = Boolean(scEng && scEng.id === 'xcos');
-      const scNote = renderCopilotXcosEngineNote(m, 'styleCard', { handle: target.handle, hasPosts: postCnt > 0, redo: Boolean(styleCard) });
-      const scErrHtml = ui.bmStyleError
-        ? `<div class="bm-err">${esc(ui.bmStyleError)}${scXcos ? ` <button type="button" class="chip-xs" data-act="xcos-open-options">${L('打开扩展设置', 'Open settings')}</button>` : ''}</div>`
-        : '';
 
       const header = `<div class="bm-dhead">
         <button type="button" class="back-btn" data-act="bm-back">${ICONS.back}<span>${L('对标近期爆款', 'Creator top posts')}</span></button>
@@ -2687,54 +2766,7 @@
         ))}</div>` : ''}
       </div>`;
 
-      const maxScLen = B && B.MAX_STYLE_CARD_LEN ? B.MAX_STYLE_CARD_LEN : 800;
-      let styleCardHtml = '';
-      if (isStyleEditing) {
-        const draftVal = ui.bmStyleDraft != null ? String(ui.bmStyleDraft) : (styleCard ? styleCard.text : '');
-        styleCardHtml = `<div class="bm-style-card editing">
-          <div class="bm-sc-head">
-            <span class="bm-sc-title">${ICONS.sparkle}<span>${L('编辑风格卡', 'Edit Style Card')}</span></span>
-            <span class="bm-sc-cnt">${draftVal.length}/${maxScLen}</span>
-          </div>
-          <textarea class="bm-style-inp" rows="4" maxlength="${maxScLen}" placeholder="${L('写下你希望复刻的开场方式、段落节奏、语气习惯…', 'Describe opening hook, pacing, and tone rules…')}">${esc(draftVal)}</textarea>
-          <div class="bm-sc-foot">
-            <span>${styleCard ? `<button type="button" class="cp-mute" data-act="bm-style-clear" data-v="${esc(target.handle)}">${L('清空', 'Clear')}</button>` : ''}</span>
-            <span class="bm-sc-btns">
-              <button type="button" class="chip-xs" data-act="bm-style-cancel">${L('取消', 'Cancel')}</button>
-              <button type="button" class="chip-xs pri" data-act="bm-style-save" data-v="${esc(target.handle)}">${L('保存', 'Save')}</button>
-            </span>
-          </div>
-        </div>`;
-      } else if (styleCard) {
-        const scLines = String(styleCard.text || '').split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
-          const mColon = line.match(/^([^：:]{1,12}[：:])\s*(.+)$/);
-          if (mColon) return `<div class="bm-sc-line"><b>${esc(mColon[1])}</b><span>${esc(mColon[2])}</span></div>`;
-          return `<div class="bm-sc-line"><span>${esc(line)}</span></div>`;
-        }).join('');
-        styleCardHtml = `<div class="bm-style-card">
-          <div class="bm-sc-head">
-            <span class="bm-sc-title">${ICONS.sparkle}<span>${L('TA 的风格卡', 'Style Card')}</span><span class="bm-sc-badge">${L('已生效', 'Active')}</span></span>
-            <span class="bm-sc-acts">
-              <button type="button" class="link-btn" data-act="bm-style-extract" data-v="${esc(target.handle)}"${isStyleBusy ? ' disabled' : ''}>${isStyleBusy ? L('提炼中…', 'Distilling…') : L('重新提炼', 'Redistill')}</button>
-              <span class="bm-sc-dot" aria-hidden="true">·</span>
-              <button type="button" class="link-btn" data-act="bm-style-edit" data-v="${esc(target.handle)}">${L('编辑', 'Edit')}</button>
-            </span>
-          </div>
-          <div class="bm-sc-body">${scLines}</div>
-          <div class="bm-sc-note">${L('写稿时与近期推文共同生效，支持手动微调', 'Applied alongside recent posts when drafting — editable anytime')}</div>
-          ${scNote}
-          ${scErrHtml}
-        </div>`;
-      } else {
-        styleCardHtml = `<div class="bm-style-card empty">
-          <div class="bm-sc-empty-row">
-            <span class="bm-sc-empty-txt">${L('提炼 3 条风格特征，与近期推文一起稳定复刻 TA 的写法', 'Distill 3 repeatable style traits to pair with recent posts')}</span>
-            <button type="button" class="chip-xs pri" data-act="bm-style-extract" data-v="${esc(target.handle)}"${isStyleBusy ? ' disabled' : ''}>${ICONS.sparkle}<span>${isStyleBusy ? L('提炼中…', 'Distilling…') : L('提炼风格卡', 'Distill Card')}</span></button>
-          </div>
-          ${scNote}
-          ${scErrHtml}
-        </div>`;
-      }
+      const styleCardHtml = renderStyleCardBlock(m, ui, target);
 
       const controls = `<div class="tophead small">
         <span class="segs">
@@ -3080,18 +3112,46 @@
 
   function copilotTplIconUrl(t) {
     const path = (t && t.iconPath) || (t && t.id ? `icons/tpl-${t.id}.png` : '');
-    if (!path) return '';
-    try {
-      if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getURL === 'function') {
-        return chrome.runtime.getURL(path);
-      }
-    } catch (e) { /* 非扩展环境 */ }
-    return '';
+    return path ? extUrl(path) : '';
+  }
+
+  /** X Creator OS：写作分身的排序与输入匹配（xcos-voices.js）；没开启时返回 null，保持上游的样子 */
+  function voicesApi() {
+    const VX = (root.XP && root.XP.xcosVoices) || null;
+    return VX && xcosUiOn() ? VX : null;
+  }
+
+  /**
+   * 「临时 @账号」输入框下面的候选：分身库里匹配到的在前，库里没有的有效账号最后一行可以添加。
+   * 输入时由 main.js 直接换掉这一块（不重绘输入框，光标与输入法不受影响）。返回 { html, count, active }。
+   */
+  function voiceSuggestView(m, draft, idx, scope, submitAct) {
+    const VX = voicesApi();
+    if (!VX || !String(draft || '').trim()) return { html: '', count: 0, active: '' };
+    const bms = (m && m.benchmarks && Array.isArray(m.benchmarks.list)) ? m.benchmarks.list : [];
+    const sug = VX.suggest(bms, draft);
+    const count = VX.handlesOf(sug).length;
+    if (!count) {
+      return { html: `<div class="cp-qv-none" role="status">${L('分身库里没有匹配的；输入完整的 @账号 可以添加新的', 'No match in your library. Enter a full @handle to add a new one')}</div>`, count: 0, active: '' };
+    }
+    const cur = Math.max(0, Math.min(count - 1, Number(idx) || 0));
+    const optId = (i) => `xcos-qv-${scope}-${i}`;
+    const opt = (i, handle, inner) => `<button type="button" class="cp-qv-opt${i === cur ? ' on' : ''}" id="${esc(optId(i))}" role="option" tabindex="-1" aria-selected="${i === cur ? 'true' : 'false'}" data-act="${esc(submitAct)}" data-v="${esc(handle)}">${inner}</button>`;
+    const rows = sug.rows.map((bm, i) => {
+      const av = bm.avatar && /^https?:\/\//i.test(bm.avatar)
+        ? `<img class="cp-v-ava" src="${esc(bm.avatar)}" alt="">`
+        : `<span class="cp-v-ava fb">${esc(String(bm.name || bm.handle).slice(0, 1).toUpperCase())}</span>`;
+      const card = bm.styleCard && String(bm.styleCard.text || '').trim() ? `<span class="cp-qv-tag">${L('风格卡', 'Card')}</span>` : '';
+      return opt(i, bm.handle, `${av}<span class="cp-qv-n">${esc(bm.name || bm.handle)}</span><span class="cp-qv-h">@${esc(bm.handle)}</span>${card}`);
+    });
+    if (sug.add) rows.push(opt(rows.length, sug.add, `<span class="cp-v-ava fb" aria-hidden="true">+</span><span class="cp-qv-n">${L('添加新账号', 'Add new')}</span><span class="cp-qv-h">@${esc(sug.add)}</span>`));
+    return { html: `<div class="cp-qv-list" id="xcos-qv-${esc(scope)}" role="listbox" aria-label="${L('匹配的分身', 'Matching personas')}">${rows.join('')}</div>`, count, active: optId(cur) };
   }
 
   function renderVoicePicker(m, opts) {
     const o = opts || {};
     const scope = String(o.scope || 'copilot');
+    const VX = voicesApi();
     const acts = Object.assign({
       select: 'copilot-voice',
       quickToggle: 'copilot-quick-voice-toggle',
@@ -3102,13 +3162,15 @@
       goBm: 'copilot-go-bm',
     }, o.actions || {});
     const bms = (m && m.benchmarks && Array.isArray(m.benchmarks.list)) ? m.benchmarks.list : [];
-    const sortedBms = B && typeof B.sortBenchmarksForVoice === 'function' ? B.sortBenchmarksForVoice(bms) : bms;
     const rawVoiceHandle = String(o.selectedHandle || '').replace(/^@+/, '').trim();
     const activeVoiceBm = o.activeVoiceBm !== undefined
       ? o.activeVoiceBm
       : (rawVoiceHandle ? bms.find((b) => b && String(b.handle || '').toLowerCase() === rawVoiceHandle.toLowerCase()) || null : null);
     const activeVoiceHandle = activeVoiceBm ? String(activeVoiceBm.handle || '') : '';
     const activeVoiceName = activeVoiceBm ? (activeVoiceBm.name || activeVoiceBm.handle) : '';
+    // X Creator OS：当前选中的排在「我的风格」后面，其余按使用次数
+    const sortedBms = VX ? VX.order(bms, activeVoiceHandle)
+      : (B && typeof B.sortBenchmarksForVoice === 'function' ? B.sortBenchmarksForVoice(bms) : bms);
     const cachedVoiceSet = o.cachedVoiceSet instanceof Set ? o.cachedVoiceSet : new Set();
 
     const selfCached = cachedVoiceSet.has('');
@@ -3140,18 +3202,27 @@
     const quickAuthorBtn = srcAuthor && !srcAuthorInBm && acts.quickAuthor
       ? `<button type="button" class="chip-xs" data-act="${esc(acts.quickAuthor)}" data-v="${esc(srcAuthor)}">${L(`用 @${srcAuthor} 作为分身`, `Use @${srcAuthor}`)}</button>`
       : '';
+    const sug = quickBoxOpen && VX ? voiceSuggestView(m, o.quickDraft, o.quickIdx, scope, acts.quickSubmit) : null;
+    const quickInpAttrs = sug
+      ? ` role="combobox" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-controls="xcos-qv-${esc(scope)}" aria-expanded="${sug.count ? 'true' : 'false'}"${sug.active ? ` aria-activedescendant="${esc(sug.active)}"` : ''} aria-label="${L('输入名字或 @账号', 'Name or @handle')}"`
+      : '';
+    const quickPlaceholder = sug
+      ? L('输入名字或 @账号，先从分身库匹配', 'Name or @handle — library first')
+      : L('输入 @handle 设为分身并加入对标', 'Enter @handle to use as persona');
     const quickBoxHtml = quickBoxOpen
       ? `<div class="cp-quick-voice-box">
           <div class="cp-qv-row">
-            <input type="text" class="cp-quick-voice-inp" data-vp-quick-inp="${esc(scope)}" placeholder="${L('输入 @handle 设为分身并加入对标', 'Enter @handle to use as persona')}" value="${esc(o.quickDraft || '')}">
+            <input type="text" class="cp-quick-voice-inp" data-vp-quick-inp="${esc(scope)}" placeholder="${quickPlaceholder}" value="${esc(o.quickDraft || '')}"${quickInpAttrs}>
             <button type="button" class="chip-xs pri" data-act="${esc(acts.quickSubmit)}">${L('设为分身', 'Use')}</button>
           </div>
+          ${sug ? `<div class="cp-qv-sug">${sug.html}</div>` : ''}
           ${quickAuthorBtn ? `<div class="cp-qv-hint">${quickAuthorBtn}</div>` : ''}
           ${o.quickError ? `<div class="bm-err">${esc(o.quickError)}</div>` : ''}
         </div>`
       : '';
 
     let voiceMetaHtml = '';
+    let voiceCardHtml = '';
     if (activeVoiceBm) {
       const samplePack = o.samplePack !== undefined
         ? o.samplePack
@@ -3179,9 +3250,18 @@
       }
       const hasCard = Boolean(activeVoiceBm.styleCard && String(activeVoiceBm.styleCard.text || '').trim());
       const styleBusy = Boolean(o.styleBusyHandle && String(o.styleBusyHandle).toLowerCase() === activeVoiceHandle.toLowerCase());
+      // X Creator OS：风格卡就在分身下面展开，不离开当前窗口（主面板不在的页面上，跳去详情页等于窗口直接消失）
+      const cardOpen = Boolean(VX && acts.styleCard && o.styleCardFor && String(o.styleCardFor).toLowerCase() === activeVoiceHandle.toLowerCase());
+      if (cardOpen) voiceCardHtml = `<div class="cp-vm-card">${renderStyleCardBlock(m, o.ui || {}, activeVoiceBm)}</div>`;
       const pillEng = xcosEngineFor(m && m.settings);
-      const pillTitle = !hasCard && pillEng && pillEng.id === 'xcos'
-        ? ` title="${esc(L('打开对标详情页：先查看发送范围，再点「提炼风格卡」', 'Opens the creator page: review what is sent, then distill'))}"`
+      const pillTitle = VX
+        ? ` aria-expanded="${cardOpen ? 'true' : 'false'}" title="${esc(cardOpen
+          ? L('收起风格卡', 'Hide the style card')
+          : (hasCard
+            ? L('在这里查看、编辑或重新提炼风格卡', 'View, edit or redistill the style card here')
+            : (pillEng && pillEng.id === 'xcos'
+              ? L('在这里展开：先看发送范围，再点「提炼风格卡」', 'Opens here: review what is sent, then distill')
+              : L('按 TA 的近期推文提炼风格卡', 'Distill a style card from recent posts'))))}"`
         : '';
       voiceMetaHtml = `<div class="cp-voice-meta">
         <span class="cp-vm-txt" title="${esc(statusTxt)}">${esc(statusTxt)}</span>
@@ -3200,8 +3280,8 @@
         ${acts.quickToggle ? `<button type="button" class="cp-voice-quick" data-act="${esc(acts.quickToggle)}">${quickBoxOpen ? L('收起', 'Hide') : `+ ${L('临时 @账号', 'Quick @handle')}`}</button>` : ''}
       </div>
       ${quickBoxHtml}
-      <div class="cp-voice-strip">${selfChip}${bmChips}${addMoreChip}</div>
-      ${voiceMetaHtml}
+      <div class="cp-voice-strip"${VX ? ` data-vp-sel="${esc(activeVoiceHandle)}"` : ''}>${selfChip}${bmChips}${addMoreChip}</div>
+      ${voiceMetaHtml}${voiceCardHtml}
     </div>`;
   }
 
@@ -3537,6 +3617,9 @@
       quickOpen: Boolean(cp.quickVoiceOpen),
       quickDraft: cp.quickVoiceDraft || '',
       quickError: cp.quickVoiceError || '',
+      quickIdx: cp.quickVoiceIdx || 0,
+      styleCardFor: cp.styleCardFor || '',
+      ui,
       sourceAuthor: src.authorHandle || '',
       syncing: Boolean(cp.voiceSyncing),
       fetchingHandle: ui.bmFetchingHandle,
@@ -3771,6 +3854,9 @@
         <span class="cp-why">${esc(headline)}</span>
         <button type="button" class="cp-x" data-act="copilot-close" title="${L('关闭', 'Close')}" aria-label="${L('关闭', 'Close')}">✕</button>
       </div>
+      ${xcosUiOn() && extensionStale() ? `<div class="cp-stale" role="status"><span>${esc(items.length
+        ? L('插件已更新，这个页面还是旧版本，不能生成和保存。改过的内容请先复制，再刷新页面。', 'The extension was updated and this page still runs the old version, so it cannot draft or save. Copy your edits, then reload.')
+        : L('插件已更新，这个页面还是旧版本，不能生成和保存。刷新页面后恢复。', 'The extension was updated and this page still runs the old version, so it cannot draft or save. Reload to continue.'))}</span><button type="button" class="cp-mute-act" data-act="xcos-page-reload">${L('刷新页面', 'Reload')}</button></div>` : ''}
       ${srcPreviewHtml}
       ${voiceSectionHtml}
       ${tplRowHtml}
@@ -4514,6 +4600,9 @@
       quickOpen: Boolean(rgUi.quickVoiceOpen),
       quickDraft: rgUi.quickVoiceDraft || '',
       quickError: rgUi.quickVoiceError || '',
+      quickIdx: rgUi.quickVoiceIdx || 0,
+      styleCardFor: rgUi.styleCardFor || '',
+      ui,
       syncing: Boolean(rgUi.voiceSyncing),
       fetchingHandle: ui && ui.bmFetchingHandle,
       styleBusyHandle: ui && ui.bmStyleBusyHandle,
@@ -5000,7 +5089,7 @@
     return 'mounted';
   }
 
-  const api = { MASCOT_MINI_SVG, SCHOLAR_MASCOT_SVG, VELOCITY_MASCOT_SVGS, PRO_MASCOT_SVG, PRO_MASCOT_MINI_SVG, PRO_PERK_SPIRITS, AI_ENGINE_SPIRITS, PRO_PAY_LOGOS, FLAG_SVGS, renderGrokQuotaBoxInner, renderVelocityBadgeInner, renderVelocityPopover, buildModel, render, renderVoicePicker, renderCopilotBubble, renderCopilotParts, setXcosNoteOpen, isXcosNoteOpen, renderReplyGuardPeek, renderReplyGuardModal, renderReplyGuardSettingsModal, renderPackImportPreview, renderExposureModal, renderExposureModalInner, patchOverlayShell, resetOverlayShell, clampFloatingPos, fmtCount, fmtMoney, fmtDay, fmtAgo, esc, LINKS, STORE_ID, reviewUrl, resolveLang, setLang, resolveTimezone, setTimezone, getTimezone, L, brandName };
+  const api = { MASCOT_MINI_SVG, SCHOLAR_MASCOT_SVG, VELOCITY_MASCOT_SVGS, PRO_MASCOT_SVG, PRO_MASCOT_MINI_SVG, PRO_PERK_SPIRITS, AI_ENGINE_SPIRITS, PRO_PAY_LOGOS, FLAG_SVGS, renderGrokQuotaBoxInner, renderVelocityBadgeInner, renderVelocityPopover, buildModel, render, renderVoicePicker, voiceSuggestView, renderCopilotBubble, renderCopilotParts, setXcosNoteOpen, isXcosNoteOpen, renderReplyGuardPeek, renderReplyGuardModal, renderReplyGuardSettingsModal, renderPackImportPreview, renderExposureModal, renderExposureModalInner, patchOverlayShell, resetOverlayShell, clampFloatingPos, fmtCount, fmtMoney, fmtDay, fmtAgo, esc, extUrl, LINKS, STORE_ID, reviewUrl, resolveLang, setLang, resolveTimezone, setTimezone, getTimezone, L, brandName };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { view: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -81,3 +81,49 @@ test('日志：断开后只记在内存，不碰存储、不抛错', async () =>
     assert.equal(touched, 0);
   });
 });
+
+test('断开后：图标地址用启动时记住的，面板照常画出图标；写明要刷新页面，点了才刷新', () => {
+  const file = require.resolve('../src/content/view.js');
+  const cached = require.cache[file];
+  const prevXP = globalThis.XP;
+  const C = require('../src/core/copilot.js');
+  let gone = false;
+  const at = Date.UTC(2026, 11, 22, 2, 0, 0);
+  try {
+    delete require.cache[file];
+    global.chrome = { runtime: { get id() { return gone ? undefined : 'abc'; }, getURL: (p) => (gone ? INVALID() : `chrome-extension://abc/${p}`) } };
+    let enabled = true;
+    globalThis.XP = Object.assign({}, prevXP, { store: S, safety: { isLoaded: () => true, allows: () => false, getConfig: () => ({ enabled, ai: { enabled: true, mode: 'api' } }) } });
+    const V = require('../src/content/view.js');
+    const cp = { open: true, mode: 'post', source: { id: '1', authorHandle: 'foo', text: 'hi' }, templateId: 'contrarian' };
+    const render = (extra, lang) => {
+      V.setLang(lang || 'zh');
+      const m = V.buildModel(S.emptyAccount('asimogo'), Object.assign({}, S.DEFAULT_SETTINGS, { lang: lang || 'zh' }), at);
+      return V.renderCopilotParts(m, { copilot: Object.assign({}, cp, extra) }).headHtml;
+    };
+    const icons = (html) => (html.match(/<img class="cp-tpl-ic" src="chrome-extension:\/\/abc\/icons\/tpl-/g) || []).length;
+    const before = render();
+    assert.ok(icons(before) >= C.TEMPLATES.length);
+    assert.ok(!/cp-stale/.test(before));
+    gone = true;
+    const after = render();
+    assert.equal(icons(after), icons(before), '图标一个不少');
+    assert.match(after, /class="cp-stale" role="status"><span>插件已更新，这个页面还是旧版本，不能生成和保存。刷新页面后恢复。<\/span><button type="button" class="cp-mute-act" data-act="xcos-page-reload">刷新页面</);
+    assert.match(render({ drafts: ['稿'], text: '稿', generatedTemplateId: 'contrarian' }), /改过的内容请先复制，再刷新页面。/);
+    assert.match(render({}, 'en'), /The extension was updated[^<]*Reload to continue\./);
+    enabled = false;
+    assert.ok(!/cp-stale/.test(render()), 'X Creator OS 关闭时不加提示');
+    assert.equal(V.extUrl('icons/icon48.png'), 'chrome-extension://abc/icons/icon48.png');
+  } finally {
+    delete global.chrome;
+    globalThis.XP = prevXP;
+    require.cache[file] = cached;
+    if (!cached) delete require.cache[file];
+  }
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', 'content', f), 'utf8');
+  assert.ok(!/chrome\.runtime\.getURL/.test(read('share.js')), '海报与心情图标也走 extUrl');
+  assert.equal((read('main.js').match(/location\.reload\(\)/g) || []).length, 1, '只有用户点「刷新页面」才刷新');
+  assert.match(read('main.js'), /act === 'xcos-page-reload'\) \{[\s\S]{0,120}location\.reload\(\);/);
+});

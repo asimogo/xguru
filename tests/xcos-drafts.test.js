@@ -166,8 +166,6 @@ test('接线：发布后不写回、离开页面时保存、刚改完先写完�
   assert.match(view, /xcosUiOn\(\) \? renderSavedDrafts\(/);
   assert.match(view, /data-v="\$\{esc\(d\.id\)\}"/);
   assert.match(view, /<span class="cp-dr-t">\$\{esc\(d\.title\)\}<\/span><span class="cp-dr-m">\$\{esc\(meta\)\}<\/span>/);
-  const logo = view.slice(view.indexOf('function logoHtml('), view.indexOf('const ONBOARD_SVGS'));
-  assert.match(logo, /try \{[\s\S]*getURL[\s\S]*\} catch/, '扩展更新后旧页面仍能画出面板');
   const js = JSON.parse(read('manifest.json')).content_scripts.flatMap((c) => c.js || []);
   assert.ok(js.indexOf('src/core/xcos-drafts.js') >= 0 && js.indexOf('src/core/xcos-drafts.js') < js.indexOf('src/content/main.js'));
   assert.match(read('package.json'), /node --check src\/core\/xcos-drafts\.js/);

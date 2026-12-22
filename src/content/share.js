@@ -32,11 +32,7 @@
     return `https://chromewebstore.google.com/detail/${extId()}?utm_source=${source}`;
   }
   function moodIconUrl(id) {
-    try {
-      return chrome.runtime.getURL(`icons/mood-${id}.png`);
-    } catch (e) {
-      return '';
-    }
+    return V().extUrl(`icons/mood-${id}.png`);
   }
 
   /* ---------- 数据 ---------- */
@@ -1667,7 +1663,7 @@
     const g = c.getContext('2d');
     const [avatar, logo] = await Promise.all([
       loadBitmap(d.avatar),
-      loadBitmap((() => { try { return chrome.runtime.getURL('icons/icon128.png'); } catch (e) { return null; } })()),
+      loadBitmap(V_.extUrl('icons/icon128.png') || null),
     ]);
 
     // 背景：与主面板卡片一致的简约质感浅灰（--soft: #f7f9f9）

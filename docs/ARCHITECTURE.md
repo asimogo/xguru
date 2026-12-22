@@ -112,6 +112,7 @@
 | `src/core/decision-log.js` | 内容脚本 / 设置页 / Node | 评估缓存、决策记录、已处理状态、导出（JSON / CSV）与脱敏 |
 | `src/core/xcos-store.js` | 内容脚本 / 设置页 | `chrome.storage.local` 适配与按键串行写入；备份与清除（备份里的上游设置由 `xcos-upstream.js` 取出） |
 | `src/core/xcos-drafts.js` | 内容脚本 / Node | 写稿草稿自动保存（§7.11）：存什么、读出校验、保留期与份数上限、接回规则、列表内容；存储读写 |
+| `src/core/xcos-voices.js` | 内容脚本 / 设置页 / Node | 写作分身（§7.14）：排列顺序、使用次数、输入时从分身库匹配 |
 | `src/content/xcos-quote.js` | 内容脚本 / Node | 「引用短评」直接引用原推（§7.12）：判断哪些草稿要引用、找原推的转推按钮与菜单里的「引用」、确认引用卡片 |
 | `src/core/xcos-upstream.js` | 设置页 / Node | 全量备份里的上游设置（§7.9）：带哪些、不带哪些及原因、导入校验、变化列表、合并对标账号与黑名单 |
 | `src/core/xcos-draft.js` | 内容脚本 / Node | 写稿、爆款拆解、评论区巡检、风格卡与爆款公式通道（Phase 2 先行项）：引擎选择、生成前的发送范围说明、写稿 / 拆解 / 巡检 / 风格卡 / 爆款公式消息（系统规则 + 账号战略摘要 + 上游提示词原文；风格卡不带战略）、推文事实转写稿素材、原创角度转写稿方式、各类输出上限（`maxTokensFor`：写稿与续写 16000 token，即 `LONG_DRAFT_TOKENS`，单条草稿最长 12000 字；拆解、风格卡、爆款公式 2000；批量巡检 3000）、写作输出语言（`outputLanguage` / `promptLanguage`：跟随原推，没有原推时按账号主要语言）；纯函数 |
@@ -171,7 +172,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | 创建 `sharedAiBrain` 之后 | `registerProvider('xcos', …)`：`generate` 调用 `xcosCall('aiGenerate', prompt)` |
 | `generateCopilotDraft`、`generateCopilotBreakdown`、`runReplyGuardScan`、`regenerateOneReplyGuardCard` | `callCopilotAi`：`xcosDraft.currentEngine` 为 `xcos` 时以 `providerId: 'xcos'` 调用（拆解带 `xcosKind: 'breakdown'`，批量巡检带 `xcosKind: 'replyGuard'`），否则与原来相同 |
 | `checkReplyGuardAutoScan`、`rg-settings-scan` | 引擎为 `xcos` 时不自动巡检；本页第一次从巡检设置点「立即巡检」时只打开召唤页 |
-| `extractStyleCardForBenchmark`、`copilot-style-card-open`、`rg-style-card-open` | 风格卡经 `callCopilotAi(prompt, { xcosKind: 'styleCard' })`；引擎为 `xcos` 时写作分身旁的「提炼风格卡」只打开对标详情页（`styleCardNeedsDisclosure`） |
+| `extractStyleCardForBenchmark`、`copilot-style-card-open`、`rg-style-card-open` | 风格卡经 `callCopilotAi(prompt, { xcosKind: 'styleCard' })`；X Creator OS 开启时，写作分身旁的「提炼风格卡」就地展开风格卡（`toggleVoiceStyleCard`，§7.14），引擎为 `xcos` 时只展开、不提炼（`styleCardNeedsDisclosure`） |
 | `maybeRefreshTopFormula`、`refresh-formula`、`formula-start` | 爆款公式经 `callCopilotAi(prompt, { xcosKind: 'topFormula' })`；引擎为 `xcos` 时不自动解读（`formulaUsesXcos`），点刷新只显示确认说明，点「开始解读」才生成；结果 `provider` 记为 `xcos` |
 | `openBreakdownForSource` | 用 X Creator OS 引擎且没有缓存时设 `awaitStart`，不立即生成；`copilot-breakdown-start` 开始 |
 | `generateCopilotDraft`（开头）、`copilot-tpl`、`coarse-*` 操作、`copilot-fill` | 写稿风格为粗鄙流时转给 `generateCoarseDraft` → `xcosCall('coarseGenerate', req)`；粗鄙流不保存为默认风格；填入时 `recordAdoptedDraft` 附带 `styleMeta` |
@@ -236,7 +237,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 ### 7.5 内容脚本加载顺序
 
-`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `xcos-drafts.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
+`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `xcos-drafts.js` → `xcos-voices.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
 
 ### 7.6 帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式（Phase 2 先行项）
 
@@ -266,7 +267,7 @@ copilot.parseDraftResponse（上游；X Creator OS 改了单条上限与没有�
 
 评论区巡检：召唤页（`view.js` 显示 `sendScopeText(eng, 'replyGuard', { windowHours, batchLimit })`）→ 用户点「立即召唤精灵」→ `runReplyGuardScan({ trigger: 'manual' })`：先经 `net-tap.js` 请求提及 / 通知与候选评论的帖子详情（上游，不变）→ `reply-guard.buildBatchReplyPrompt`（上游，不变）→ `callCopilotAi(prompt, { xcosKind: 'replyGuard' })` → `buildMessages(…, { kind: 'replyGuard' })`（回复原则、risk 只依据评论内容）→ `xcos:ai-chat`（`maxTokens: 3000`）→ `reply-guard.parseBatchReplyResponse`（上游，不变）→ 卡片。单条「重写」用 `copilot.buildDraftPrompt` 与写稿规则。`API_POSTING_ENABLED = false`，卡片不会被发出。
 
-风格卡提取：对标详情页（`view.js` 在风格卡下方显示 `sendScopeText(eng, 'styleCard', { handle, hasPosts, redo })`；写稿面板与巡检设置里的「提炼风格卡」在 X Creator OS 引擎时只打开这一页）→ 用户点「提炼风格卡 / 重新提炼」→ `extractStyleCardForBenchmark`：本地没有推文时先 `fetchBenchmarkOne`（上游，不变）→ `benchmarks.extractBenchmarkVoiceSamples` + `copilot.buildStyleCardPrompt`（上游，不变）→ `callCopilotAi(prompt, { xcosKind: 'styleCard' })` → `buildMessages(…, { kind: 'styleCard' })`（不带账号战略；只总结写法、不照搬、不推测作者）→ `xcos:ai-chat`（`maxTokens: 2000`）→ `copilot.parseStyleCardResponse`（上游，不变）→ `benchmarks.saveBenchmarkStyleCard` 存到本地账号数据。
+风格卡提取：对标详情页（`view.js` 在风格卡下方显示 `sendScopeText(eng, 'styleCard', { handle, hasPosts, redo })`；写稿面板与巡检设置里就地展开同一块内容，见 §7.14）→ 用户点「提炼风格卡 / 重新提炼」→ `extractStyleCardForBenchmark`：本地没有推文时先 `fetchBenchmarkOne`（上游，不变）→ `benchmarks.extractBenchmarkVoiceSamples` + `copilot.buildStyleCardPrompt`（上游，不变）→ `callCopilotAi(prompt, { xcosKind: 'styleCard' })` → `buildMessages(…, { kind: 'styleCard' })`（不带账号战略；只总结写法、不照搬、不推测作者）→ `xcos:ai-chat`（`maxTokens: 2000`）→ `copilot.parseStyleCardResponse`（上游，不变）→ `benchmarks.saveBenchmarkStyleCard` 存到本地账号数据。
 
 爆款公式解读：「我的」面板的公式卡片，点刷新（`refresh-formula`）→ X Creator OS 引擎时卡片内显示 `sendScopeText(eng, 'topFormula', { count, rangeDays, article })` 与「取消 / 开始解读」→ 用户点「开始解读」（`formula-start`）→ `maybeRefreshTopFormula({ force: true })` → `copilot.buildTopFormulaPrompt`（上游，不变）→ `callCopilotAi(prompt, { xcosKind: 'topFormula' })` → `buildMessages(…, { kind: 'topFormula' })`（公式只依据数据、选题贴合战略）→ `xcos:ai-chat`（`maxTokens: 2000`）→ `copilot.parseTopFormulaResponse`（上游，不变）→ `store.saveTopFormula`（`provider: 'xcos'`）。自动解读（`autoTopFormula`）在引擎为 `xcos` 时直接返回。
 
@@ -388,7 +389,7 @@ chrome.storage.onChanged → 各标签页的 sequel.js 刷新面板
 | 文件 | 格式 | 内容 | 入口 |
 |---|---|---|---|
 | 账号包 `xcos-account-<账号>-<时间>.json` | `xcos.account.v1` | 一个账号的战略（含内容评估设置）、评估缓存、决策记录、已处理状态、续写关联与草稿 | 「账号战略」每张战略卡的「导出账号包」；「决策记录」的「导出账号包」 |
-| 全量备份 `xcos-backup-<时间>.json` | `xcos.backup.v1` | 所有账号的上述数据 + 应用设置（`xcos:config`）+ `upstream`：上游面板设置（`settings` 的白名单项）与各账号的对标账号、风格卡、评论区黑名单 | 「数据与隐私」的「导出全量备份」 |
+| 全量备份 `xcos-backup-<时间>.json` | `xcos.backup.v1` | 所有账号的上述数据 + 应用设置（`xcos:config`）+ `upstream`：上游面板设置（`settings` 的白名单项）与各账号的对标账号、风格卡、写作分身的使用次数、评论区黑名单 | 「数据与隐私」的「导出全量备份」 |
 
 两种文件都不含 API Key、ChatGPT 令牌与登录信息、`xcos:usage`、`xcos:aiCompat`、自动保存的草稿（`xcos:draft:*`），以及上游的统计数据、推文缓存、接口模板、Pro 资料与自带 AI 引擎的接口设置。上游设置逐项归类在 `xcos-upstream.js` 的 `SETTINGS`（带）与 `EXCLUDED`（不带，写明原因）；合并上游后如有新增设置，测试会要求归类。
 
@@ -474,3 +475,17 @@ setHandle → loadSavedDrafts：读出并校验，清掉过期与损坏的
 
 - 按钮与菜单的选择器：`[data-testid="retweet"]` / `unretweet` / `[data-engagement-action="retweet"]`；菜单项优先按 `href="/compose/post"` 认，其次按文字；`retweetConfirm`、`unretweetConfirm` 一律排除。X 改版后认不出时会走链接，不会误点。
 - 「一键发布」只在 `card` 时继续点发布，其他情况只填入。
+
+### 7.13 更新后的旧页面
+
+扩展更新后，没刷新的页面里旧脚本与扩展断开，`chrome.runtime.getURL` 会抛错。`view.js` 在启动时记住根地址（`extUrl`），图标照常显示；`store.extensionGone()` 为真且 X Creator OS 开启时，写稿面板显示「刷新页面」提示，只在用户点击时刷新。
+
+### 7.14 写作分身：排列、匹配与就地展开的风格卡
+
+写稿面板与「评论区巡检设置」共用 `view.renderVoicePicker`。以下只在 X Creator OS 开启时生效（`voicesApi()` 非空），关闭时输出与上游相同。
+
+- **分身库**：`acct:<handle>.benchmarks.list`（上游），每个 X 账号一份，风格卡在每条的 `styleCard`。X Creator OS 只加一个字段 `voiceUses`（使用次数）。全量备份（§7.9）带 `voiceUses`，恢复时本机已有计数的不动。
+- **排列**（`xcosVoices.order`）：选中的最前，其余按 `voiceUses` 从多到少，相同时沿用上游 `sortBenchmarksForVoice` 的顺序。面板仍最多列 12 个，其余用输入框找。次数在 `markVoiceUsed` 里加一，与上游记「最近用过」是同一处：写稿生成、巡检起草。换了分身后列表滚回开头（比较 `data-vp-sel`），否则停在原处。
+- **输入匹配**（`xcosVoices.suggest / pick`）：账号与名字经 `textMatch.foldText` 折叠后比较，依次为账号相同、名字相同、账号开头、名字开头、包含；最多 5 条。输入的是主页链接时只认那一个账号。输入时 `patchVoiceSuggest` 只换候选列表，不重绘输入框。回车与「设为分身」使用高亮的那一条。
+- **风格卡**（`view.renderStyleCardBlock`，从对标详情页抽出，三处共用）：展开状态是 `ui.copilot.styleCardFor` / `ui.replyGuard.styleCardFor`，值为账号名，换了分身自然收起。编辑与报错记着属于哪个账号（`bmStyleEditFor`、`bmStyleErrorFor`），不会显示到别的账号上。正在编辑风格卡时，面板头部不重绘。
+- 没有主面板的页面（`!isPanelAllowed()`，如推文页）上，「+ 对标」改为打开输入框。

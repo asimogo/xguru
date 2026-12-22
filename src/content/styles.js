@@ -1770,6 +1770,28 @@ b { font-weight: 700; }
 }
 .cp-quick-voice-inp:focus { outline: none; border-color: var(--blue); }
 .cp-qv-hint { margin-top: 5px; }
+/* X Creator OS：分身库匹配到的候选 */
+.cp-qv-sug:empty { display: none; }
+.cp-qv-list {
+  display: flex; flex-direction: column; margin-top: 5px; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
+}
+.cp-qv-opt {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px; padding: 4px 8px;
+  text-align: left; font-size: 11.5px; color: var(--fg);
+}
+.cp-qv-opt + .cp-qv-opt { border-top: 1px solid var(--line); }
+.cp-qv-opt:hover { background: var(--soft); }
+.cp-qv-opt.on { background: rgba(29,155,240,.11); }
+.wrap.dark .cp-qv-opt.on { background: rgba(29,155,240,.2); }
+.cp-qv-opt .cp-v-ava { flex: none; }
+.cp-qv-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.cp-qv-h { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute); }
+.cp-qv-tag {
+  flex: none; padding: 0 6px; border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 16px;
+  background: rgba(29,155,240,.12); color: var(--blue);
+}
+.cp-qv-none { margin-top: 5px; font-size: 11px; line-height: 1.4; color: var(--mute); }
 .cp-voice-strip {
   display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 2px 1px 10px;
   overscroll-behavior-x: contain;
@@ -1830,6 +1852,10 @@ b { font-weight: 700; }
 .cp-vm-ref:hover:not(:disabled) { background: var(--bg); color: var(--fg); }
 .cp-vm-ref.spinning svg { animation: xp-spin .9s linear infinite; color: var(--blue); }
 .cp-vm-ref svg { width: 12px; height: 12px; }
+/* X Creator OS：在分身下面就地展开的风格卡 */
+.cp-vm-card { margin-top: 5px; }
+.cp-vm-card .bm-style-card { margin: 0; }
+.cp-vm-card .bm-sc-empty-row .chip-xs { flex: none; white-space: nowrap; }
 .cp-tpl-voice-row {
   display: flex; flex-wrap: nowrap; align-items: stretch; gap: 6px;
   margin: 10px 0 8px; padding: 2px 1px 4px;
@@ -2073,6 +2099,8 @@ b { font-weight: 700; }
 .cp-dr-x:hover { color: var(--bad); }
 .cp-dr-tip { padding: 5px 9px; font-size: 10.5px; color: var(--mute); }
 .cp-restored { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; padding: 5px 9px; border-radius: 9px; background: rgba(0,186,124,.1); font-size: 11.5px; font-weight: 600; color: var(--fg); }
+.cp-stale { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0 8px; padding: 7px 10px; border-radius: 9px; background: rgba(255,173,31,.16); font-size: 11.5px; font-weight: 600; line-height: 1.45; color: var(--fg); }
+.cp-stale .cp-mute-act { flex: none; color: var(--blue); }
 .cp-saved { font-size: 10.5px; color: var(--mute); white-space: nowrap; cursor: help; }
 .cp-saved.err { color: var(--bad); font-weight: 600; }
 /* X Creator OS：原创的多个方向用分页切换（点哪个就显示并选中哪个），代替横向滑动；卡片头的方向名与「已选中」由分页显示 */

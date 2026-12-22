@@ -9,7 +9,7 @@
   if (window.__xguruMain) return;
   window.__xguruMain = true;
 
-  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT } = window.XP;
+  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosVoices: VX } = window.XP;
 
   /* X Creator OS：插件不通过内部接口代发任何内容（与 net-tap.js 的 ALLOW_API_POSTING 一致） */
   const API_POSTING_ENABLED = false;
@@ -181,9 +181,11 @@
     bmAddError: '',
     bmCandOpen: false,
     bmStyleEditing: false,
+    bmStyleEditFor: '',
     bmStyleDraft: '',
     bmStyleBusyHandle: null,
     bmStyleError: '',
+    bmStyleErrorFor: '',
     bmPackMode: null,
     bmPackIncludeCards: true,
     bmPackSelected: null,
@@ -2253,7 +2255,99 @@
     }
   }
 
-  /** 用 X Creator OS 引擎时，风格卡只在对标详情页（写明发送范围的地方）提炼 */
+  /* ---------- X Creator OS · 写作分身（xcos-voices.js）：就地展开风格卡、输入时匹配分身库。写稿面板与巡检设置共用 ---------- */
+
+  /** 风格卡会同时出现在对标详情页、写稿面板与巡检设置里 */
+  function renderStyleCardViews() {
+    renderSoon();
+    renderCopilotPortal();
+    if (ui.replyGuard && ui.replyGuard.settingsModalOpen) renderRgModalPortal();
+  }
+
+  /** 在当前窗口里展开 / 收起某个分身的风格卡；st 为写稿面板或巡检设置的状态 */
+  function toggleVoiceStyleCard(st, bm) {
+    const open = String(st.styleCardFor || '').toLowerCase() === bm.handle.toLowerCase();
+    st.styleCardFor = open ? '' : bm.handle;
+    // 没有风格卡、又不需要先看发送范围的引擎：展开的同时直接提炼（与上游一致）
+    const direct = !open && !(bm.styleCard && String(bm.styleCard.text || '').trim()) && !styleCardNeedsDisclosure();
+    if (direct) extractStyleCardForBenchmark(bm.handle);
+    renderStyleCardViews();
+  }
+
+  function voiceLibrary() {
+    return (acct && acct.benchmarks && Array.isArray(acct.benchmarks.list)) ? acct.benchmarks.list : [];
+  }
+
+  /** 「临时 @账号」这次用哪个账号：点了候选就是那一条，否则是高亮的那条；X Creator OS 关闭时只认输入的账号（上游） */
+  function resolveQuickVoice(clicked, typed, idx) {
+    if (clicked) return B.normalizeHandle(clicked) || '';
+    if (VX && xcosWritingOn()) return VX.pick(voiceLibrary(), typed, idx);
+    return B.normalizeHandle(typed) || '';
+  }
+
+  function quickVoiceErrorText() {
+    return xcosWritingOn()
+      ? V.L('没有匹配的分身。添加新账号请输入完整的 @handle 或主页链接', 'No match. To add a new account, enter a full @handle or x.com URL')
+      : V.L('请输入有效的 @handle 或主页链接', 'Enter a valid @handle or x.com URL');
+  }
+
+  /** 输入或移动高亮后只换候选列表：输入框不重绘，光标与输入法不受影响 */
+  function patchVoiceSuggest(rootShadow) {
+    const inp = rootShadow && rootShadow.querySelector('.cp-quick-voice-inp');
+    const box = inp && rootShadow.querySelector('.cp-qv-sug');
+    if (!box || !V || typeof V.voiceSuggestView !== 'function') return;
+    const isRg = rootShadow === rgShadow;
+    const st = isRg ? ui.replyGuard : ui.copilot;
+    const sug = V.voiceSuggestView(acct, st.quickVoiceDraft, st.quickVoiceIdx, isRg ? 'rg' : 'copilot', isRg ? 'rg-quick-voice-submit' : 'copilot-quick-voice-submit');
+    box.innerHTML = sug.html;
+    inp.setAttribute('aria-expanded', sug.count ? 'true' : 'false');
+    if (sug.active) inp.setAttribute('aria-activedescendant', sug.active);
+    else inp.removeAttribute('aria-activedescendant');
+    const err = rootShadow.querySelector('.cp-quick-voice-box .bm-err');
+    if (err) err.remove();
+    if (!isRg) scheduleCopilotPos();
+  }
+
+  function onQuickVoiceInput(rootShadow, inp) {
+    const st = rootShadow === rgShadow ? ui.replyGuard : ui.copilot;
+    st.quickVoiceDraft = inp.value;
+    st.quickVoiceError = '';
+    st.quickVoiceIdx = 0;
+    patchVoiceSuggest(rootShadow);
+  }
+
+  /** 输入框里的按键：回车使用、↑ / ↓ 选候选；输入法组词时的按键交给输入法。已处理时返回 true */
+  function onQuickVoiceKey(ev, rootShadow) {
+    const t = ev.target;
+    if (!t || !t.classList || !t.classList.contains('cp-quick-voice-inp') || ev.isComposing) return false;
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      const btn = rootShadow.querySelector('.cp-qv-row [data-act$="-quick-voice-submit"]');
+      if (btn) btn.click();
+      return true;
+    }
+    if ((ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') || !VX || !xcosWritingOn()) return false;
+    const count = VX.handlesOf(VX.suggest(voiceLibrary(), t.value)).length;
+    if (!count) return false;
+    ev.preventDefault();
+    const st = rootShadow === rgShadow ? ui.replyGuard : ui.copilot;
+    st.quickVoiceIdx = VX.move(count, st.quickVoiceIdx, ev.key === 'ArrowDown' ? 1 : -1);
+    patchVoiceSuggest(rootShadow);
+    return true;
+  }
+
+  /** 按住候选时焦点留在输入框，避免这一下引起重绘、点击落空 */
+  function keepQuickVoiceFocus(ev) {
+    if (ev.target && ev.target.closest && ev.target.closest('.cp-qv-opt')) ev.preventDefault();
+  }
+
+  /** 用这个分身生成一次：记下时间（上游）与次数（X Creator OS，分身按它排序） */
+  function markVoiceUsed(a, bmHandle) {
+    B.markBenchmarkVoiceUsed(a, bmHandle, Date.now());
+    if (VX && xcosWritingOn()) VX.countUse(a, bmHandle);
+  }
+
+  /** 用 X Creator OS 引擎时，先在「提炼风格卡」按钮旁写明发送范围，点了才提炼 */
   function styleCardNeedsDisclosure() {
     return Boolean(XD && XD.currentEngine(settings, SAFE).id === 'xcos');
   }
@@ -2264,9 +2358,8 @@
     if (!bm) return;
     ui.bmStyleBusyHandle = bm.handle;
     ui.bmStyleError = '';
-    renderSoon();
-    renderCopilotPortal();
-    if (ui.replyGuard && ui.replyGuard.settingsModalOpen) renderRgModalPortal();
+    ui.bmStyleErrorFor = bm.handle;
+    renderStyleCardViews();
     if ((!Array.isArray(bm.posts) || !bm.posts.length) && !isRateLimited()) {
       await fetchBenchmarkOne(bm.handle);
       bm = B.findBenchmark(acct, bm.handle);
@@ -2275,9 +2368,7 @@
     if (!samplePack || !samplePack.samples.length) {
       ui.bmStyleBusyHandle = null;
       ui.bmStyleError = (bm && bm.lastError) || V.L('暂无足够近期推文，请先刷新该账号后再试', 'Not enough recent posts — refresh first');
-      renderSoon();
-      renderCopilotPortal();
-      if (ui.replyGuard && ui.replyGuard.settingsModalOpen) renderRgModalPortal();
+      renderStyleCardViews();
       return;
     }
     const lang = V.resolveLang(settings && settings.lang);
@@ -2302,9 +2393,7 @@
         scheduleAutoCloudSync();
       }
     }
-    renderSoon();
-    renderCopilotPortal();
-    if (ui.replyGuard && ui.replyGuard.settingsModalOpen) renderRgModalPortal();
+    renderStyleCardViews();
   }
 
   const formulaFailUntil = new Map();
@@ -2711,9 +2800,7 @@
         return;
       }
       if (handle && acct) {
-        acct = await S.update(handle, (a) => {
-          B.markBenchmarkVoiceUsed(a, bm.handle, Date.now());
-        });
+        acct = await S.update(handle, (a) => { markVoiceUsed(a, bm.handle); });
       }
       voicePayload = Object.assign({ mode: 'benchmark' }, samplePack);
     }
@@ -3619,12 +3706,7 @@
           if (btn) btn.click();
           return;
         }
-        if (ev.key === 'Enter' && t && t.classList && t.classList.contains('cp-quick-voice-inp')) {
-          ev.preventDefault();
-          const btn = shadow.querySelector('[data-act="copilot-quick-voice-submit"]');
-          if (btn) btn.click();
-          return;
-        }
+        if (onQuickVoiceKey(ev, shadow)) return;
         if ((ev.key === 'Enter' || ev.key === ' ') && t && t.getAttribute && t.getAttribute('role') === 'button' && t.dataset.act) {
           ev.preventDefault();
           t.click();
@@ -3827,8 +3909,7 @@
       const revBtn = rootShadow.querySelector('[data-act="coarse-revise"][data-v="custom"]');
       if (revBtn) revBtn.disabled = !t.value.trim() || ui.copilot.loading;
     } else if (t.classList.contains('cp-quick-voice-inp')) {
-      ui.copilot.quickVoiceDraft = t.value;
-      ui.copilot.quickVoiceError = '';
+      onQuickVoiceInput(rootShadow, t);
     } else if (t.classList.contains('bm-style-inp')) {
       ui.bmStyleDraft = t.value;
       const cnt = rootShadow.querySelector('.bm-sc-cnt');
@@ -3991,12 +4072,11 @@
         ev.preventDefault();
         const btn = copilotShadow.querySelector('[data-act="coarse-revise"][data-v="custom"]');
         if (btn && !btn.disabled) btn.click();
-      } else if (t && t.classList && t.classList.contains('cp-quick-voice-inp') && ev.key === 'Enter') {
-        ev.preventDefault();
-        const btn = copilotShadow.querySelector('[data-act="copilot-quick-voice-submit"]');
-        if (btn) btn.click();
+      } else {
+        onQuickVoiceKey(ev, copilotShadow);
       }
     });
+    copilotShadow.addEventListener('mousedown', keepQuickVoiceFocus);
     copilotShadow.addEventListener('wheel', (ev) => {
       const sc = ev.target && ev.target.closest && ev.target.closest('.cp-voice-strip, .cp-tpl-voice-row');
       if (!sc || sc.scrollWidth <= sc.clientWidth) return;
@@ -4169,7 +4249,7 @@
     const ideaSlot = existingBubble.querySelector('.cp-slot-idea');
     const personaSlot = existingBubble.querySelector('.cp-slot-persona');
     const mainSlot = existingBubble.querySelector('.cp-slot-main');
-    if (headSlot && parts.headHtml !== copilotLastHead && !(activeEl && activeEl.classList && activeEl.classList.contains('cp-quick-voice-inp'))) {
+    if (headSlot && parts.headHtml !== copilotLastHead && !(activeEl && activeEl.classList && (activeEl.classList.contains('cp-quick-voice-inp') || activeEl.classList.contains('bm-style-inp')))) {
       const prevStrip = headSlot.querySelector('.cp-voice-strip');
       const keepVoiceLeft = prevStrip ? prevStrip.scrollLeft : 0;
       const prevTplStrip = headSlot.querySelector('.cp-tpl-voice-row');
@@ -4178,7 +4258,8 @@
       headSlot.innerHTML = parts.headHtml;
       if (keepVoiceLeft > 0) {
         const nextStrip = headSlot.querySelector('.cp-voice-strip');
-        if (nextStrip) nextStrip.scrollLeft = keepVoiceLeft;
+        // 换了分身：选中的已排到最前，回到开头才看得到（X Creator OS）；其他情况停在原处
+        if (nextStrip && nextStrip.dataset.vpSel === prevStrip.dataset.vpSel) nextStrip.scrollLeft = keepVoiceLeft;
       }
       if (keepTplLeft > 0) {
         const nextTplStrip = headSlot.querySelector('.cp-tpl-voice-row');
@@ -4421,20 +4502,22 @@
         ev.preventDefault();
         const btn = rgShadow.querySelector('[data-act="rg-bl-add"]');
         if (btn) btn.click();
-      } else if (ev.key === 'Enter' && !ev.isComposing && t && t.classList && t.classList.contains('cp-quick-voice-inp')) {
-        ev.preventDefault();
-        const btn = rgShadow.querySelector('[data-act="rg-quick-voice-submit"]');
-        if (btn) btn.click();
+      } else {
+        onQuickVoiceKey(ev, rgShadow);
       }
     });
+    rgShadow.addEventListener('mousedown', keepQuickVoiceFocus);
     rgShadow.addEventListener('keypress', stopRgHotkeys);
     rgShadow.addEventListener('keyup', stopRgHotkeys);
     rgShadow.addEventListener('input', (ev) => {
       const ta = ev.target;
       if (!ta || !ui.replyGuard) return;
       if (ta.classList && ta.classList.contains('cp-quick-voice-inp')) {
-        ui.replyGuard.quickVoiceDraft = ta.value;
-        ui.replyGuard.quickVoiceError = '';
+        onQuickVoiceInput(rgShadow, ta);
+        return;
+      }
+      if (ta.classList && ta.classList.contains('bm-style-inp')) {
+        handleCopilotInput(rgShadow, ta);
         return;
       }
       if (!ta.dataset || !ta.dataset.rgDraft) return;
@@ -4464,10 +4547,12 @@
     if (ui.replyGuard.settingsModalOpen) {
       const html = V.renderReplyGuardSettingsModal ? V.renderReplyGuardSettingsModal(m, ui) : '';
       if (typeof V.patchOverlayShell === 'function') {
+        const focused = rgShadow && rgShadow.activeElement;
+        const typing = ['.cp-quick-voice-inp', '.bm-style-inp'].find((sel) => focused && focused.matches && focused.matches(sel));
         V.patchOverlayShell(w, html, {
           rootShadow: rgShadow,
           scrollSelectors: ['.rg-set-body', '.cp-voice-strip'],
-          preserveInputSelector: '[data-rg-bl-inp]',
+          preserveInputSelector: typing || '[data-rg-bl-inp]',
         });
       } else {
         w.innerHTML = html;
@@ -4560,9 +4645,7 @@
       : null;
     if (!samplePack || !samplePack.samples.length) return null;
     if (handle && acct) {
-      acct = await S.update(handle, (a) => {
-        B.markBenchmarkVoiceUsed(a, bm.handle, Date.now());
-      });
+      acct = await S.update(handle, (a) => { markVoiceUsed(a, bm.handle); });
     }
     return Object.assign({ mode: 'benchmark' }, samplePack);
   }
@@ -5772,6 +5855,7 @@
     } else if (act === 'bm-style-edit') {
       const bm = B && acct && v ? B.findBenchmark(acct, v) : null;
       ui.bmStyleEditing = true;
+      ui.bmStyleEditFor = (bm && bm.handle) || '';
       ui.bmStyleDraft = (bm && bm.styleCard && bm.styleCard.text) || '';
       ui.bmStyleError = '';
     } else if (act === 'bm-style-cancel') {
@@ -5789,7 +5873,7 @@
       ui.bmStyleDraft = '';
       ui.bmStyleError = '';
     } else if (act === 'bm-style-save') {
-      const inp = shadow && shadow.querySelector('.bm-style-inp');
+      const inp = b.closest('.bm-style-card') && b.closest('.bm-style-card').querySelector('.bm-style-inp');
       const rawVal = inp ? inp.value : ui.bmStyleDraft;
       if (B && handle && acct && v) {
         acct = await S.update(handle, (a) => {
@@ -5976,6 +6060,12 @@
       if (targetH) fetchBenchmarkOne(targetH);
       return;
     } else if (act === 'copilot-go-bm') {
+      // 这个页面没有主面板：跳去对标库等于窗口直接消失，改为就地打开输入框（X Creator OS）
+      if (ui.copilot && xcosWritingOn() && !isPanelAllowed()) {
+        ui.copilot.quickVoiceOpen = true;
+        renderCopilotUi();
+        return;
+      }
       if (ui.copilot) ui.copilot.open = false;
       ui.bmDetailHandle = null;
       ui.bmAddOpen = true;
@@ -5992,10 +6082,11 @@
       if (!ui.copilot || !B || !handle || !acct) return;
       const rootScope = copilotWrap && copilotWrap.contains(b) ? copilotShadow : shadow;
       const inp = rootScope && rootScope.querySelector('.cp-quick-voice-inp');
-      const raw = act === 'copilot-quick-voice-author' ? v : (inp ? inp.value : ui.copilot.quickVoiceDraft);
-      const h = B.normalizeHandle(raw);
+      const h = resolveQuickVoice(v, inp ? inp.value : ui.copilot.quickVoiceDraft, ui.copilot.quickVoiceIdx);
+      // 焦点还在输入框里时面板头部不重绘（避免打断输入）：先移开，输入框才会收起、报错才会显示
+      if (inp) inp.blur();
       if (!h) {
-        ui.copilot.quickVoiceError = V.L('请输入有效的 @handle 或主页链接', 'Enter a valid @handle or x.com URL');
+        ui.copilot.quickVoiceError = quickVoiceErrorText();
         renderCopilotUi();
         return;
       }
@@ -6010,6 +6101,7 @@
       });
       scheduleAutoCloudSync();
       ui.copilot.quickVoiceDraft = '';
+      ui.copilot.quickVoiceIdx = 0;
       ui.copilot.quickVoiceOpen = false;
       ui.copilot.quickVoiceError = '';
       await switchCopilotVoice(h);
@@ -6018,7 +6110,11 @@
       const targetH = v || (ui.copilot && ui.copilot.voiceHandle);
       const bm = B && acct && targetH ? B.findBenchmark(acct, targetH) : null;
       if (!bm) return;
-      // X Creator OS 引擎：不在这里直接提炼，打开对标详情页，在「提炼风格卡」按钮旁先写明发送范围
+      // X Creator OS：就在这个窗口里展开风格卡（含发送范围说明），不关掉窗口；关闭 X Creator OS 时与上游相同
+      if (ui.copilot && xcosWritingOn()) {
+        toggleVoiceStyleCard(ui.copilot, bm);
+        return;
+      }
       if ((!bm.styleCard || !String(bm.styleCard.text || '').trim()) && !styleCardNeedsDisclosure()) {
         extractStyleCardForBenchmark(bm.handle);
         return;
@@ -6053,6 +6149,10 @@
     } else if (act === 'copilot-draft-del') {
       forgetSavedDraft(String(v || ''));
       renderCopilotUi();
+      return;
+    } else if (act === 'xcos-page-reload') {
+      /* 扩展更新后，没刷新的页面：只在用户点「刷新页面」时刷新 */
+      location.reload();
       return;
     } else if (act === 'copilot-draft-fresh') {
       /* 「重新写」：同一条素材从头开始；原来那份仍在「未发布草稿」里 */
@@ -6123,6 +6223,7 @@
       // 「AI 引擎」说明的折叠 / 展开：只改显示，不调用模型
       if (V && typeof V.setXcosNoteOpen === 'function') V.setXcosNoteOpen(!V.isXcosNoteOpen());
       renderCopilotUi();
+      if (ui.replyGuard && ui.replyGuard.settingsModalOpen) renderRgModalPortal();
       return;
     } else if (act === 'xcos-open-options') {
       xcosCall('openOptions');
@@ -6518,9 +6619,9 @@
     } else if (act === 'rg-quick-voice-submit') {
       if (!ui.replyGuard || !B || !handle || !acct) return;
       const inp = rgShadow && rgShadow.querySelector('.cp-quick-voice-inp');
-      const h = B.normalizeHandle(inp ? inp.value : ui.replyGuard.quickVoiceDraft);
+      const h = resolveQuickVoice(v, inp ? inp.value : ui.replyGuard.quickVoiceDraft, ui.replyGuard.quickVoiceIdx);
       if (!h) {
-        ui.replyGuard.quickVoiceError = V.L('请输入有效的 @handle 或主页链接', 'Enter a valid @handle or x.com URL');
+        ui.replyGuard.quickVoiceError = quickVoiceErrorText();
         renderRgModalPortal();
         return;
       }
@@ -6530,6 +6631,7 @@
       });
       settings = await S.saveSettings({ replyGuardVoiceHandle: h });
       ui.replyGuard.quickVoiceDraft = '';
+      ui.replyGuard.quickVoiceIdx = 0;
       ui.replyGuard.quickVoiceOpen = false;
       ui.replyGuard.quickVoiceError = '';
       if (!isRateLimited()) fetchBenchmarkOne(h);
@@ -6544,6 +6646,10 @@
       const targetH = v || (settings && settings.replyGuardVoiceHandle);
       const bm = B && acct && targetH ? B.findBenchmark(acct, targetH) : null;
       if (!bm) return;
+      if (ui.replyGuard && xcosWritingOn()) {
+        toggleVoiceStyleCard(ui.replyGuard, bm);
+        return;
+      }
       if ((!bm.styleCard || !String(bm.styleCard.text || '').trim()) && !styleCardNeedsDisclosure()) {
         extractStyleCardForBenchmark(bm.handle);
         return;
@@ -6817,6 +6923,11 @@
       ui.celebrateModal = false;
       ui.exportNote = '';
       await syncOnboardingState();
+    }
+    // 风格卡在写稿面板或巡检设置里操作时，主面板可能不在这个页面上：三处都重绘
+    if (act.startsWith('bm-style-') && b.getRootNode() !== shadow) {
+      renderStyleCardViews();
+      return;
     }
     render();
   }
