@@ -112,6 +112,7 @@
 | `src/core/decision-log.js` | 内容脚本 / 设置页 / Node | 评估缓存、决策记录、已处理状态、导出（JSON / CSV）与脱敏 |
 | `src/core/xcos-store.js` | 内容脚本 / 设置页 | `chrome.storage.local` 适配与按键串行写入；备份与清除（备份里的上游设置由 `xcos-upstream.js` 取出） |
 | `src/core/xcos-drafts.js` | 内容脚本 / Node | 写稿草稿自动保存（§7.11）：存什么、读出校验、保留期与份数上限、接回规则、列表内容；存储读写 |
+| `src/content/xcos-quote.js` | 内容脚本 / Node | 「引用短评」直接引用原推（§7.12）：判断哪些草稿要引用、找原推的转推按钮与菜单里的「引用」、确认引用卡片 |
 | `src/core/xcos-upstream.js` | 设置页 / Node | 全量备份里的上游设置（§7.9）：带哪些、不带哪些及原因、导入校验、变化列表、合并对标账号与黑名单 |
 | `src/core/xcos-draft.js` | 内容脚本 / Node | 写稿、爆款拆解、评论区巡检、风格卡与爆款公式通道（Phase 2 先行项）：引擎选择、生成前的发送范围说明、写稿 / 拆解 / 巡检 / 风格卡 / 爆款公式消息（系统规则 + 账号战略摘要 + 上游提示词原文；风格卡不带战略）、推文事实转写稿素材、原创角度转写稿方式、各类输出上限（`maxTokensFor`：写稿与续写 16000 token，即 `LONG_DRAFT_TOKENS`，单条草稿最长 12000 字；拆解、风格卡、爆款公式 2000；批量巡检 3000）、写作输出语言（`outputLanguage` / `promptLanguage`：跟随原推，没有原推时按账号主要语言）；纯函数 |
 | `src/core/xcos-coarse.js` | 内容脚本 / Node | 粗鄙流（Coarse Satire，`coarse_satire`）写作风格（Phase 2 先行项，规范见 [COARSE_SATIRE_SPEC.md](COARSE_SATIRE_SPEC.md)）：原创版 / 回复版提示词与示例（逐字取自规范原样发送；V3.2 起不带入账号的个人特征，不收账号名称、Handle 或账号战略，所有账号得到相同的消息）、选项与请求规范化（V3.1 起没有风格选项与题材适配判断：选了就直接起草，指定强度照写）、消息构建（素材 JSON 编码后放在 `<source_content>` 中）、结构化结果校验、结果转草稿卡片（多版本带每版的「适合」与推荐的那版）、采用记录的风格信息、发送范围说明、风格卡片与图标（`icons/tpl-coarse_satire.png`）；只经 X Creator OS 网关；纯函数 |
@@ -180,6 +181,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `openCopilotForSource` / `ensureReplyThreadContext` | 新选项 `noContextFetch`：为真时只用页面与已捕获的数据补全原帖上下文，不重放 `TweetDetail` |
 | `setHandle`、`handleCopilotInput`、写稿面板的 `keydown` 与点击处理、`renderCopilotPortal` | 续写与回看：`sequelCall('onHandle', h)`；带 `data-seq-field` 的输入转给 `onInput` / `onKey`；`seq-` 开头的操作转给 `onAction`；输入框 `cp-seq-inp` 有焦点时不重绘主区。`view.js` 的 `renderCopilotParts` 在 `cp.mode === 'sequel'` 时交给 `growthView.renderSequelParts`，`renderTop` 在功能开启时给每行加「续写」、列表下方加入口（关闭时输出与原来相同） |
 | `openCopilotForSource`、`generateCopilotDraft` / `generateCoarseDraft` 完成时、`handleCopilotInput`、`selectCopilotDraft`、`copilot-fill`、`setHandle`、`storage.onChanged`、`pagehide` | 草稿自动保存（§7.11）：X Creator OS 开启时保存与接回；`copilot-drafts-toggle` / `copilot-draft-open` / `copilot-draft-del` / `copilot-draft-fresh` 四个操作 |
+| `copilot-fill` / `copilot-publish`、`share.js` 的 `fillComposerText` | 引用短评（§7.12）：X Creator OS 开启时传入 `openQuote`，发帖框由 `xcosQuote.openQuoteComposer` 打开 |
 
 `xcosCall` 捕获异常并写诊断日志，X Creator OS 出错不会影响上游功能。反方向，`main.js` 暴露 `XP.xcosHost = { requestScan, getHandle, openDraft, getOwnPost }`（`getOwnPost` 只读本账号已同步的帖子，返回副本），以及续写用的 `XP.sequelHost = { getHandle, getAcct, getUi, render, lang, callAi, outputLang, fill }`（`fill` 只填入、不发布；`sequelCall` 同样捕获异常）。
 
@@ -458,3 +460,17 @@ setHandle → loadSavedDrafts：读出并校验，清掉过期与损坏的
 - 接回（`restoreSavedDraft`）不调用 AI、不发请求。「重新写」从头开始，原来那份留在列表里。
 - 由插件点击发布成功后删除，并标 `draftClosed`：待写的保存和离开页面时的保存都不会把它写回去；继续修改或重新生成时另存一份。只填入的标「已填入 X」。由用户自己点 X 的发布按钮时插件不知道是否已发布，草稿留到过期或手动删除。
 - 只在 X Creator OS 开启时工作。续写草稿由 `growth.js` 保存，不经过这里。
+
+### 7.12 「引用短评」直接引用原推
+
+```
+「引用到 X」→ xcosQuote.targetFor(cp)（按正在显示的草稿的写法；要有原推链接）
+        → share.fillComposerText(text, { quoteUrl, openQuote })
+        → openQuoteComposer：已有发帖框 → 只看它是不是带着这条原推
+              ├ 页面上找到原推自己的转推按钮（被别人引用的那张卡片不算）→ 点开菜单 → 唯一的「引用」→ 等发帖框与原推卡片
+              │     card：确认是这条原推 → 填正文        unsure：没认出卡片 → 只填正文，提示先检查
+              └ 找不到按钮、菜单里没有「引用」或出错 → 普通发帖框，正文末尾附原推链接（link）
+```
+
+- 按钮与菜单的选择器：`[data-testid="retweet"]` / `unretweet` / `[data-engagement-action="retweet"]`；菜单项优先按 `href="/compose/post"` 认，其次按文字；`retweetConfirm`、`unretweetConfirm` 一律排除。X 改版后认不出时会走链接，不会误点。
+- 「一键发布」只在 `card` 时继续点发布，其他情况只填入。

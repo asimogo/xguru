@@ -2151,10 +2151,12 @@
   }
 
   async function fillComposerText(text, opts) {
-    const clean = String(text || '').trim();
-    if (!clean) return { ok: false };
+    const plainText = String(text || '').trim();
+    if (!plainText) return { ok: false };
     const o = opts || {};
-    const autoPublish = o.autoPublish === true;
+    let clean = plainText;
+    let autoPublish = o.autoPublish === true;
+    let quoted = '';
     const t = o.timings || {};
     const isReply = Boolean(o.replyToId);
 
@@ -2182,13 +2184,19 @@
         editor = await waitFor(composerEditor, t.editorTimeout != null ? t.editorTimeout : 6000);
       }
     } else {
+      if (typeof o.openQuote === 'function' && o.quoteUrl) {
+        // X Creator OS 引用短评（xcos-quote.js）：先试 X 自己的引用框；打不开时在正文末尾附上原推链接。没确认带上原推卡片时只填入、不自动发布
+        quoted = (await Promise.resolve(o.openQuote({ document, composerEditor, waitFor })).catch(() => '')) || 'link';
+        if (quoted === 'link') clean = `${plainText}\n${o.quoteUrl}`;
+        if (quoted !== 'card') autoPublish = false;
+      }
       editor = await openComposer();
     }
 
     if (editor) {
       const textOk = await fillEditorText(editor, clean, t);
       if (!autoPublish) {
-        if (textOk) return { ok: true };
+        if (textOk) return quoted ? { ok: true, quoted } : { ok: true };
       } else {
         if (!textOk) return { ok: false, partial: true, stage: 'text', reason: 'text_not_ready' };
         const settleMs = t.settleBeforeSendMs != null ? t.settleBeforeSendMs : 350;
@@ -2242,7 +2250,7 @@
           interval: confirmInterval,
         });
         if (confirm.status === 'published') {
-          return { ok: true, published: true, publicUrl: confirm.publicUrl || null };
+          return Object.assign({ ok: true, published: true, publicUrl: confirm.publicUrl || null }, quoted ? { quoted } : null);
         }
         if (confirm.status === 'failed') {
           return { ok: false, partial: true, stage: 'confirm', reason: confirm.reason, detail: confirm.detail };
@@ -2252,10 +2260,10 @@
     }
 
     const intentUrl = isReply
-      ? `https://x.com/intent/post?in_reply_to=${encodeURIComponent(o.replyToId)}&text=${encodeURIComponent(clean)}`
+      ? `https://x.com/intent/post?in_reply_to=${encodeURIComponent(o.replyToId)}&text=${encodeURIComponent(plainText)}`
       : (o.quoteUrl
-        ? `https://x.com/intent/post?text=${encodeURIComponent(clean)}&url=${encodeURIComponent(o.quoteUrl)}`
-        : `https://x.com/intent/post?text=${encodeURIComponent(clean)}`);
+        ? `https://x.com/intent/post?text=${encodeURIComponent(plainText)}&url=${encodeURIComponent(o.quoteUrl)}`
+        : `https://x.com/intent/post?text=${encodeURIComponent(plainText)}`);
     window.open(intentUrl, '_blank', 'noopener');
     return { ok: false, intent: true };
   }

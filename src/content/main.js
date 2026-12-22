@@ -9,7 +9,7 @@
   if (window.__xguruMain) return;
   window.__xguruMain = true;
 
-  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR } = window.XP;
+  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT } = window.XP;
 
   /* X Creator OS：插件不通过内部接口代发任何内容（与 net-tap.js 的 ALLOW_API_POSTING 一致） */
   const API_POSTING_ENABLED = false;
@@ -6317,7 +6317,9 @@
       if (!textToFill) return;
       const src = ui.copilot.source || {};
       const isReply = ui.copilot.mode === 'reply' || Boolean(src && src.isReply);
-      const quoteUrl = !isReply && ui.copilot.templateId === 'quote' && src.url ? src.url : null;
+      /* X Creator OS：引用短评直接引用原推（xcos-quote.js）；关闭时与上游相同 */
+      const quote = !isReply && QT && xcosWritingOn() ? QT.targetFor(ui.copilot) : null;
+      const quoteUrl = quote ? quote.url : (!isReply && ui.copilot.templateId === 'quote' && src.url ? src.url : null);
       let replyButton = null;
       if (isReply && ui.copilot.replyTargetEl && ui.copilot.replyTargetEl.querySelector) {
         const replyEl = ui.copilot.replyTargetEl;
@@ -6332,8 +6334,9 @@
       }
       const fillOpts = isReply
         ? { replyToId: src.id || '', replyButton, inlineComposerEl: ui.copilot.inlineComposerEl || null, autoPublish }
-        : { quoteUrl, autoPublish };
-      if (autoPublish) {
+        : { quoteUrl, autoPublish, openQuote: quote ? (env) => QT.openQuoteComposer(quote, env) : null };
+      ui.copilot.quoteFilling = Boolean(quote && !autoPublish);
+      if (autoPublish || quote) {
         ui.copilot.publishing = true;
         ui.copilot.fillNote = '';
         ui.copilot.fillNoteKind = '';
@@ -6366,7 +6369,14 @@
           }, Date.now());
         });
       }
-      if (autoPublish) {
+      if (r.ok && r.quoted && !r.published) {
+        ui.copilot.fillNoteKind = 'ok';
+        ui.copilot.fillNote = r.quoted === 'card'
+          ? V.L('已打开引用框并填入，确认原推卡片无误后点击发布即可', 'Quote composer opened and filled — check the quoted post, then post')
+          : (r.quoted === 'unsure'
+            ? V.L('已打开引用框并填入，请先确认带上了原推卡片再发布', 'Quote composer opened and filled — make sure the quoted post is attached before posting')
+            : V.L('当前页面上找不到原推的引用按钮：已填入，并在末尾附上原推链接，X 会把它显示为引用', 'No quote button for the original post on this page — filled with its link at the end, which X shows as a quote'));
+      } else if (autoPublish) {
         if (r.published) {
           ui.copilot.fillNoteKind = 'ok';
           ui.copilot.fillNote = isReply

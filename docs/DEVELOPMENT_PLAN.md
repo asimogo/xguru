@@ -178,6 +178,11 @@
 - 对上游文件的修改：`main.js` 的写稿面板打开、生成完成、输入、切换方向、填入、`setHandle`、`storage.onChanged` 与 `pagehide`；`view.js` 的草稿列表、恢复提示与保存状态，`logoHtml` 加异常保护；`styles.js` 的样式。
 - 固定扩展 ID（账号主人决定加）：`manifest.json` 加 `key`，以后换文件夹加载也保留设置；代价是 ID 变化一次，设置页会在重新加载前提醒先导出备份（步骤见 `CHANGELOG.md`）。
 
+### 3.12 「引用短评」直接引用原推（使用反馈）
+
+- 做法：`src/content/xcos-quote.js` 用 X 自己的「转推 → 引用」打开引用框，打不开时附原推链接（`ARCHITECTURE.md` §7.12）。流程参照上游商店版 0.1.36 重写。
+- 对上游文件的修改：`share.js` 的 `fillComposerText` 新增 `openQuote`；`main.js` 的 `copilot-fill`；`view.js` 的按钮文字。上游的引用功能合并进 GitHub 后，可以改用上游的实现，留下「不自动发布」的限制。
+
 ## 4. 同步上游
 
 ```bash

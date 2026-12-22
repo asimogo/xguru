@@ -3792,8 +3792,11 @@
       ? L('✨ 分析角度', '✨ Find angles')
       : (isReplyMode ? L('✨ 生成回复', '✨ Draft replies') : L('✨ 开始写稿', '✨ Start drafting'));
     const startDisabled = needTopic && !normalizeTopicFn(topicVal) ? ' disabled' : '';
-    const fillBtnLabel = isReplyMode ? L('填入回复', 'Fill reply') : L('填入到 X', 'Fill in X');
-    const pubBtnLabel = cp.publishing
+    /* X Creator OS：引用短评填入时直接引用原推（xcos-quote.js） */
+    const QT = root.XP && root.XP.xcosQuote;
+    const quoteFill = Boolean(QT && !isReplyMode && xcosUiOn() && QT.targetFor(cp));
+    const fillBtnLabel = isReplyMode ? L('填入回复', 'Fill reply') : (quoteFill ? L('引用到 X', 'Quote on X') : L('填入到 X', 'Fill in X'));
+    const pubBtnLabel = cp.publishing && !cp.quoteFilling
       ? (isReplyMode ? L('正在回复…', 'Replying…') : L('正在发布…', 'Posting…'))
       : (isReplyMode ? L('一键回复', '1-Click Reply') : L('一键 X 发布', '1-Click Post'));
     const actionDisabled = !activeText || cp.loading || cp.publishing;
@@ -3822,7 +3825,7 @@
         </div>`
       : `<div class="cp-foot-stack">
           <div class="cp-foot-pri">
-            <button type="button" class="cp-btn sec" data-act="copilot-fill"${actionDisabled ? ' disabled' : ''}>${fillBtnLabel}</button>
+            <button type="button" class="cp-btn sec" data-act="copilot-fill"${quoteFill ? ` title="${esc(L('打开这条推文的引用框并填入草稿，由你检查后发布', 'Open the quote composer for this post and fill in the draft; you review and post'))}"` : ''}${actionDisabled ? ' disabled' : ''}>${fillBtnLabel}</button>
             ${showPublishBtn ? `<button type="button" class="cp-btn pri" data-act="copilot-publish"${actionDisabled ? ' disabled' : ''}>${ICONS.xLogo}<span>${pubBtnLabel}</span></button>` : ''}
           </div>
           <div class="cp-foot-sub">

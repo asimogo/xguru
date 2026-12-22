@@ -124,6 +124,7 @@
         "src/content/sequel.js",
         "src/content/qr.js",
         "src/content/share.js",
+        "src/content/xcos-quote.js",
         "src/content/main.js",
         "src/content/creator-os.js"
       ],
