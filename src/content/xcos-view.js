@@ -56,18 +56,19 @@
   }
 
   /**
-   * 计算徽章展示模型。input: { configured, screen, evaluation, status, viralScore }
+   * 计算徽章展示模型。input: { configured, screen, evaluation, status, handled, mark }
+   * mark 是热点「智能初筛」在时间线上的分数 { label, tip, top }，没有时为 null。先后：AI 评估 > 风险 > 初筛分 > 赛道命中。
    * 返回 { cls, isLocal, segments: [...], title, key }
    */
   function badgeModel(input) {
     const i = input || {};
     const segs = [];
-    if (Number.isFinite(i.viralScore)) segs.push(`传播 ${Math.round(i.viralScore)}`);
+    const mark = i.mark || null;
     let cls = 'c-gray';
     let isLocal = false;
     let title = '';
 
-    if (!i.configured) {
+    if (!i.configured && !mark) {
       segs.push('战略 未配置');
       title = '当前账号还没有战略配置，点击查看';
     } else if (i.status === 'loading') {
@@ -82,13 +83,15 @@
     } else {
       isLocal = true;
       const s = i.screen || {};
-      cls = colorForScreen(s);
-      segs.push(`初筛 ${LEVEL_LABELS[s.level] || '—'}`);
+      const risk = s.level === 'risk';
+      cls = mark && !risk ? (mark.top ? 'c-blue' : 'c-gray') : colorForScreen(s);
+      segs.push(risk ? LEVEL_LABELS.risk : mark ? mark.label : `初筛 ${LEVEL_LABELS[s.level] || '—'}`);
       if (i.status === 'error') segs.push('分析失败');
       title = '本地规则初筛结果（不是 AI 评分），点击查看并分析价值';
+      if (mark) title = `${risk ? `${mark.label}\n` : ''}${mark.tip}\n${i.configured ? `赛道：${LEVEL_LABELS[s.level] || '—'}` : '当前账号还没有战略配置'}\n${title}`;
     }
     if (i.handled && !i.evaluation) segs.push('已处理');
-    const key = [cls, isLocal ? 'L' : 'A', segs.join('|'), i.handled ? 'h' : ''].join('#');
+    const key = [cls, isLocal ? 'L' : 'A', segs.join('|'), i.handled ? 'h' : '', mark ? title : ''].join('#');
     return { cls, isLocal, segments: segs, title, key };
   }
 
@@ -171,11 +174,13 @@
       <table class="kv">${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</table>${srcNote}</section>`;
   }
 
-  function renderScreen(screen) {
+  function renderScreen(screen, mark) {
     const s = screen || {};
+    const level = LEVEL_LABELS[s.level] || '—';
     const tracks = (s.matchedTracks || []).map((t) => `${t.name}（${t.tier === 'core' ? '核心' : '延伸'}：${t.keywords.join('、')}）`);
     const flags = (s.flags || []).map((f) => f.label);
-    return `<section class="blk"><div class="blk-h">${sourceTag('local')}<span class="lvl">${esc(LEVEL_LABELS[s.level] || '—')}</span></div>
+    return `<section class="blk"><div class="blk-h">${sourceTag('local')}<span class="lvl">${esc(['core', 'extended', 'none'].includes(s.level) ? `赛道 ${level}` : level)}</span></div>
+      ${mark ? `<div class="lbl">${esc(mark.label)}</div>${list(mark.tip.split('\n'))}` : ''}
       ${tracks.length ? `<div class="lbl">关键词命中</div>${list(tracks)}` : '<p class="muted">没有命中赛道关键词（不代表语义无关，可点击「分析价值」让 AI 判断）。</p>'}
       ${flags.length ? `<div class="lbl">规则标记</div>${list(flags, 'flags')}` : ''}
     </section>`;
@@ -333,7 +338,7 @@
    * 面板 HTML。state:
    * { configured, strategy:{accountHandle, accountName, stageLabel, version}, handle, presetAvailable,
    *   facts, screen, evaluation, status, error:{code, message, details[]}, ai:{ready, reason, mode},
-   *   sentFields[], viral:{score, velocityLabel}, handled, showDetails, feedbackOpen, feedbackTags[], notice,
+   *   sentFields[], viral:{score, velocityLabel}, mark:{label, tip}, handled, showDetails, feedbackOpen, feedbackTags[], notice,
    *   relay:{id, prompt, createdAt, copied}, relayText, relayError:{message, details[]} }
    */
   function renderPanel(state) {
@@ -398,7 +403,7 @@
       sections.push(`<section class="blk">${aiBlock.join('')}</section>`);
     }
     sections.push(renderDecisionArea(s));
-    sections.push(renderScreen(s.screen));
+    sections.push(renderScreen(s.screen, s.mark));
     sections.push(renderFacts(s.facts, s.viral, s.interval));
     const authorHtml = renderAuthor(s.author, s.selfHandle, s.now);
     if (authorHtml) sections.push(authorHtml);
@@ -458,11 +463,13 @@
     .xcos-badge:focus-visible { outline: 2px solid #1d9bf0; outline-offset: 1px; }
     .xcos-badge.c-green { background: rgba(0,186,124,.16); color: #006b47; }
     .xcos-badge.c-yellow { background: rgba(255,173,31,.22); color: #7a4f00; }
+    .xcos-badge.c-blue { background: rgba(29,155,240,.14); color: #0b6cb0; }
     .xcos-badge.c-gray { background: rgba(83,100,113,.12); color: #536471; }
     .xcos-badge.c-red { background: rgba(244,33,46,.13); color: #a3111c; }
     .xcos-badge.is-local { background: transparent; border-style: dashed; border-color: currentColor; font-weight: 600; }
     html[data-xcos-theme="dark"] .xcos-badge.c-green { color: #3ddc97; background: rgba(0,186,124,.20); }
     html[data-xcos-theme="dark"] .xcos-badge.c-yellow { color: #ffc95c; background: rgba(255,173,31,.18); }
+    html[data-xcos-theme="dark"] .xcos-badge.c-blue { color: #6cc4ff; background: rgba(29,155,240,.20); }
     html[data-xcos-theme="dark"] .xcos-badge.c-gray { color: #8b98a5; background: rgba(139,152,165,.14); }
     html[data-xcos-theme="dark"] .xcos-badge.c-red { color: #ff7a85; background: rgba(244,33,46,.18); }
     html[data-xcos-theme="dark"] .xcos-badge.is-local { background: transparent; }

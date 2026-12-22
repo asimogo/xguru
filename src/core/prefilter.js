@@ -53,7 +53,13 @@
   /** 当前账号的开关与兴趣；缺失或损坏时按关闭、空白处理 */
   function readPrefs(acct) {
     const p = (acct && acct.radarPrefilter) || {};
-    return { enabled: p.enabled === true, core: cleanInterest(p.core), related: cleanInterest(p.related) };
+    return { enabled: p.enabled === true, core: cleanInterest(p.core), related: cleanInterest(p.related), feed: p.feed === true };
+  }
+
+  /** 时间线标分：初筛与它自己的开关都打开才算 */
+  function feedOn(acct) {
+    const p = readPrefs(acct);
+    return p.enabled && p.feed;
   }
 
   function savePrefs(acct, patch) {
@@ -108,13 +114,13 @@
     return Number.isFinite(age) && age >= -CONFIG.skewMs ? Math.max(0, age) : null;
   }
 
-  /** 与曝光无关的排除规则，和原榜相同，另加黑名单、无效 ID 与没有文字的正文 */
-  function isUsable(t, ctx) {
+  /** 与曝光无关的排除规则，和原榜相同，另加黑名单、无效 ID 与没有文字的正文；anyAge 为真时不限 24 小时 */
+  function isUsable(t, ctx, anyAge) {
     if (!t || !/^\d+$/.test(String(t.id || '')) || t.isRetweet || t.isReply) return false;
     const author = low(t.authorHandle);
     if (!author || author === ctx.self || ctx.blocked.has(author)) return false;
     const age = ctx.now - Number(t.createdAt);
-    if (!(Math.abs(age) <= R().RADAR_WINDOW_MS)) return false;
+    if (!anyAge && !(Math.abs(age) <= R().RADAR_WINDOW_MS)) return false;
     return Number(t.views) > 0 && lettersIn(t.text) > 0;
   }
 
@@ -180,13 +186,13 @@
     return score === null ? '' : CONFIG.tiers.find(([, min]) => score >= min)[0];
   }
 
-  /** 一条推文的参选资料（新颖度去重后才有）；不合格返回 null */
-  function evaluate(t, ctx) {
-    if (!isUsable(t, ctx)) return null;
+  /** 一条推文的参选资料（新颖度去重后才有）；不合格返回 null。inFeed：时间线上的单条评分，不看曝光门槛与 24 小时 */
+  function evaluate(t, ctx, inFeed) {
+    if (!isUsable(t, ctx, inFeed)) return null;
     const rel = relevanceOf(t, ctx);
     const age = ageOf(t, ctx.now);
     const fresh = age !== null && age <= CONFIG.freshMs;
-    if (t.views < R().RADAR_MIN_VIEWS && !(fresh && (rel.core.length || rel.history.isHighMatch))) return null;
+    if (!inFeed && t.views < R().RADAR_MIN_VIEWS && !(fresh && (rel.core.length || rel.history.isHighMatch))) return null;
     const heat = R().scoreTweet(t, ctx.now);
     const { author } = CONFIG;
     const parts = {
@@ -367,13 +373,13 @@
 
   const keyOf = (doc) => TM().hashText(`${doc.text}|${doc.source}`);
 
-  /** 记下对候选 id 的反馈（1 对口、-1 不要、0 撤销）。已经不在候选里的不记 */
-  function vote(acct, id, v, now) {
+  /** 记下反馈（1 对口、-1 不要、0 撤销）。先找候选里的；时间线上的帖子可能不在候选里，用传进来的 tweet */
+  function vote(acct, id, v, now, tweet) {
     if (!v) {
       LN().undo(acct, id, now);
       return;
     }
-    const t = R().radarTweets(acct).find((x) => String(x.id) === String(id));
+    const t = R().radarTweets(acct).find((x) => String(x.id) === String(id)) || tweet;
     if (t) LN().vote(acct, t, v, keyOf(docOf(t)), now);
   }
 
@@ -495,6 +501,16 @@
     });
   }
 
+  /** 时间线上单条帖子的标记，与名单里没有相似稿的帖子同一口径；不评分的返回 null */
+  function rate(t, ctx) {
+    const e = evaluate(t, ctx, true);
+    if (!e) return null;
+    e.parts.novelty = CONFIG.novelty.unique;
+    e.score = totalOf(e.parts, e.penalty - e.learn.points);
+    e.similar = [];
+    return cardOf(e, ctx);
+  }
+
   /**
    * 智能初筛的名单。关闭时返回 null。
    * home 首屏、more 其余入选的、low 低分折叠的（探索位的低分留在原处）；ranked 是去重后的全部，供「高匹配 / 高流速」筛选；
@@ -532,7 +548,7 @@
   }
 
   const api = {
-    CONFIG, readPrefs, savePrefs, parseTopics, contextOf, evaluate, totalOf, tierOf, isBait, normalizeText, simhash, hamming, docOf, relate, dedupe, vote, updateExtra, buildView, filterView,
+    CONFIG, readPrefs, savePrefs, feedOn, rate, parseTopics, contextOf, evaluate, totalOf, tierOf, isBait, normalizeText, simhash, hamming, docOf, relate, dedupe, vote, updateExtra, buildView, filterView,
   };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { prefilter: api });

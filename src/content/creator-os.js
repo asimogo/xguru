@@ -162,6 +162,16 @@
     }
   }
 
+  /** 热点「智能初筛」在时间线上的分数（main.js）；没有打开、不在主页或这条不评分时为 null */
+  function markFor(id) {
+    const h = host();
+    try {
+      return h && typeof h.getFeedMark === 'function' ? h.getFeedMark(id) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   function renderReplyParentNode(parent, dark) {
     const node = document.createElement('div');
     node.setAttribute('data-xcos-reply-parent', parent.id);
@@ -437,10 +447,10 @@
   function placeBadge(target, badge) {
     const parent = target.insertParent;
     let vel = null;
-    let write = null;
+    let write = null; // 「帮我写稿」，或排在它前面的 ✓ / ✕（feed-marks.js）
     for (const ch of parent.children) {
       if (ch.getAttribute('data-xguru-vel-badge') === '1') vel = ch;
-      else if (ch.hasAttribute('data-xguru-write-btn')) write = ch;
+      else if (!write && (ch.hasAttribute('data-xguru-write-btn') || ch.hasAttribute('data-xcos-mark'))) write = ch;
     }
     const ref = vel ? vel.nextSibling : (write || target.insertBefore || null);
     if (badge.parentNode === parent && (badge.nextSibling === ref || badge === ref)) return;
@@ -467,19 +477,19 @@
         continue;
       }
       const s = stateFor(facts.id);
+      const mark = markFor(facts.id);
       let model;
       if (!strategy) {
-        model = XV.badgeModel({ configured: false, viralScore: null });
+        model = XV.badgeModel({ configured: false, mark });
       } else {
         const screen = screenFor(facts, now);
         const ev = evaluationFor(facts, screen);
-        const viral = viralFor(facts, now);
         model = XV.badgeModel({
           configured: true,
           screen,
           evaluation: ev,
           status: s.status,
-          viralScore: viral ? viral.score : null,
+          mark,
           handled: data ? DL.isHandled(data, facts.id) : null,
         });
       }
@@ -651,6 +661,7 @@
       ai: aiReadiness(aiStatus),
       sentFields,
       viral,
+      mark: markFor(tweetId),
       interval,
       author: authorFor(facts),
       selfHandle: handle,

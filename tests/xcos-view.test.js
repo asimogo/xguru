@@ -56,11 +56,11 @@ const FACTS = {
   source: 'graphql',
 };
 
-test('徽章：本地初筛不显示数字分，虚线样式，并标明「初筛」', () => {
-  const m = XV.badgeModel({ configured: true, screen: { level: 'core' }, status: 'idle', viralScore: 82 });
+test('徽章：没有初筛分时显示赛道命中，虚线样式，并标明「初筛」', () => {
+  const m = XV.badgeModel({ configured: true, screen: { level: 'core' }, status: 'idle' });
   assert.equal(m.isLocal, true);
   assert.equal(m.cls, 'c-yellow');
-  assert.deepEqual(m.segments, ['传播 82', '初筛 核心']);
+  assert.deepEqual(m.segments, ['初筛 核心']);
   assert.ok(!/战略 \d/.test(m.segments.join('')), '初筛结果不能显示成战略分');
   assert.equal(XV.badgeModel({ configured: true, screen: { level: 'risk' } }).cls, 'c-red');
   assert.equal(XV.badgeModel({ configured: true, screen: { level: 'none' } }).cls, 'c-gray');
@@ -68,11 +68,31 @@ test('徽章：本地初筛不显示数字分，虚线样式，并标明「初�
   assert.ok(XV.badgeModel({ configured: true, screen: { level: 'core' }, status: 'loading' }).segments.includes('战略 分析中…'));
 });
 
-test('徽章：AI 评估显示「传播 ｜ 战略 ｜ 行动」，颜色按档位', () => {
-  const m = XV.badgeModel({ configured: true, evaluation: EV, viralScore: 82 });
+test('徽章：时间线初筛分取代赛道命中；AI 评估、分析中与风险优先；一直是虚线', () => {
+  const mark = { label: '初筛 85 · A', tip: '命中越南', top: true };
+  const b = (o) => XV.badgeModel(Object.assign({ configured: true, screen: { level: 'none' }, status: 'idle', mark }, o));
+  assert.deepEqual([b().segments, b().isLocal, b().cls], [['初筛 85 · A'], true, 'c-blue']);
+  assert.match(b().title, /命中越南\n赛道：未命中\n[^\n]*不是 AI 评分/);
+  assert.equal(b({ mark: Object.assign({}, mark, { top: false }) }).cls, 'c-gray');
+  const risk = b({ screen: { level: 'risk' } });
+  assert.deepEqual([risk.segments, risk.cls], [['风险'], 'c-red']);
+  assert.match(risk.title, /初筛 85 · A/);
+  const done = b({ evaluation: EV, screen: { level: 'risk' } });
+  assert.deepEqual([done.segments, done.isLocal], [['战略 94', '优先回复'], false]);
+  assert.deepEqual(b({ status: 'loading' }).segments, ['战略 分析中…']);
+  assert.deepEqual(b({ status: 'error' }).segments, ['初筛 85 · A', '分析失败']);
+  assert.deepEqual(b({ configured: false, screen: null }).segments, ['初筛 85 · A']);
+  assert.match(b({ configured: false, screen: null }).title, /还没有战略配置/);
+  assert.notEqual(b().key, b({ mark: Object.assign({}, mark, { tip: '命中关税' }) }).key, '理由变了，悬停文字要跟着更新');
+  const panel = XV.renderPanel({ configured: true, strategy: {}, facts: FACTS, screen: { level: 'none' }, mark: { label: '初筛 85 · A', tip: '<b>\n命中越南' } });
+  assert.ok(panel.includes('初筛 85 · A') && panel.includes('命中越南') && panel.includes('赛道 未命中') && !panel.includes('<b>'));
+});
+
+test('徽章：AI 评估显示「战略 ｜ 行动」，颜色按档位', () => {
+  const m = XV.badgeModel({ configured: true, evaluation: EV });
   assert.equal(m.isLocal, false);
   assert.equal(m.cls, 'c-green');
-  assert.deepEqual(m.segments, ['传播 82', '战略 94', '优先回复']);
+  assert.deepEqual(m.segments, ['战略 94', '优先回复']);
   assert.equal(XV.badgeModel({ configured: true, evaluation: Object.assign({}, EV, { tier: 'medium', recommendedAction: 'REPLY' }) }).cls, 'c-yellow');
   assert.equal(XV.badgeModel({ configured: true, evaluation: Object.assign({}, EV, { tier: 'observe', recommendedAction: 'OBSERVE' }) }).cls, 'c-gray');
   assert.equal(XV.badgeModel({ configured: true, evaluation: Object.assign({}, EV, { tier: 'skip', recommendedAction: 'SKIP' }) }).cls, 'c-red');

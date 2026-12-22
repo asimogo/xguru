@@ -2686,7 +2686,7 @@
       <p class="set-hint">${L(`只用于 @${esc(m.handle)}。每行一个主题，同一行用逗号写别名，第一个是显示名称。`, `For @${esc(m.handle)} only. One topic per line; separate aliases with commas, display name first.`)}</p>
       ${field('core', L('核心', 'Core'), L('优先推荐，刚发布、曝光还低的也会收', 'Preferred; fresh low-view posts count too'), '越南, Vietnam, Việt Nam\n工业园, 工業園, industrial park')}
       ${field('related', L('相关', 'Related'), L('次要方向', 'Secondary'), '供应链, 供應鏈, supply chain')}
-      ${smart && smart.learn.good + smart.learn.bad ? `<p class="set-hint">${L(`你点过：对口 ${smart.learn.good} 条，不要 ${smart.learn.bad} 条。只记作者和部分词语，不存正文。`, `Your feedback: ${smart.learn.good} fit, ${smart.learn.bad} skipped. Only authors and some words are kept, not the posts.`)} <button type="button" class="rp-link" data-act="radar-smart-forget">${L('清空反馈', 'Clear feedback')}</button></p>` : ''}
+      ${smart && smart.learn.good + smart.learn.bad ? `<p class="set-hint">${L(`你点过：✓ ${smart.learn.good} 条，✕ ${smart.learn.bad} 条。只记作者和部分词语，不存正文。`, `Your feedback: ✓ ${smart.learn.good}, ✕ ${smart.learn.bad}. Only authors and some words are kept, not the posts.`)} <button type="button" class="rp-link" data-act="radar-smart-forget">${L('清空反馈', 'Clear feedback')}</button></p>` : ''}
       <div class="rp-form-foot">
         <button type="button" class="mini-act" data-act="radar-smart-edit">${L('取消', 'Cancel')}</button>
         <button type="button" class="mini-act solid" data-act="radar-smart-save">${L('保存并重排', 'Save & re-rank')}</button>
@@ -2695,7 +2695,9 @@
     return `<div class="rp-bar">
       <button type="button" class="rp-switch${on ? ' on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" data-act="radar-smart" title="${L('在本机过滤、合并相似稿并按你的兴趣排序，不调用 AI；关闭后恢复原榜', 'Filters, folds near-duplicates and ranks by your interests on this device, no AI. Turn off to restore the original list')}"><i aria-hidden="true"></i><span>${L('智能初筛', 'Smart filter')}</span></button>
       ${on ? `<button type="button" class="mini-act" data-act="radar-smart-edit" aria-expanded="${st.edit ? 'true' : 'false'}">${L('兴趣', 'Interests')}</button>` : ''}
-    </div>${note ? `<div class="sub-status">${note}</div>` : ''}${form}`;
+    </div>${note ? `<div class="sub-status">${note}</div>` : ''}${on ? `<div class="rp-bar">
+      <button type="button" class="rp-switch${prefs.feed ? ' on' : ''}" role="switch" aria-checked="${prefs.feed ? 'true' : 'false'}" data-act="radar-smart-feed" title="${L('在主页 For you 与 Following 的帖子顶栏显示初筛分和 ✓ 对口 / ✕ 不要。只加标记，不改次序、不隐藏', 'Shows the filter score and ✓ Fit / ✕ Skip on posts in For you and Following. Nothing is hidden or reordered')}"><i aria-hidden="true"></i><span>${L('在时间线上标分', 'Scores in timelines')}</span></button>
+    </div>` : ''}${form}`;
   }
 
   /** 学习排序的进度：还差多少条反馈才启用 */
@@ -2704,15 +2706,24 @@
     if (l.active) return L(`已按你的 ${total} 条反馈微调`, `Tuned by your ${total} votes`);
     if (total < l.minTotal) return L(`反馈 ${total}/${l.minTotal}，满了开始学习`, `${total}/${l.minTotal} votes until learning starts`);
     return l.good < l.minEach
-      ? L(`再点 ${l.minEach - l.good} 条「对口」开始学习`, `${l.minEach - l.good} more "Fit" votes until learning starts`)
-      : L(`再点 ${l.minEach - l.bad} 条「不要」开始学习`, `${l.minEach - l.bad} more "Skip" votes until learning starts`);
+      ? L(`再点 ${l.minEach - l.good} 条 ✓ 开始学习`, `${l.minEach - l.good} more ✓ votes until learning starts`)
+      : L(`再点 ${l.minEach - l.bad} 条 ✕ 开始学习`, `${l.minEach - l.bad} more ✕ votes until learning starts`);
   }
 
-  function renderPrefilterVotes(t, m, i) {
-    return [[1, L('对口', 'Fit'), L('之后多推相近的', 'Show more like this')], [-1, L('不要', 'Skip'), L('移出名单，之后少推相近的', 'Remove it and show fewer like this')]].map(([v, label, tip]) => (
-      `<button type="button" class="chip-xs rp-vote${t.vote === v ? ' on' : ''}" data-act="radar-smart-vote" data-v="${esc(t.id)}" data-vote="${t.vote === v ? 0 : v}" data-at="${i}" data-h="${esc(m.handle)}" aria-pressed="${t.vote === v ? 'true' : 'false'}" title="${tip}">${label}</button>`
+  /**
+   * ✓ 对口 / ✕ 不要：「热点」卡片与时间线共用。attrs 是加在每个按钮上的属性。
+   * aria-label 不能含「喜欢、回复、更多」一类的字，也不能带 svg：页面扫描靠它们认 X 自己的按钮。
+   */
+  function renderVoteButtons(vote, attrs) {
+    return [
+      [1, '✓', L('对口', 'Fit'), L('：之后多推相近的', ': more of this kind')],
+      [-1, '✕', L('不要', 'Skip'), L('：移出「热点」，之后少推相近的', ': removed from Hot, fewer of this kind')],
+    ].map(([v, icon, label, hint]) => (
+      `<button type="button"${attrs || ''} data-vote="${vote === v ? 0 : v}" aria-pressed="${vote === v ? 'true' : 'false'}" aria-label="${label}" title="${label}${hint}">${icon}</button>`
     )).join('');
   }
+
+  const renderPrefilterVotes = (t, m, i) => renderVoteButtons(t.vote, ` class="rp-vote" data-act="radar-smart-vote" data-v="${esc(t.id)}" data-at="${i}" data-h="${esc(m.handle)}"`);
 
   const renderPrefilterUndo = (id, m) => `<button type="button" class="rp-link" data-act="radar-smart-vote" data-v="${esc(id)}" data-vote="0" data-h="${esc(m.handle)}">${L('撤销', 'Undo')}</button>`;
 
@@ -2721,7 +2732,7 @@
     const list = m.radar.smart.rejected;
     if (!list.length) return '';
     const open = Boolean(ui.radarSmart && ui.radarSmart.rejected);
-    return `<button type="button" class="rp-fold" data-act="radar-smart-open" data-v="rejected" aria-expanded="${open ? 'true' : 'false'}">${L(`标过「不要」的 ${list.length} 条`, `${list.length} skipped`)}</button>${open ? `<ul class="rp-sim">${list.map((c) => `<li><a href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(tweetTitleAttr(c))}"><b>@${esc(c.authorHandle)}</b> ${esc([...pickTweetText(c)].slice(0, 40).join(''))}</a>${renderPrefilterUndo(c.rejectedBy[0], m)}</li>`).join('')}</ul>` : ''}`;
+    return `<button type="button" class="rp-fold" data-act="radar-smart-open" data-v="rejected" aria-expanded="${open ? 'true' : 'false'}">${L(`点过 ✕ 的 ${list.length} 条`, `${list.length} marked ✕`)}</button>${open ? `<ul class="rp-sim">${list.map((c) => `<li><a href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(tweetTitleAttr(c))}"><b>@${esc(c.authorHandle)}</b> ${esc([...pickTweetText(c)].slice(0, 40).join(''))}</a>${renderPrefilterUndo(c.rejectedBy[0], m)}</li>`).join('')}</ul>` : ''}`;
   }
 
   function prefilterReason(r) {
@@ -2732,6 +2743,24 @@
     return L('曝光增长快', 'Gaining views fast');
   }
 
+  /** 时间线顶栏的初筛分：战略徽章与分析面板显示同一份 */
+  function feedMarkText(t) {
+    const pts = Math.round(t.learn.points);
+    const tip = [
+      L('推荐的先后顺序，不是成为爆款的概率', 'Priority for you, not the odds of going viral'),
+      t.reasons.map(prefilterReason).join(' · '),
+      pts ? L(`学习 ${pts > 0 ? '+' : '−'}${Math.abs(pts)}：${t.learn.words.join('、')}`, `Learned ${pts > 0 ? '+' : '−'}${Math.abs(pts)}: ${t.learn.words.join(', ')}`) : '',
+    ].filter(Boolean).join('\n');
+    const score = t.prefilterScore === null ? '–' : `${Math.round(t.prefilterScore)} · ${t.tier}`;
+    return { label: `${L('初筛', 'Filter')} ${score}`, tip, top: t.tier === 'S' || t.tier === 'A' };
+  }
+
+  /** 时间线上的 ✓ / ✕；没有战略徽章时连分数一起显示 */
+  function renderFeedMark(t, withScore) {
+    const m = feedMarkText(t);
+    return `${withScore ? `<span class="xcos-mark-score${m.top ? ' is-top' : ''}" title="${esc(m.tip)}">${esc(m.label)}</span>` : ''}${renderVoteButtons(t.vote)}`;
+  }
+
   /** 卡片上的初筛分、原热度分与推荐理由 */
   function renderPrefilterNotes(t) {
     const tag = (cls, text, title) => `<span class="cp-tag${cls}"${title ? ` title="${esc(title)}"` : ''}>${esc(text)}</span>`;
@@ -2739,7 +2768,7 @@
       ? tag(' rp-none', L('资料不足', 'Not enough data'))
       : tag(` rp-${t.tier.toLowerCase()}`, L(`初筛 ${Math.round(t.prefilterScore)} · ${t.tier}`, `Filter ${Math.round(t.prefilterScore)} · ${t.tier}`), L('推荐的先后顺序，不是成为爆款的概率', 'Priority for you, not the odds of going viral'));
     const pts = Math.round(t.learn.points);
-    const learned = pts ? tag(' rp-learn', L(`学习 ${pts > 0 ? '+' : '−'}${Math.abs(pts)}`, `Learned ${pts > 0 ? '+' : '−'}${Math.abs(pts)}`), L(`按你点过的「对口 / 不要」加减分，已计入初筛分。主要依据：${t.learn.words.join('、')}`, `From your Fit / Skip votes, already in the filter score. Mainly: ${t.learn.words.join(', ')}`)) : '';
+    const learned = pts ? tag(' rp-learn', L(`学习 ${pts > 0 ? '+' : '−'}${Math.abs(pts)}`, `Learned ${pts > 0 ? '+' : '−'}${Math.abs(pts)}`), L(`按你点过的 ✓ / ✕ 加减分，已计入初筛分。主要依据：${t.learn.words.join('、')}`, `From your ✓ / ✕ votes, already in the filter score. Mainly: ${t.learn.words.join(', ')}`)) : '';
     return `<div class="rp-notes">${score}${learned}${t.slot === 'explore' ? tag(' rp-none', L('探索', 'Explore'), L('随机留给其他主题的位置', 'A spot kept for other topics')) : ''}${t.near ? tag(' rp-none', L('有相似稿', 'Similar post')) : ''}${esc([L(`热度 ${t.score}`, `Heat ${t.score}`)].concat(t.reasons.map(prefilterReason)).join('\u00a0· '))}</div>`;
   }
 
@@ -5213,7 +5242,7 @@
     return 'mounted';
   }
 
-  const api = { MASCOT_MINI_SVG, SCHOLAR_MASCOT_SVG, VELOCITY_MASCOT_SVGS, PRO_MASCOT_SVG, PRO_MASCOT_MINI_SVG, PRO_PERK_SPIRITS, AI_ENGINE_SPIRITS, PRO_PAY_LOGOS, FLAG_SVGS, renderGrokQuotaBoxInner, renderVelocityBadgeInner, renderVelocityPopover, buildModel, render, renderVoicePicker, voiceSuggestView, renderCopilotBubble, renderCopilotParts, setXcosNoteOpen, isXcosNoteOpen, renderReplyGuardPeek, renderReplyGuardModal, renderReplyGuardSettingsModal, renderPackImportPreview, renderExposureModal, renderExposureModalInner, patchOverlayShell, resetOverlayShell, clampFloatingPos, fmtCount, fmtMoney, fmtDay, fmtAgo, esc, extUrl, LINKS, STORE_ID, reviewUrl, resolveLang, setLang, resolveTimezone, setTimezone, getTimezone, L, brandName };
+  const api = { MASCOT_MINI_SVG, SCHOLAR_MASCOT_SVG, VELOCITY_MASCOT_SVGS, PRO_MASCOT_SVG, PRO_MASCOT_MINI_SVG, PRO_PERK_SPIRITS, AI_ENGINE_SPIRITS, PRO_PAY_LOGOS, FLAG_SVGS, renderGrokQuotaBoxInner, renderVelocityBadgeInner, feedMarkText, renderFeedMark, renderVelocityPopover, buildModel, render, renderVoicePicker, voiceSuggestView, renderCopilotBubble, renderCopilotParts, setXcosNoteOpen, isXcosNoteOpen, renderReplyGuardPeek, renderReplyGuardModal, renderReplyGuardSettingsModal, renderPackImportPreview, renderExposureModal, renderExposureModalInner, patchOverlayShell, resetOverlayShell, clampFloatingPos, fmtCount, fmtMoney, fmtDay, fmtAgo, esc, extUrl, LINKS, STORE_ID, reviewUrl, resolveLang, setLang, resolveTimezone, setTimezone, getTimezone, L, brandName };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { view: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

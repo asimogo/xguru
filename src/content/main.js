@@ -9,7 +9,7 @@
   if (window.__xguruMain) return;
   window.__xguruMain = true;
 
-  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, prefilter: PF, radarLearn: LN, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosVoices: VX } = window.XP;
+  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, prefilter: PF, radarLearn: LN, feedMarks: FM, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosVoices: VX } = window.XP;
 
   /* X Creator OS：插件不通过内部接口代发任何内容（与 net-tap.js 的 ALLOW_API_POSTING 一致） */
   const API_POSTING_ENABLED = false;
@@ -45,6 +45,11 @@
       openDraft: (src, o) => openDraftFromXcos(src, o),
       /* X Creator OS 通知页「被回复的原帖」：只读本机已同步的本账号帖子，返回副本 */
       getOwnPost: (id) => ownPostById(id),
+      /* 战略徽章与分析面板：热点「智能初筛」在时间线上的分数，不评分时为 null */
+      getFeedMark: (id) => {
+        const m = FM.wants(acct, location.pathname) ? FM.markOf(id, acct, Date.now(), xcosCall('blockedHandles') || []) : null;
+        return m ? V.feedMarkText(m) : null;
+      },
     },
   });
 
@@ -470,6 +475,7 @@
     xcosCall('setHandle', h);
     sequelCall('onHandle', h);
     ui.radarSmart = newRadarSmart();
+    FM.forget();
     logEvent('info', 'handle.set', { handle: h, fromCache: !!fromCache });
     if (!fromCache) S.saveLastHandle(handle).catch(() => {});
     acct = await S.load(handle);
@@ -482,6 +488,7 @@
     maybeFetchArticleTitles();
     await loadSavedDrafts(h);
     render();
+    scheduleTimelineScan();
     setTimeout(checkAutoSync, 3000);
     scheduleTopFormulaCheck(800);
     maybeBootCloudSync();
@@ -904,6 +911,13 @@
   async function updateAccount(h, fn) {
     const updated = await S.update(h, fn);
     if (h === handle) acct = updated;
+    scheduleTimelineScan(); // 时间线上的分数随兴趣与反馈更新
+  }
+
+  /** 记下「对口 / 不要」；owner 是按钮所属的账号，切换账号后还没重绘的旧按钮不记到新账号名下 */
+  async function voteRadar(id, v, owner, tweet) {
+    if (owner.toLowerCase() !== handle.toLowerCase()) return;
+    await updateAccount(handle, (a) => { PF.vote(a, id, v, Date.now(), tweet); });
   }
 
   async function ingestTimeline(msg) {
@@ -923,6 +937,7 @@
     const live = detectHandle();
     if (live && live !== handle) await setHandle(live, false);
     if (!handle || !acct || !R) return;
+    FM.remember(msg.op, tweets, now);
     const hasRateWarn = msg.rateRemaining != null && Number.isFinite(Number(msg.rateRemaining)) && Number(msg.rateRemaining) <= 2;
     if (!tweets.length && !msg.tpl && !hasRateWarn) return;
 
@@ -5794,6 +5809,8 @@
     } else if (act === 'radar-smart') {
       ui.radarSmart = newRadarSmart();
       await updateAccount(handle, (a) => { PF.savePrefs(a, { enabled: !PF.readPrefs(a).enabled }); });
+    } else if (act === 'radar-smart-feed') {
+      await updateAccount(handle, (a) => { PF.savePrefs(a, { feed: !PF.readPrefs(a).feed }); });
     } else if (act === 'radar-smart-edit') {
       ui.radarSmart = Object.assign(newRadarSmart(), { edit: !ui.radarSmart.edit });
     } else if (act === 'radar-smart-save') {
@@ -5810,15 +5827,13 @@
       if (v === 'more' || v === 'low' || v === 'rejected') st[v] = !st[v];
       else st.similar = st.similar === v ? '' : v;
     } else if (act === 'radar-smart-vote') {
-      // 切换账号后还没重绘的旧卡片：不记到新账号名下
-      if (b.dataset.h.toLowerCase() !== handle.toLowerCase()) return;
       const n = Number(b.dataset.vote);
       ui.radarSmart.undo = n < 0 ? { id: v, at: Number(b.dataset.at) } : null;
-      await updateAccount(handle, (a) => { PF.vote(a, v, n, Date.now()); });
+      await voteRadar(v, n, b.dataset.h);
     } else if (act === 'radar-smart-forget') {
       if (!confirm(V.L(
-        `清空 @${handle} 的「对口 / 不要」反馈？\n\n学习从头开始，标过「不要」的帖子会重新参加排序。关注的主题不受影响。`,
-        `Clear Fit / Skip feedback for @${handle}?\n\nLearning starts over and skipped posts can show up again. Your topics are kept.`
+        `清空 @${handle} 点过的 ✓ / ✕？\n\n学习从头开始，点过 ✕ 的帖子会重新参加排序。关注的主题不受影响。`,
+        `Clear the ✓ / ✕ votes for @${handle}?\n\nLearning starts over and posts marked ✕ can show up again. Your topics are kept.`
       ) + (ui.cloud ? V.L('\n\n已连接云端同步：其他电脑上的反馈也会一起清空。', '\n\nCloud sync is on: feedback on your other computers is cleared too.') : ''))) return;
       await updateAccount(handle, (a) => { LN.reset(a, Date.now()); });
     } else if (act === 'bm-track') {
@@ -7779,7 +7794,9 @@
       hideVelocityPopover(true);
     }
     const needXcos = !!xcosCall('wantsTargets');
-    if (!needWrite && !needVel && !needXcos) {
+    const needMarks = FM.wants(acct, location.pathname);
+    if (!needMarks) FM.clear();
+    if (!needWrite && !needVel && !needXcos && !needMarks) {
       xcosCall('decorate', []);
       return;
     }
@@ -7793,7 +7810,17 @@
       injectFeedVelocityBadges(quotedTargets.length ? targets.concat(quotedTargets) : targets);
     }
     if (needWrite) injectTweetWriteButtons(targets, getStyle);
+    if (needMarks) {
+      document.documentElement.dataset.xguruTheme = isDark() ? 'dark' : 'light';
+      V.setLang(V.resolveLang(settings && settings.lang));
+    }
     xcosCall('decorate', needXcos ? targets : []);
+    if (needMarks) { // 排在战略徽章之后：✓ / ✕ 要跟在它后面
+      FM.decorate(targets, {
+        acct, handle, now: Date.now(), blocked: xcosCall('blockedHandles') || [],
+        onVote: (...args) => voteRadar(...args).then(renderSoon),
+      });
+    }
   }
   function scheduleTimelineScan() {
     if (timelineScanRaf) return;

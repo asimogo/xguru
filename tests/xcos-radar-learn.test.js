@@ -194,17 +194,17 @@ test('界面：两个按钮、进度、加减分、原位撤销、已移出的�
   const a = account();
   S.mergeRadarData(a, list, NOW);
   const page = html(a);
-  assert.equal((page.match(/data-act="radar-smart-vote"[^>]*data-vote="1"[^>]*data-h="me" aria-pressed="false"/g) || []).length, 4);
+  assert.equal((page.match(/data-act="radar-smart-vote"[^>]*data-h="me" data-vote="1" aria-pressed="false"/g) || []).length, 4);
   assert.match(page, /反馈 0\/30，满了开始学习/);
-  assert.ok(!/rp-learn|rp-undo|标过「不要」的/.test(page));
+  assert.ok(!/rp-learn|rp-undo|点过 ✕ 的/.test(page));
 
   PF.vote(a, list[0].id, 1, NOW);
   PF.vote(a, list[2].id, -1, NOW);
   const after = html(a, { radarSmart: { undo: { id: list[2].id, at: 0 }, rejected: true, edit: true, draft: {} } });
-  assert.match(after, new RegExp(`rp-vote on" data-act="radar-smart-vote" data-v="${list[0].id}" data-vote="0"`));
+  assert.match(after, new RegExp(`data-act="radar-smart-vote" data-v="${list[0].id}"[^>]*data-vote="0" aria-pressed="true"`));
   assert.match(after, /class="rp-undo">已移出[^<]*<button[^>]*data-vote="0"[^>]*>撤销/);
-  assert.match(after, /标过「不要」的 1 条<\/button><ul class="rp-sim">/);
-  assert.match(after, /对口 1 条，不要 1 条[\s\S]*data-act="radar-smart-forget"/);
+  assert.match(after, /点过 ✕ 的 1 条<\/button><ul class="rp-sim">/);
+  assert.match(after, /✓ 1 条，✕ 1 条[\s\S]*data-act="radar-smart-forget"/);
   assert.ok(!after.includes('<b>股市') && !after.includes('<u>'));
   assert.ok(!html(a, { radarSmart: { undo: { id: list[1].id, at: 0 } } }).includes('rp-undo'), '已经撤销或不在名单外的不显示');
 
@@ -213,9 +213,9 @@ test('界面：两个按钮、进度、加减分、原位撤销、已移出的�
   assert.match(html(on), /已按你的 35 条反馈微调/);
   assert.match(html(on), /主要依据：[^"]*关税[^"]*">学习 \+\d+</);
   assert.match(html(on), /">学习 −\d+</);
-  const progress = (g, b) => /再点 \d 条「(对口|不要)」/.exec(html(Object.assign(taught(g, b), { radar: on.radar })));
-  assert.deepEqual([progress(28, 2)[0], progress(1, 33)[0]], ['再点 3 条「不要」', '再点 4 条「对口」']);
-  assert.match(html(on, {}, 'en'), /Tuned by your 35 votes[\s\S]*>Fit<[\s\S]*>Skip</);
+  const progress = (g, b) => /再点 \d 条 [✓✕]/.exec(html(Object.assign(taught(g, b), { radar: on.radar })));
+  assert.deepEqual([progress(28, 2)[0], progress(1, 33)[0]], ['再点 3 条 ✕', '再点 4 条 ✓']);
+  assert.match(html(on, {}, 'en'), /Tuned by your 35 votes[\s\S]*aria-label="Fit"[^>]*>✓<[\s\S]*aria-label="Skip"[^>]*>✕</);
   PF.savePrefs(on, { enabled: false });
   assert.ok(!/radar-smart-vote|学习|反馈 \d/.test(html(on)));
 
@@ -223,7 +223,7 @@ test('界面：两个按钮、进度、加减分、原位撤销、已移出的�
   const none = account();
   S.mergeRadarData(none, [list[0]], NOW);
   PF.vote(none, list[0].id, -1, NOW);
-  assert.match(html(none), /empty-card[\s\S]*标过「不要」的 1 条/);
+  assert.match(html(none), /empty-card[\s\S]*点过 ✕ 的 1 条/);
   V.setLang('zh');
 });
 
@@ -239,7 +239,8 @@ test('接线：各处的载入顺序；只有点按钮才记；模块里没有�
   const main = read('src', 'content', 'main.js');
   assert.equal(main.split('PF.vote(').length, 2);
   const branch = main.slice(main.indexOf("act === 'radar-smart-vote'"), main.indexOf("act === 'bm-track'"));
-  assert.match(branch, /dataset\.h\.toLowerCase\(\) !== handle\.toLowerCase\(\)\) return;/);
+  assert.match(branch, /voteRadar\(v, n, b\.dataset\.h\)/);
+  assert.match(main, /async function voteRadar\(id, v, owner, tweet\) \{\n\s+if \(owner\.toLowerCase\(\) !== handle\.toLowerCase\(\)\) return;/);
   assert.match(branch, /if \(!confirm\([\s\S]*LN\.reset\(a, Date\.now\(\)\)/);
   assert.doesNotMatch(branch, /openCopilot|triggerRadarSync|AB\./);
 });

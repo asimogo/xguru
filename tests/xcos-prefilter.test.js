@@ -70,7 +70,7 @@ test('关闭：候选、次序、原分数与改动前的版本相同；旧账�
   assert.equal(PF.buildView(a, NOW), null);
   for (const bad of [null, 'x', [], 7, { enabled: 'yes', core: 3, related: null }]) {
     a.radarPrefilter = bad;
-    assert.deepEqual(PF.readPrefs(a), { enabled: false, core: '', related: '' });
+    assert.deepEqual(PF.readPrefs(a), { enabled: false, core: '', related: '', feed: false });
     assert.doesNotThrow(() => feed(a, list));
   }
 });

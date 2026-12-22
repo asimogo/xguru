@@ -1390,7 +1390,9 @@ b { font-weight: 700; }
 .rp-sim li a { flex: 1 1 auto; min-width: 0; }
 .rp-link { flex: none; font-size: 11.5px; font-weight: 600; color: var(--blue); }
 .rp-link:hover { text-decoration: underline; }
-.rp-vote.on, .wrap.dark .rp-vote.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+.rp-vote { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; border-radius: 999px; font-size: 13px; font-weight: 700; line-height: 1; color: var(--mute); }
+.rp-vote:hover { background: rgba(29,155,240,.12); color: var(--blue); }
+.rp-vote[aria-pressed="true"] { background: var(--blue); color: #fff; }
 .rp-undo { padding: 8px 4px; font-size: 11.5px; color: var(--mute); border-bottom: 1px solid var(--line); }
 .cp-tag.rp-learn { background: var(--soft); color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); }
 
