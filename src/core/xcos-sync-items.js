@@ -45,7 +45,7 @@
     stats: ['analyticsLocked', 'recent', 'recentHourly', 'todayTrace', 'backfillHourly', 'verifiedFollowers', 'followers', 'ocr', 'updated'],
   };
   /** 单独成一项的字段 */
-  const ACCT_SINGLE = { daily: 'daily', posts: 'posts', titles: 'articleTitles', formula: 'topFormula' };
+  const ACCT_SINGLE = { daily: 'daily', posts: 'posts', titles: 'articleTitles', formula: 'topFormula', prefilter: 'radarPrefilter' };
   const TEMPLATES = ['syncTemplates', 'radarTemplates', 'gqlTemplates'];
   /** 只同步其中一部分的字段：benchmarks 不含抓来的推文与候选，copilot 只要采用记录，replyGuard 不含提醒计数，postSnaps 只要近两天 */
   const ACCT_PARTIAL = ['benchmarks', 'copilot', 'replyGuard', 'postSnaps'].concat(TEMPLATES);
@@ -69,7 +69,7 @@
   const SEALED = new Set(['cfg/ai', 'set/ai', 'key/ai', 'key/xguru']);
   const KIND = { set: 'note', cfg: 'sealed', strategy: 'note', flag: 'mark', opt: 'mark', data: 'mark', growth: 'mark', draft: 'mark' };
   const ACCT_KIND = {
-    voice: 'note', blacklist: 'note', base: 'mark', voiceuse: 'mark', dismissed: 'mark', replied: 'mark', adopted: 'mark', formula: 'mark',
+    voice: 'note', blacklist: 'note', prefilter: 'note', base: 'mark', voiceuse: 'mark', dismissed: 'mark', replied: 'mark', adopted: 'mark', formula: 'mark',
     stats: 'stat', daily: 'stat', posts: 'stat', titles: 'stat', templates: 'stat', snaps: 'stat',
   };
 
@@ -451,7 +451,7 @@
 
   const PART_LABELS = {
     base: '账号资料', stats: '数据统计', daily: '每日数据', posts: '帖子数据', titles: '文章标题', templates: '同步模板', snaps: '当日曝光记录',
-    voiceuse: '分身使用次数', dismissed: '不再推荐的账号', replied: '巡检已处理记录', adopted: '采用过的草稿记录', formula: '爆款公式', blacklist: '评论区黑名单',
+    voiceuse: '分身使用次数', dismissed: '不再推荐的账号', replied: '巡检已处理记录', adopted: '采用过的草稿记录', formula: '爆款公式', blacklist: '评论区黑名单', prefilter: '智能初筛与关注的主题',
   };
   const DATA_LABELS = { ev: '评估缓存', dec: '决策记录', done: '已处理标记', info: '账号名' };
 

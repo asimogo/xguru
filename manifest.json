@@ -115,6 +115,7 @@
         "src/core/xcos-markdown.js",
         "src/core/xcos-reply-parent.js",
         "src/core/reply-guard.js",
+        "src/core/prefilter.js",
         "src/core/store.js",
         "src/core/log.js",
         "src/content/styles.js",

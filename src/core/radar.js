@@ -149,7 +149,8 @@
     const createdAt = parseTweetCreatedAt(legacy, id);
     if (!createdAt) return null;
 
-    const noteText = tweet.note_tweet && tweet.note_tweet.note_tweet_results && tweet.note_tweet.note_tweet_results.result && tweet.note_tweet.note_tweet_results.result.text;
+    const note = (tweet.note_tweet && tweet.note_tweet.note_tweet_results && tweet.note_tweet.note_tweet_results.result) || null;
+    const noteText = note && note.text;
     const artRes = tweet.article && tweet.article.article_results && tweet.article.article_results.result;
     const articleTitle = artRes ? String(artRes.title || artRes.preview_text || '').trim() : '';
     const isArticle = !!artRes;
@@ -163,6 +164,10 @@
     const retweets = Math.max(0, Number(legacy.retweet_count) || 0);
     const replies = Math.max(0, Number(legacy.reply_count) || 0);
     const bookmarks = Math.max(0, Number(legacy.bookmark_count) || 0);
+    // 接口没给的计数上面按 0 处理（原有口径不变），这里另外记下是哪几个，供智能初筛区分「没有」与「不知道」
+    const missing = [['likes', 'favorite_count'], ['retweets', 'retweet_count'], ['replies', 'reply_count'], ['bookmarks', 'bookmark_count']]
+      .filter(([, f]) => countOrNull(legacy[f]) === null).map(([k]) => k);
+    const links = [...new Set(tweetUrls(legacy).concat(tweetUrls({ entities: note && note.entity_set })))].slice(0, 8);
     const isReply = !!(legacy.in_reply_to_status_id_str || legacy.in_reply_to_user_id_str);
     const qRes = (tweet.quoted_status_result && tweet.quoted_status_result.result) ||
       (tweet.quotedStatusResult && tweet.quotedStatusResult.result) || null;
@@ -198,6 +203,8 @@
       isRetweet,
       isArticle,
       quotedStatusId,
+      links,
+      missingMetrics: missing.length ? missing : null,
       url,
     };
   }
@@ -432,27 +439,37 @@
     return [...byId.values()];
   }
 
+  /** 互动、转发、收藏三个子项（满分 25 / 20 / 15）。valid 为 false 表示分母是 0、比例没有意义，此时 score 为 0；uses 是用到的计数 */
+  function engagementParts(t) {
+    const views = Math.max(0, Number(t && t.views) || 0);
+    const likes = Math.max(0, Number(t && t.likes) || 0);
+    const retweets = Math.max(0, Number(t && t.retweets) || 0);
+    const replies = Math.max(0, Number(t && t.replies) || 0);
+    const bookmarks = Math.max(0, Number(t && t.bookmarks) || 0);
+    const engRate = views > 0 ? (likes + retweets + replies) / views : 0;
+    const rtRatio = likes > 0 ? retweets / likes : 0;
+    const bmRatio = likes > 0 ? bookmarks / likes : 0;
+    return {
+      engRate,
+      parts: [
+        { score: Math.min(engRate / 0.1, 1) * 25, max: 25, valid: views > 0, uses: ['likes', 'retweets', 'replies'] },
+        { score: Math.min(rtRatio / 0.5, 1) * 20, max: 20, valid: likes > 0, uses: ['likes', 'retweets'] },
+        { score: Math.min(bmRatio / 0.3, 1) * 15, max: 15, valid: likes > 0, uses: ['likes', 'bookmarks'] },
+      ],
+    };
+  }
+
   /** 计算推文的曝光流速（views/h）与综合爆款分（0–100） */
   function scoreTweet(t, now) {
     const ts = Number.isFinite(now) ? now : Date.now();
     const createdAt = Number(t && t.createdAt) || ts;
     const hours = Math.max((ts - createdAt) / HOUR_MS, 0.1);
     const views = Math.max(0, Number(t && t.views) || 0);
-    const likes = Math.max(0, Number(t && t.likes) || 0);
-    const retweets = Math.max(0, Number(t && t.retweets) || 0);
-    const replies = Math.max(0, Number(t && t.replies) || 0);
-    const bookmarks = Math.max(0, Number(t && t.bookmarks) || 0);
 
     const velocity = views / hours;
     const velocityScore = Math.min(velocity / 50000, 1) * 40;
-    const engagements = likes + retweets + replies;
-    const engRate = views > 0 ? engagements / views : 0;
-    const engagementScore = Math.min(engRate / 0.1, 1) * 25;
-    const rtRatio = likes > 0 ? retweets / likes : 0;
-    const rtScore = Math.min(rtRatio / 0.5, 1) * 20;
-    const bmRatio = likes > 0 ? bookmarks / likes : 0;
-    const bmScore = Math.min(bmRatio / 0.3, 1) * 15;
-    const score = Math.min(100, Math.round(velocityScore + engagementScore + rtScore + bmScore));
+    const { engRate, parts } = engagementParts(t);
+    const score = Math.min(100, Math.round(parts.reduce((sum, p) => sum + p.score, velocityScore)));
 
     return { velocity, engRate, score };
   }
@@ -754,6 +771,29 @@
     return { matchScore, isHighMatch, matchedTerms: matched };
   }
 
+  /** 同一条推文再次采集到：指标取较大值，新数据没带翻译时保留原来的翻译 */
+  function mergeSeen(prev, raw, ts) {
+    if (!prev) return Object.assign({}, raw, { seenAt: ts });
+    const hasNewTrans = !!(raw && raw.translatedText);
+    return Object.assign({}, prev, raw, {
+      views: Math.max(prev.views || 0, raw.views || 0),
+      likes: Math.max(prev.likes || 0, raw.likes || 0),
+      retweets: Math.max(prev.retweets || 0, raw.retweets || 0),
+      replies: Math.max(prev.replies || 0, raw.replies || 0),
+      bookmarks: Math.max(prev.bookmarks || 0, raw.bookmarks || 0),
+      translatedText: hasNewTrans ? raw.translatedText : (prev.translatedText || ''),
+      translatedLang: hasNewTrans ? (raw.translatedLang || '') : (prev.translatedLang || ''),
+      sourceLang: hasNewTrans ? (raw.sourceLang || '') : (prev.sourceLang || ''),
+      seenAt: ts,
+    });
+  }
+
+  /** 按 ID 或作者找来源用：原榜在前，后面是只有智能初筛收录的候选（prefilter.js） */
+  function radarTweets(acct) {
+    const r = (acct && acct.radar) || {};
+    return [r.items, r.extra].flatMap((list) => (Array.isArray(list) ? list : [])).filter(Boolean);
+  }
+
   /** 将新拦截到的时间线推文合并入 24h 本地热帖池 */
   function mergeRadar(prevRadar, incomingTweets, myPosts, myHandle, now) {
     const ts = Number.isFinite(now) ? now : Date.now();
@@ -777,24 +817,7 @@
       if (selfLower && raw.authorHandle.toLowerCase() === selfLower) continue;
       if (raw.createdAt < cutoff || raw.views < RADAR_MIN_VIEWS) continue;
 
-      const prev = byId.get(raw.id);
-      if (prev) {
-        const hasNewTrans = !!(raw && raw.translatedText);
-        const merged = Object.assign({}, prev, raw, {
-          views: Math.max(prev.views || 0, raw.views || 0),
-          likes: Math.max(prev.likes || 0, raw.likes || 0),
-          retweets: Math.max(prev.retweets || 0, raw.retweets || 0),
-          replies: Math.max(prev.replies || 0, raw.replies || 0),
-          bookmarks: Math.max(prev.bookmarks || 0, raw.bookmarks || 0),
-          translatedText: hasNewTrans ? raw.translatedText : (prev.translatedText || ''),
-          translatedLang: hasNewTrans ? (raw.translatedLang || '') : (prev.translatedLang || ''),
-          sourceLang: hasNewTrans ? (raw.sourceLang || '') : (prev.sourceLang || ''),
-          seenAt: ts,
-        });
-        byId.set(raw.id, merged);
-      } else {
-        byId.set(raw.id, Object.assign({}, raw, { seenAt: ts }));
-      }
+      byId.set(raw.id, mergeSeen(byId.get(raw.id), raw, ts));
     }
 
     const scored = [...byId.values()].map((t) => {
@@ -887,6 +910,7 @@
     extractTimelineTweets,
     extractTweetFacts,
     extractTimelineFacts,
+    engagementParts,
     scoreTweet,
     classifyVelocityTier,
     formatVelocity,
@@ -895,6 +919,8 @@
     extractDomTweetMetrics,
     extractCreatorProfile,
     matchRelevance,
+    mergeSeen,
+    radarTweets,
     mergeRadar,
     discoverCandidates,
   };

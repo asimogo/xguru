@@ -10,6 +10,7 @@
   const R = (root.XP && root.XP.radar) || (typeof require === 'function' ? require('../core/radar.js') : null);
   const B = (root.XP && root.XP.benchmarks) || (typeof require === 'function' ? require('../core/benchmarks.js') : null);
   const C = (root.XP && root.XP.copilot) || (typeof require === 'function' ? require('../core/copilot.js') : null);
+  const PF = (root.XP && root.XP.prefilter) || (typeof require === 'function' ? require('../core/prefilter.js') : null);
   const RG = (root.XP && root.XP.replyGuard) || (typeof require === 'function' ? require('../core/reply-guard.js') : null);
   const AB = (root.XP && root.XP.aiBrain) || (typeof require === 'function' ? require('../core/ai-brain.js') : null);
   const TZ = (root.XP && root.XP.tz) || (typeof require === 'function' ? require('../core/tz.js') : null);
@@ -382,6 +383,12 @@
         lastAutoSyncAt: Number(acct.radar.lastAutoSyncAt) || 0,
       }
       : { items: [], updatedAt: 0, lastAutoSyncAt: 0 };
+    // 智能初筛（按账号）：名单在打开「热点」时推算，关闭时 smart 为 null
+    m.radarPrefs = PF ? PF.readPrefs(acct) : { enabled: false, core: '', related: '' };
+    const xcos = root.XP && root.XP.creatorOs;
+    m.radar.smart = PF && settings.panelTab === 'radar'
+      ? PF.buildView(acct, now, { blocked: xcos && xcos.blockedHandles ? xcos.blockedHandles() : [] })
+      : null;
     m.benchmarks = acct.benchmarks && typeof acct.benchmarks === 'object'
       ? {
         list: Array.isArray(acct.benchmarks.list) ? acct.benchmarks.list : [],
@@ -2577,13 +2584,16 @@
   function renderRadarTab(m, ui) {
     const s = m.settings || {};
     const filter = s.radarFilter || 'all';
-    const allItems = (m.radar && Array.isArray(m.radar.items)) ? m.radar.items : [];
+    const smart = m.radar && m.radar.smart;
+    const allItems = smart ? smart.ranked : (m.radar && Array.isArray(m.radar.items)) ? m.radar.items : [];
     const bmHandles = new Set(((m.benchmarks && m.benchmarks.list) || []).map((b) => String(b.handle || '').toLowerCase()));
-    const shown = allItems.filter((t) => {
+    const inFilter = (t) => {
       if (filter === 'match') return !!t.isHighMatch;
       if (filter === 'fast') return (t.velocity || 0) >= 2000;
       return true;
-    }).slice(0, 15);
+    };
+    const parts = smart && (filter === 'all' ? smart : PF.filterView(smart, inFilter));
+    const shown = parts ? parts.home.concat(parts.more, parts.low) : allItems.filter(inFilter).slice(0, 15);
 
     const limited = m.rateLimitUntil && m.rateLimitUntil > m.now;
     const coolMin = limited ? Math.max(1, Math.ceil((m.rateLimitUntil - m.now) / 60000)) : 0;
@@ -2605,7 +2615,7 @@
       <div class="pill-filters">${filters}</div>
       <button type="button" class="mini-act${ui.radarSyncing ? ' busy' : ''}" data-act="radar-sync"${ui.radarSyncing || limited ? ' disabled' : ''}>${ui.radarSyncing ? L('刷新中', 'Syncing') : L('刷新热点', 'Refresh')}</button>
     </div>
-    <div class="sub-status${limited ? ' warn' : ''}">${esc(syncText)}</div>`;
+    <div class="sub-status${limited ? ' warn' : ''}">${esc(syncText)}</div>${renderPrefilterBar(m, ui)}`;
 
     if (!shown.length) {
       const emptyMsg = filter !== 'all' && allItems.length
@@ -2614,7 +2624,7 @@
       return `${toolbar}<div class="empty-card">${emptyMsg}</div>`;
     }
 
-    const rows = shown.map((t, i) => {
+    const row = (t, i) => {
       const rankCls = i < 3 ? ` r${i + 1}` : '';
       const isBm = bmHandles.has(String(t.authorHandle || '').toLowerCase());
       const displayText = pickTweetText(t);
@@ -2634,19 +2644,79 @@
             <span class="cp-author-wrap" title="@${esc(t.authorHandle || '')}">${avaHtml}<span class="cp-author">${esc(authorLabel)}</span></span>
             ${renderVelocityBadge(t.velocity)}
             <span>· ${L('互动', 'Eng')} ${(Number(t.engRate || 0) * 100).toFixed(1)}%</span>
-          </div>
+          </div>${smart ? renderPrefilterNotes(t) : ''}
           <div class="cp-row-foot">
             <span class="cp-row-tags">${t.isHighMatch ? `<span class="cp-tag">${L('高匹配', 'Match')}</span>` : ''}</span>
             <div class="cp-row-btns">
               ${isBm ? '' : `<button type="button" class="chip-xs" data-act="bm-quick-add" data-v="${esc(t.authorHandle)}" title="${L('加入对标账号', 'Add to Watchlist')}">+ ${L('对标', 'Watch')}</button>`}
               <button type="button" class="chip-xs pri" data-act="copilot-open" data-src="radar" data-v="${esc(t.id)}">${ICONS.sparkle}<span>${L('借势写', 'Draft')}</span></button>
             </div>
-          </div>
+          </div>${smart ? renderPrefilterSimilar(t, ui) : ''}
         </div>
       </div>`;
-    }).join('');
+    };
+    if (!parts) return `${toolbar}<div class="cp-list">${shown.map(row).join('')}</div>`;
 
-    return `${toolbar}<div class="cp-list">${rows}</div>`;
+    const open = ui.radarSmart || {};
+    const section = (key, list, from, label) => (list.length
+      ? `<button type="button" class="rp-fold" data-act="radar-smart-open" data-v="${key}" aria-expanded="${open[key] ? 'true' : 'false'}">${label}</button>${open[key] ? `<div class="cp-list">${list.map((t, i) => row(t, from + i)).join('')}</div>` : ''}`
+      : '');
+    const { home, more, low } = parts;
+    return `${toolbar}<div class="cp-list">${home.map((t, i) => row(t, i)).join('')}</div>${
+      section('more', more, home.length, open.more ? L('收起其余候选', 'Hide the rest') : L(`查看其余 ${more.length} 条候选`, `Show ${more.length} more`))}${
+      section('low', low, home.length + more.length, open.low ? L('收起低分候选', 'Hide low scores') : L(`${low.length} 条低分候选（D 级）已折叠，点开查看`, `${low.length} low-score posts (tier D) folded — show`))}`;
+  }
+
+  /** 智能初筛：开关、兴趣设置与一行说明 */
+  function renderPrefilterBar(m, ui) {
+    const prefs = m.radarPrefs || {};
+    const smart = m.radar && m.radar.smart;
+    const st = ui.radarSmart || {};
+    const on = Boolean(prefs.enabled);
+    const note = !smart ? ''
+      : !smart.hasInterest ? L('还没有兴趣可参考，先按热度与时效排序。点「兴趣」填写关注的主题。', 'No interests yet — sorted by heat and freshness. Add topics under Interests.')
+      : L(`入选 ${smart.stats.selected} 条 · 折叠相似 ${smart.stats.folded} 条`, `${smart.stats.selected} picked · ${smart.stats.folded} similar folded`);
+    const draft = Object.assign({}, prefs, st.draft);
+    const field = (key, label, hint, ph) => `<label class="rp-field"><span><b>${label}</b> ${hint}</span>
+        <textarea class="set-textarea" data-rp="${key}" maxlength="2000" spellcheck="false" placeholder="${esc(ph)}">${esc(draft[key])}</textarea></label>`;
+    const form = on && st.edit ? `<div class="rp-form" data-rp-form="${esc(m.handle)}">
+      <p class="set-hint">${L(`只用于 @${esc(m.handle)}。每行一个主题，同一行用逗号写别名，第一个是显示名称。`, `For @${esc(m.handle)} only. One topic per line; separate aliases with commas, display name first.`)}</p>
+      ${field('core', L('核心', 'Core'), L('优先推荐，刚发布、曝光还低的也会收', 'Preferred; fresh low-view posts count too'), '越南, Vietnam, Việt Nam\n工业园, 工業園, industrial park')}
+      ${field('related', L('相关', 'Related'), L('次要方向', 'Secondary'), '供应链, 供應鏈, supply chain')}
+      <div class="rp-form-foot">
+        <button type="button" class="mini-act" data-act="radar-smart-edit">${L('取消', 'Cancel')}</button>
+        <button type="button" class="mini-act solid" data-act="radar-smart-save">${L('保存并重排', 'Save & re-rank')}</button>
+      </div>
+    </div>` : '';
+    return `<div class="rp-bar">
+      <button type="button" class="rp-switch${on ? ' on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" data-act="radar-smart" title="${L('在本机过滤、合并相似稿并按你的兴趣排序，不调用 AI；关闭后恢复原榜', 'Filters, folds near-duplicates and ranks by your interests on this device, no AI. Turn off to restore the original list')}"><i aria-hidden="true"></i><span>${L('智能初筛', 'Smart filter')}</span></button>
+      ${on ? `<button type="button" class="mini-act" data-act="radar-smart-edit" aria-expanded="${st.edit ? 'true' : 'false'}">${L('兴趣', 'Interests')}</button>` : ''}
+    </div>${note ? `<div class="sub-status">${note}</div>` : ''}${form}`;
+  }
+
+  function prefilterReason(r) {
+    if (r.kind === 'topic') return L(`命中${r.names.join('、')}`, `Matches ${r.names.join(', ')}`);
+    if (r.kind === 'fresh') return r.minutes < 60 ? L(`发布 ${r.minutes} 分钟`, `Posted ${r.minutes}m ago`) : L(`发布 ${Math.floor(r.minutes / 60)} 小时`, `Posted ${Math.floor(r.minutes / 60)}h ago`);
+    if (r.kind === 'listed') return L('对标作者', 'On your watchlist');
+    if (r.kind === 'history') return L(`与你的历史内容接近${r.names.length ? `：${r.names.join('、')}` : ''}`, `Close to your past posts${r.names.length ? `: ${r.names.join(', ')}` : ''}`);
+    return L('曝光增长快', 'Gaining views fast');
+  }
+
+  /** 卡片上的初筛分、原热度分与推荐理由 */
+  function renderPrefilterNotes(t) {
+    const tag = (cls, text, title) => `<span class="cp-tag${cls}"${title ? ` title="${esc(title)}"` : ''}>${esc(text)}</span>`;
+    const score = t.prefilterScore === null
+      ? tag(' rp-none', L('资料不足', 'Not enough data'))
+      : tag(` rp-${t.tier.toLowerCase()}`, L(`初筛 ${Math.round(t.prefilterScore)} · ${t.tier}`, `Filter ${Math.round(t.prefilterScore)} · ${t.tier}`), L('推荐的先后顺序，不是成为爆款的概率', 'Priority for you, not the odds of going viral'));
+    return `<div class="rp-notes">${score}${t.slot === 'explore' ? tag(' rp-none', L('探索', 'Explore'), L('随机留给其他主题的位置', 'A spot kept for other topics')) : ''}${t.near ? tag(' rp-none', L('有相似稿', 'Similar post')) : ''}${esc([L(`热度 ${t.score}`, `Heat ${t.score}`)].concat(t.reasons.map(prefilterReason)).join('\u00a0· '))}</div>`;
+  }
+
+  /** 折叠在这条下面的相似帖，展开后可逐条打开来源 */
+  function renderPrefilterSimilar(t, ui) {
+    if (!t.similar.length) return '';
+    const open = Boolean(ui.radarSmart && ui.radarSmart.similar === t.id);
+    const list = open ? `<ul class="rp-sim">${t.similar.map((x) => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(tweetTitleAttr(x))}"><b>@${esc(x.authorHandle)}</b> ${esc([...pickTweetText(x)].slice(0, 40).join(''))}</a></li>`).join('')}</ul>` : '';
+    return `<button type="button" class="rp-fold" data-act="radar-smart-open" data-v="${esc(t.id)}" aria-expanded="${open ? 'true' : 'false'}">${L(`另有 ${t.similar.length} 条相似帖`, `${t.similar.length} similar post${t.similar.length > 1 ? 's' : ''}`)}</button>${list}`;
   }
 
   function renderPackImportPreview(bms, ui) {

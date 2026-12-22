@@ -1233,6 +1233,8 @@
     aiGenerate,
     coarseGenerate,
     openOptions: () => sendMessage({ type: 'xcos:open-options' }),
+    /* 账号战略里的黑名单作者：热点「智能初筛」沿用 */
+    blockedHandles: () => (enabled() && strategy && strategy.blockedHandles) || [],
     /* 写作输出语言的兜底：没有原推时用当前账号战略的主要语言；X Creator OS 关闭或未配置战略时为空 */
     writingLanguage: () => (enabled() && strategy && strategy.primaryLanguage) || '',
     /* 「专业视角」的默认值，与推文旁的初筛相同（xcos-draft.js expertiseDefault）：src 为写稿面板的原推（自由写作为空）、

@@ -9,7 +9,7 @@
   if (window.__xguruMain) return;
   window.__xguruMain = true;
 
-  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosVoices: VX } = window.XP;
+  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, prefilter: PF, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosVoices: VX } = window.XP;
 
   /* X Creator OS：插件不通过内部接口代发任何内容（与 net-tap.js 的 ALLOW_API_POSTING 一致） */
   const API_POSTING_ENABLED = false;
@@ -175,6 +175,8 @@
   let handle = null;
   let settings = null;
   let acct = null;
+  /** 智能初筛的界面状态：兴趣表单、展开了哪些；切换账号时重置，免得把没保存的兴趣带到另一个账号 */
+  const newRadarSmart = () => ({ edit: false, draft: {}, more: false, low: false, similar: '' });
   const ui = {
     collapsed: false,
     showSettings: false,
@@ -192,6 +194,7 @@
     exposureModal: null,
     onSetupPage: false,
     radarSyncing: false,
+    radarSmart: newRadarSmart(),
     bmSyncing: false,
     bmSyncProgress: '',
     bmDetailHandle: null,
@@ -466,6 +469,7 @@
     handle = h;
     xcosCall('setHandle', h);
     sequelCall('onHandle', h);
+    ui.radarSmart = newRadarSmart();
     logEvent('info', 'handle.set', { handle: h, fromCache: !!fromCache });
     if (!fromCache) S.saveLastHandle(handle).catch(() => {});
     acct = await S.load(handle);
@@ -896,6 +900,12 @@
     return !!(acct && acct.rateLimitUntil && acct.rateLimitUntil > (now || Date.now()));
   }
 
+  /** 写入指定账号；等待期间切换了账号时，只写回原来的账号，不把它的数据显示在新账号下 */
+  async function updateAccount(h, fn) {
+    const updated = await S.update(h, fn);
+    if (h === handle) acct = updated;
+  }
+
   async function ingestTimeline(msg) {
     if (!msg || !msg.body) return;
     let json;
@@ -909,11 +919,14 @@
     const now = Date.now();
     const tweets = R ? R.extractTimelineTweets(json) : [];
     if (recordFeedMetrics(tweets)) scheduleTimelineScan();
+    // 刚打开页面时用的是上次缓存的账号：写入前按页面核对一次，切换账号后的时间线不会记到旧账号名下
+    const live = detectHandle();
+    if (live && live !== handle) await setHandle(live, false);
     if (!handle || !acct || !R) return;
     const hasRateWarn = msg.rateRemaining != null && Number.isFinite(Number(msg.rateRemaining)) && Number(msg.rateRemaining) <= 2;
     if (!tweets.length && !msg.tpl && !hasRateWarn) return;
 
-    acct = await S.update(handle, (a) => {
+    await updateAccount(handle, (a) => {
       if (tweets.length) S.mergeRadarData(a, tweets, now);
       S.updateRateLimit(a, msg.rateRemaining, msg.rateReset, 200, now);
       if (msg.tpl && (msg.op === 'HomeTimeline' || msg.op === 'HomeLatestTimeline')) {
@@ -930,18 +943,16 @@
   function finishRadarSync(res) {
     if (!activeRadarSync) return;
     clearTimeout(activeRadarSync.timeout);
+    const h = activeRadarSync.handle;
     activeRadarSync = null;
     ui.radarSyncing = false;
     const now = Date.now();
     if (handle && acct && res) {
-      S.update(handle, (a) => {
+      updateAccount(h, (a) => {
         S.updateRateLimit(a, res.rateRemaining, res.rateReset, res.status, now);
         if (!a.radar || typeof a.radar !== 'object') a.radar = { items: [], updatedAt: 0, lastAutoSyncAt: 0 };
         a.radar.lastAutoSyncAt = now;
-      }).then((updated) => {
-        acct = updated;
-        renderSoon();
-      }).catch(() => renderSoon());
+      }).then(renderSoon, renderSoon);
     } else {
       renderSoon();
     }
@@ -957,7 +968,7 @@
     renderSoon();
     const id = ++radarSeq;
     const timeout = setTimeout(() => finishRadarSync({ ok: false, status: 0 }), 18000);
-    activeRadarSync = { id, reason, timeout };
+    activeRadarSync = { id, reason, timeout, handle };
     const targetLang = V.resolveLang(settings && settings.lang);
     window.postMessage({ source: 'xguru:radar-sync-req', id, op, tpl, targetLang }, location.origin);
   }
@@ -3677,6 +3688,10 @@
           filterTimezonePicker(shadow, ev.target.value);
           return;
         }
+        if (ev.target && ev.target.dataset && ev.target.dataset.rp) {
+          ui.radarSmart.draft[ev.target.dataset.rp] = ev.target.value;
+          return;
+        }
         handleCopilotInput(shadow, ev.target);
       });
       shadow.addEventListener('change', (ev) => {
@@ -5776,6 +5791,24 @@
     } else if (act === 'radar-sync') {
       triggerRadarSync('manual');
       return;
+    } else if (act === 'radar-smart') {
+      ui.radarSmart = newRadarSmart();
+      await updateAccount(handle, (a) => { PF.savePrefs(a, { enabled: !PF.readPrefs(a).enabled }); });
+    } else if (act === 'radar-smart-edit') {
+      ui.radarSmart = Object.assign(newRadarSmart(), { edit: !ui.radarSmart.edit });
+    } else if (act === 'radar-smart-save') {
+      const form = b.closest('[data-rp-form]');
+      ui.radarSmart = newRadarSmart();
+      // 表单打开期间切换了账号：不保存，重绘成当前账号的内容
+      if (form && form.dataset.rpForm.toLowerCase() === handle.toLowerCase()) {
+        const patch = {};
+        form.querySelectorAll('[data-rp]').forEach((ta) => { patch[ta.dataset.rp] = ta.value; });
+        await updateAccount(handle, (a) => { PF.savePrefs(a, patch); });
+      }
+    } else if (act === 'radar-smart-open') {
+      const st = ui.radarSmart;
+      if (v === 'more' || v === 'low') st[v] = !st[v];
+      else st.similar = st.similar === v ? '' : v;
     } else if (act === 'bm-track') {
       settings = await S.saveSettings({ bmTrack: v });
     } else if (act === 'bm-toggle-add') {
@@ -5809,7 +5842,7 @@
       if (!B || !v) return;
       const now = Date.now();
       const preset = B.PRESET_CREATORS.find((p) => p.handle.toLowerCase() === v.toLowerCase());
-      const fromRadar = act === 'bm-quick-add' && acct && acct.radar && acct.radar.items.find((t) => String(t.authorHandle || '').toLowerCase() === v.toLowerCase());
+      const fromRadar = act === 'bm-quick-add' && R.radarTweets(acct).find((t) => String(t.authorHandle || '').toLowerCase() === v.toLowerCase());
       const fromCand = act === 'bm-cand-add' && acct && acct.benchmarks && acct.benchmarks.candidates.find((c) => c.handle.toLowerCase() === v.toLowerCase());
       const activeTrack = (settings && settings.bmTrack && settings.bmTrack !== 'all') ? settings.bmTrack : 'custom';
       const candMeta = Object.assign({}, fromCand || { handle: v }, {
@@ -6060,8 +6093,8 @@
     } else if (act === 'copilot-open') {
       let src = null;
       const srcKind = b.dataset.src;
-      if (srcKind === 'radar' && acct && acct.radar) {
-        const hit = (acct.radar.items || []).find((t) => String(t.id) === String(v));
+      if (srcKind === 'radar') {
+        const hit = R.radarTweets(acct).find((t) => String(t.id) === String(v));
         if (hit) src = Object.assign({}, hit, { sourceType: 'radar' });
       } else if (srcKind === 'bm' && acct && B) {
         const bm = B.findBenchmark(acct, b.dataset.bm);

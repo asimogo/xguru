@@ -1363,6 +1363,30 @@ b { font-weight: 700; }
 .chip-xs.pri { background: rgba(29,155,240,.11); border-color: rgba(29,155,240,.28); color: var(--blue); font-weight: 700; }
 .chip-xs.pri:hover { background: rgba(29,155,240,.2); }
 
+/* 热点「智能初筛」 */
+.rp-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 24px; margin: 0 0 6px; }
+.rp-switch { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--fg); white-space: nowrap; }
+.rp-switch i { position: relative; flex: none; width: 28px; height: 16px; border-radius: 999px; background: var(--mute); opacity: .55; transition: background .15s ease, opacity .15s ease; }
+.rp-switch i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: transform .15s ease; }
+.rp-switch.on i { background: var(--blue); opacity: 1; }
+.rp-switch.on i::after { transform: translateX(12px); }
+.rp-switch:focus-visible, .rp-fold:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
+.rp-form { margin: 0 0 8px; padding: 9px 10px; border-radius: 12px; background: var(--soft); border: 1px solid var(--line); }
+.rp-field { display: block; margin-top: 8px; font-size: 11px; line-height: 1.4; color: var(--mute); }
+.rp-field b { color: var(--fg); font-size: 12px; }
+.rp-field .set-textarea { display: block; margin-top: 4px; min-height: 58px; }
+.rp-form-foot { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.rp-notes { margin-top: 4px; font-size: 11px; line-height: 1.7; color: var(--mute); overflow-wrap: anywhere; }
+.rp-notes .cp-tag { margin-right: 4px; }
+.cp-tag.rp-s, .cp-tag.rp-a { background: var(--blue); color: #fff; }
+.cp-tag.rp-d, .cp-tag.rp-none { background: var(--soft); color: var(--mute); box-shadow: inset 0 0 0 1px var(--line); }
+.rp-fold { display: block; margin-top: 6px; padding: 2px 0; font-size: 11.5px; font-weight: 600; color: var(--blue); text-align: left; }
+.rp-fold:hover { text-decoration: underline; }
+.rp-sim { list-style: none; margin: 4px 0 0; padding: 0 0 0 8px; border-left: 2px solid var(--line); }
+.rp-sim a { display: block; padding: 2px 0; font-size: 11.5px; line-height: 1.4; color: var(--mute); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-sim a:hover { color: var(--blue); }
+.rp-sim b { color: var(--fg); }
+
 /* 对标账号列表与详情 */
 .bm-top .pill-filters.scroll-x { width: 100%; }
 .bm-add-box {

@@ -8,6 +8,7 @@
   'use strict';
 
   const TZ = () => (root.XP && root.XP.tz) || (typeof require === 'function' ? require('./tz.js') : null);
+  const Radar = () => (root.XP && root.XP.radar) || (typeof require === 'function' ? require('./radar.js') : null);
   const DAY_MS = 86400000;
   const HOUR_MS = 3600000;
   const PEEK_PROFILES = {
@@ -1721,10 +1722,7 @@
       }
     }
 
-    let cached = null;
-    if (acct && acct.radar && Array.isArray(acct.radar.items)) {
-      cached = acct.radar.items.find((x) => String(x.id) === linkInfo.id) || null;
-    }
+    let cached = Radar().radarTweets(acct).find((x) => String(x.id) === linkInfo.id) || null;
     if (!cached && acct && acct.benchmarks && Array.isArray(acct.benchmarks.list)) {
       for (const bm of acct.benchmarks.list) {
         const hit = bm && Array.isArray(bm.posts) && bm.posts.find((p) => String(p.id) === linkInfo.id);
@@ -1961,20 +1959,18 @@
           };
         }
       }
-      if (acct && acct.radar && Array.isArray(acct.radar.items)) {
-        const hit = acct.radar.items.find((x) => x && String(x.id) === k);
-        if (hit && (hit.text || hit.translatedText)) {
-          return {
-            id: k,
-            authorHandle: hit.authorHandle || '',
-            authorName: hit.authorName || hit.authorHandle || '',
-            text: String(hit.text || '').trim(),
-            translatedText: String(hit.translatedText || ''),
-            translatedLang: String(hit.translatedLang || ''),
-            inReplyToStatusId: '',
-            conversationId: '',
-          };
-        }
+      const hit = Radar().radarTweets(acct).find((x) => String(x.id) === k);
+      if (hit && (hit.text || hit.translatedText)) {
+        return {
+          id: k,
+          authorHandle: hit.authorHandle || '',
+          authorName: hit.authorName || hit.authorHandle || '',
+          text: String(hit.text || '').trim(),
+          translatedText: String(hit.translatedText || ''),
+          translatedLang: String(hit.translatedLang || ''),
+          inReplyToStatusId: '',
+          conversationId: '',
+        };
       }
       if (acct && acct.benchmarks && Array.isArray(acct.benchmarks.list)) {
         for (const bm of acct.benchmarks.list) {

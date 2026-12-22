@@ -76,7 +76,7 @@
 
 | 键 | 内容 |
 |---|---|
-| `acct:<handle 小写>` | `daily`（每日曝光/认证曝光）、`posts`（近 120 天帖子）、`postSnaps`、`todayTrace`、`ocr`（收益）、`radar`、`benchmarks`、`copilot`、`replyGuard`、`syncTemplates`/`radarTemplates`/`gqlTemplates`（请求模板，含 X 网页公开 Bearer，不含 Cookie）等 |
+| `acct:<handle 小写>` | `daily`（每日曝光/认证曝光）、`posts`（近 120 天帖子）、`postSnaps`、`todayTrace`、`ocr`（收益）、`radar`（`items` 为原榜；`extra` 为智能初筛的补充候选，≤120 条）、`radarPrefilter`（智能初筛的开关与兴趣）、`benchmarks`、`copilot`、`replyGuard`、`syncTemplates`/`radarTemplates`/`gqlTemplates`（请求模板，含 X 网页公开 Bearer，不含 Cookie）等 |
 | `settings` | 全局设置（语言、时区、开关、AI 引擎、Base URL、模型名等） |
 | `lastHandle` | 最近识别的账号 |
 | `xguruAiKey` | 上游自定义 API Key（明文） |
@@ -107,6 +107,7 @@
 | 文件 | 运行环境 | 职责 |
 |---|---|---|
 | `src/core/text-match.js` | 内容脚本 / 设置页 / Node | 简繁与全半角折叠、关键词编译与匹配、语言判断、文本哈希 |
+| `src/core/prefilter.js` | 内容脚本 / Node | 热点「智能初筛」（§7.16）：兴趣解析、规则过滤、近似去重、计分、名额分配、补充候选；参数集中在 `CONFIG`；纯函数 |
 | `src/core/strategy.js` | 内容脚本 / 设置页 / Node | 战略 Schema、五个阶段、觀筑先生预设、校验、版本号、导入导出、提示词摘要 |
 | `src/core/content-judge.js` | 内容脚本 / 设置页 / Node | L0 初筛、评估提示词、AI 输出校验、本地约束与最终评分、缓存键；手动转交的提示词合成与回复解析（`buildRelayPrompt` / `parseRelayReply`） |
 | `src/core/decision-log.js` | 内容脚本 / 设置页 / Node | 评估缓存、决策记录、已处理状态、导出（JSON / CSV）与脱敏 |
@@ -246,7 +247,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 ### 7.5 内容脚本加载顺序
 
-`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `xcos-drafts.js` → `xcos-voices.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
+`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `xcos-drafts.js` → `xcos-voices.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `prefilter.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
 
 ### 7.6 帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式（Phase 2 先行项）
 
@@ -545,3 +546,13 @@ setHandle → loadSavedDrafts：读出并校验，清掉过期与损坏的
 **服务端**：三张表，`sync_meta`（数据库标识）、`sync_items`（当前内容）、`sync_history`（旧版本）。内容用 `json` 而不是 `jsonb` 保存，因为后者拒收 `\u0000` 与半个表情。写入用一把事务级的咨询锁排队，版本号取「上一个 + 1」与当前毫秒数中较大的，从旧备份恢复后也不会倒退。
 
 **界面**：设置页「数据与隐私」的「连接我自己的后端服务」（`syncPanel.switchRow`）代替上游的 Pro 开关，连接、历史版本等在「云端同步」。X Creator OS 开启时，主面板标题栏的 Pro 入口换成「云同步」，连接后在下方显示状态，点开是设置页的「云端同步」；其他 Pro 入口（引擎「Pro 云端」、「官方精选包」、开通提示）不显示。关掉 X Creator OS 时面板与上游相同。上游「清空数据」的确认框会写明云端与其他电脑也会一起清空。
+
+### 7.16 热点「智能初筛」
+
+每个账号一个开关，默认关闭。流程是规则过滤 → SimHash 近似去重 → 计分与名额，全部在本机同步完成，不发请求。
+
+- **存什么**：原榜 `radar.items` 照旧由 `mergeRadar` 维护，开不开都一样。开启时，合格但原榜收不进的帖另存在 `radar.extra`（≤120 条）。名单、分数与分组在打开「热点」时由 `buildView` 推算，不写入存储。
+- **按 ID 找来源**：「借势写」「+ 对标」经 `radar.radarTweets(acct)` 查两处候选。自动弹出（`shouldAutoPeek`）仍只看原榜。
+- **去重**：引用来源与外部链接相同，且正文规范化后相同；或指纹距离 ≤3、一条完整包含另一条、多出的部分不超过 12 个字且不含数字、否定、更正、暂停等词，才折叠。正文中间有改动（越南 / 泰国、2 亿 / 3 亿）一律分开保留。距离 4–6 只标「有相似稿」并降低新颖分。只和组里的代表比较，不会连环合并。
+- **账号隔离**：时间线写入前用 `detectHandle()` 核对当前账号；`updateAccount(h, fn)` 只写回发起时的账号。兴趣表单记着所属账号，切换后不会保存到另一个账号。
+- **关闭**：显示原榜。兴趣保留，补充候选不再收新的，过期（24 小时）的照常清掉。

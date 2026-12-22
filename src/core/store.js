@@ -6,6 +6,7 @@
   'use strict';
 
   const Radar = () => (root.XP && root.XP.radar) || (typeof require === 'function' ? require('./radar.js') : null);
+  const Prefilter = () => (root.XP && root.XP.prefilter) || (typeof require === 'function' ? require('./prefilter.js') : null);
   const Benchmarks = () => (root.XP && root.XP.benchmarks) || (typeof require === 'function' ? require('./benchmarks.js') : null);
   const TZ = () => (root.XP && root.XP.tz) || (typeof require === 'function' ? require('./tz.js') : null);
 
@@ -37,6 +38,7 @@
       radarTemplates: {},
       gqlTemplates: {},
       radar: { items: [], updatedAt: 0, lastAutoSyncAt: 0 },
+      radarPrefilter: {},
       benchmarks: { list: [], candidates: [], dismissed: [], updatedAt: 0, lastAutoSyncAt: 0 },
       copilot: { peekDay: '', peekCount: 0, lastPeekAt: 0, mutedUntil: 0, seenIds: [], adopted: [] },
       replyGuard: { blacklist: [], repliedIds: [], skippedIds: [], lastScanAt: 0, lastPeekAt: 0, peekDay: '', peekCount: 0, mutedUntil: 0 },
@@ -476,7 +478,10 @@
   function mergeRadarData(acct, incomingTweets, now) {
     const R = Radar();
     if (!R) return acct;
-    acct.radar = R.mergeRadar(acct.radar, incomingTweets, acct.posts, acct.handle, now);
+    const prevRadar = acct.radar;
+    acct.radar = R.mergeRadar(prevRadar, incomingTweets, acct.posts, acct.handle, now);
+    const PF = Prefilter();
+    if (PF) PF.updateExtra(acct, prevRadar, incomingTweets, acct.radar.updatedAt);
     const B = Benchmarks();
     if (B) B.ingestPassiveTweets(acct, incomingTweets, now);
     const bmList = acct.benchmarks && Array.isArray(acct.benchmarks.list) ? acct.benchmarks.list : [];
