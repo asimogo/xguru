@@ -50,7 +50,7 @@
   const TEMPLATES = ['syncTemplates', 'radarTemplates', 'gqlTemplates'];
   /** 只同步其中一部分的字段：benchmarks 不含抓来的推文与候选，copilot 只要采用记录，replyGuard 不含提醒计数，postSnaps 只要近两天 */
   const ACCT_PARTIAL = ['benchmarks', 'copilot', 'replyGuard', 'postSnaps'].concat(TEMPLATES);
-  const ACCT_SKIPPED = { radar: '热点会重新获取', grokQuota: '会重新获取', rateLimitUntil: '这台电脑的请求限制' };
+  const ACCT_SKIPPED = { pagePosts: '打开自己的主页或推文会重新得到', radar: '热点会重新获取', grokQuota: '会重新获取', rateLimitUntil: '这台电脑的请求限制' };
   const VOICE_FIELDS = ['handle', 'name', 'avatar', 'userId', 'track', 'addedAt', 'styleCard'];
   const SNAP_DAYS = 2;
 

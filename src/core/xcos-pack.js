@@ -141,6 +141,12 @@
       channel: CHANNELS.includes(r.channel) ? r.channel : 'api',
       evaluatedAt: r.evaluatedAt,
       cacheKey: ck,
+      ...(r.engage === CJ.ENGAGE_VERSION ? {
+        engage: r.engage,
+        aiAlternativeActions: (Array.isArray(r.aiAlternativeActions) ? r.aiAlternativeActions : []).filter((a) => CJ.ACTIONS.includes(a)).slice(0, 2),
+        aiNeedsHumanJudgment: r.aiNeedsHumanJudgment === true,
+        advice: strOr(r.advice, 300, ''),
+      } : {}),
     };
     return out;
   }

@@ -24,6 +24,8 @@
   const XA = XP.xcosAuthor;
   const XM = XP.xcosMarkdown;
   const XRP = XP.xcosReplyParent;
+  const PF = XP.prefilter;
+  const RV = XP.replyReview;
   if (!TM || !ST || !CJ || !DL || !XS || !XV || !SAFE || typeof chrome === 'undefined' || !chrome.storage) return;
 
   const store = XS.createStore(chrome.storage.local);
@@ -65,6 +67,8 @@
   function host() {
     return (root.XP && root.XP.xcosHost) || null;
   }
+
+  const sameHandle = (h) => !!handle && String(h || '').toLowerCase() === handle.toLowerCase();
 
   function requestScan() {
     const h = host();
@@ -234,6 +238,7 @@
       }
     }
     requestScan();
+    refreshRadar();
     if (panel && panel.tweetId) renderPanel();
   }
 
@@ -399,23 +404,80 @@
     }
   }
 
+  /* ---------- 参与筛选（docs/ARCHITECTURE.md §7.17） ---------- */
+
+  /** 当前账号打开了「参与筛选」时返回它在 main.js 里的数据；没打开、还没读到或正在切换账号时为 null，一切照旧 */
+  function engageAcct() {
+    const h = host();
+    try {
+      return (h && typeof h.getEngageAccount === 'function' && h.getEngageAccount(handle)) || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  let twins = { handled: null, at: 0, posts: [], seen: new Map() };
+
+  /** 与处理过的哪一条是同一篇稿：只用本机已有的候选与本页收到的资料，说不准的不算 */
+  function handledTwinFor(facts, acct, hash) {
+    if (!acct || !data || !PF) return null;
+    const at = (acct.radar && acct.radar.updatedAt) || 0;
+    if (twins.handled !== data.handled || twins.at !== at) {
+      twins = { handled: data.handled, at, posts: PF.handledPosts(acct, data.handled, (id) => factsCache.get(id)), seen: new Map() };
+    }
+    if (!twins.posts.length) return null;
+    const key = `${facts.id}|${hash}`;
+    if (!twins.seen.has(key)) {
+      const t = R.radarTweets(acct).find((x) => String(x.id) === facts.id) || PF.comparable(facts);
+      twins.seen.set(key, t ? PF.twinOf(twins.posts, facts.id, PF.docOf(t)) : null);
+    }
+    return twins.seen.get(key);
+  }
+
+  /** 回复这条会由哪一级模型审核（reply-review.js）：只用本页已收到的粉丝数。没打开「参与筛选」时为 null */
+  function reviewFor(facts) {
+    if (!RV || !facts || !engageAcct()) return null;
+    const withFans = (f) => {
+      const a = f.authorFollowers == null ? authorFor(f) : null;
+      return { authorHandle: f.authorHandle, authorFollowers: a ? a.followers : f.authorFollowers, isReply: f.isReply };
+    };
+    const top = facts.isReply && facts.conversationId ? factsCache.get(facts.conversationId) : null;
+    return RV.reviewOf(withFans(facts), top ? withFans(top) : null, handle);
+  }
+
+  /** 处理状态或数据变了：「热点」的已处理列表跟着更新 */
+  function refreshRadar() {
+    const h = host();
+    if (engageAcct() && typeof h.refreshPanel === 'function') h.refreshPanel();
+  }
+
   /* ---------- 评估状态 ---------- */
 
-  function screenFor(facts, now) {
-    const handled = data ? DL.isHandled(data, facts.id) : null;
+  /** beforeChoice：当作还没处理过，记录选择时用来取用户当时看到的建议 */
+  function screenFor(facts, now, beforeChoice) {
+    const handled = data && !beforeChoice ? DL.isHandled(data, facts.id) : null;
     const hsh = TM.hashText(facts.text || '');
     const owner = textHashOwner.get(hsh);
+    const acct = engageAcct();
     return CJ.localScreen(facts, strategy, {
       now,
       handled,
       duplicateOf: owner && owner !== facts.id ? owner : null,
+      engage: Boolean(acct),
+      handledTwin: handledTwinFor(facts, acct, hsh),
     });
   }
 
   function evaluationFor(facts, screen) {
     if (!data || !strategy) return null;
-    const key = CJ.cacheKeyFor(handle, strategy, facts.id, screen.textHash);
-    return DL.getEvaluation(data, key);
+    const key = CJ.cacheKeyFor(handle, strategy, facts.id, screen.textHash, screen.engage);
+    return CJ.refreshEvaluation(DL.getEvaluation(data, key), { strategy, screen });
+  }
+
+  /** 打开「参与筛选」之前的评估：没有按新的要求检查过，只提示重新评估，不当作现在的建议 */
+  function outdatedFor(facts, screen) {
+    if (!screen.engage || !data || !strategy) return null;
+    return DL.getEvaluation(data, CJ.cacheKeyFor(handle, strategy, facts.id, screen.textHash));
   }
 
   function stateFor(tweetId) {
@@ -480,7 +542,7 @@
       const mark = markFor(facts.id);
       let model;
       if (!strategy) {
-        model = XV.badgeModel({ configured: false, mark });
+        model = XV.badgeModel({ configured: false, mark, review: reviewFor(facts) });
       } else {
         const screen = screenFor(facts, now);
         const ev = evaluationFor(facts, screen);
@@ -491,6 +553,8 @@
           status: s.status,
           mark,
           handled: data ? DL.isHandled(data, facts.id) : null,
+          outdated: !ev && !!outdatedFor(facts, screen),
+          review: reviewFor(facts),
         });
       }
       let badge = existing;
@@ -656,12 +720,14 @@
       facts,
       screen,
       evaluation: ev,
+      outdated: strategy && !ev ? outdatedFor(facts, screen) : null,
       status: s.status,
       error: s.error,
       ai: aiReadiness(aiStatus),
       sentFields,
       viral,
       mark: markFor(tweetId),
+      review: reviewFor(facts),
       interval,
       author: authorFor(facts),
       selfHandle: handle,
@@ -719,7 +785,7 @@
     const st = strategy;
     const now = Date.now();
     const screen = screenFor(facts, now);
-    const key = CJ.cacheKeyFor(h, st, facts.id, screen.textHash);
+    const key = CJ.cacheKeyFor(h, st, facts.id, screen.textHash, screen.engage);
     if (!force && DL.getEvaluation(data, key)) {
       renderPanel();
       return;
@@ -966,7 +1032,7 @@
     const facts = currentFactsFor(tweetId) || (panel && panel.lastFacts);
     if (!facts || !handle) return;
     const h = handle;
-    const screen = strategy ? screenFor(facts, Date.now()) : null;
+    const screen = strategy ? screenFor(facts, Date.now(), true) : null;
     const ev = screen ? evaluationFor(facts, screen) : null;
     let result = null;
     data = await store.updateData(h, (d) => {
@@ -996,14 +1062,19 @@
       setNotice(tweetId, (result && result.error) || '记录失败', true);
     }
     requestScan();
+    refreshRadar();
     renderPanel();
   }
 
   async function unhandle(tweetId) {
     if (!handle) return;
-    data = await store.updateData(handle, (d) => DL.clearHandled(d, tweetId));
+    const h = handle;
+    const next = await store.updateData(h, (d) => DL.clearHandled(d, tweetId));
+    if (h !== handle) return;
+    data = next;
     setNotice(tweetId, '已撤销「已处理」标记（历史记录仍保留）');
     requestScan();
+    refreshRadar();
     renderPanel();
   }
 
@@ -1246,6 +1317,18 @@
     openOptions: () => sendMessage({ type: 'xcos:open-options' }),
     /* 账号战略里的黑名单作者：热点「智能初筛」沿用 */
     blockedHandles: () => (enabled() && strategy && strategy.blockedHandles) || [],
+    /* 「参与筛选」：该账号处理过的帖子 { <推文 ID>: { choice, at } }；关闭、还没读到或不是当前账号时为 null */
+    handledPosts: (h) => (enabled() && data && sameHandle(h) ? data.handled : null),
+    /* 热点里撤销「已处理」；h 是按钮所属的账号 */
+    unhandle: (id, h) => (enabled() && sameHandle(h) ? unhandle(id) : null),
+    /* 首屏同分时的先后：这条推文现成的、仍然有效的评估建议；没有时为空，不触发评估 */
+    adviceFor: (t) => {
+      if (!enabled() || !strategy || !data || !DL.latestEvaluationForTweet(data, t.id)) return '';
+      const facts = factsCache.get(String(t.id)) || t;
+      const screen = screenFor(facts, Date.now());
+      const ev = screen.engage ? evaluationFor(facts, screen) : null;
+      return ev ? ev.recommendedAction : '';
+    },
     /* 写作输出语言的兜底：没有原推时用当前账号战略的主要语言；X Creator OS 关闭或未配置战略时为空 */
     writingLanguage: () => (enabled() && strategy && strategy.primaryLanguage) || '',
     /* 「专业视角」的默认值，与推文旁的初筛相同（xcos-draft.js expertiseDefault）：src 为写稿面板的原推（自由写作为空）、

@@ -13,6 +13,8 @@
   const TM = () => (isNode ? require('./text-match.js') : root.XP.textMatch);
   const RG = () => (isNode ? require('./reply-guard.js') : root.XP.replyGuard);
   const LN = () => (isNode ? require('./radar-learn.js') : root.XP.radarLearn);
+  const BT = () => (isNode ? require('./bait.js') : root.XP.bait);
+  const RV = () => (isNode ? require('./reply-review.js') : root.XP.replyReview);
 
   const HOUR_MS = 3600000;
 
@@ -36,6 +38,7 @@
     list: { total: 40, core: 24, related: 8, hot: 6, explore: 2 },
     home: { total: 15, core: 9, related: 3, hot: 2, explore: 1 },
     maxText: 3000, // 另存的候选最多保留这么多字
+    maxHandled: 60, // 处理过的另外保留这么多条，不占上面的名额
   };
   const MAX_INTEREST_LEN = 2000;
   const MAX_TOPICS = 40;
@@ -53,7 +56,13 @@
   /** 当前账号的开关与兴趣；缺失或损坏时按关闭、空白处理 */
   function readPrefs(acct) {
     const p = (acct && acct.radarPrefilter) || {};
-    return { enabled: p.enabled === true, core: cleanInterest(p.core), related: cleanInterest(p.related), feed: p.feed === true, fold: p.fold === true };
+    return { enabled: p.enabled === true, core: cleanInterest(p.core), related: cleanInterest(p.related), feed: p.feed === true, fold: p.fold === true, engage: p.engage !== false };
+  }
+
+  /** 「参与筛选」：初筛打开时默认生效，可单独关闭；关闭后筛选与评估都和加入它之前一样 */
+  function engageOn(acct) {
+    const p = readPrefs(acct);
+    return p.enabled && p.engage;
   }
 
   /** 时间线标分：初筛与它自己的开关都打开才算 */
@@ -92,12 +101,18 @@
 
   /* ---------- 规则与相关性 ---------- */
 
-  function contextOf(acct, now, blocked) {
+  /** handled：当前账号处理过的帖子 { <推文 ID>: { choice, at } }；拿不到时为空，就当没有这项资料 */
+  function contextOf(acct, now, blocked, handled) {
     const topics = parseTopics(readPrefs(acct));
+    const engage = engageOn(acct);
+    const done = engage && handled && typeof handled === 'object' ? handled : null;
     const profile = R().extractCreatorProfile(acct.posts);
     const bms = acct.benchmarks && Array.isArray(acct.benchmarks.list) ? acct.benchmarks.list : [];
     return {
       now,
+      engage,
+      handled: done,
+      handledPosts: done ? handledPosts(acct, done) : [],
       self: low(acct.handle),
       day: new Date(now).toISOString().slice(0, 10), // UTC 日期：只用来让探索位每天换一批
       topics,
@@ -206,9 +221,12 @@
       author: ctx.listed.size ? (ctx.listed.has(low(t.authorHandle)) ? author.listed : author.other) : null,
       novelty: null,
     };
-    const penalty = isBait(t.text) ? CONFIG.baitPenalty : 0;
+    // cutBait：正文另存时截短过，诱导的话可能在截掉的部分里
+    const bait = ctx.engage ? BT().detect(t.text) || (t.cutBait ? { kind: t.cutBait, detail: '' } : null) : null;
+    const basePenalty = isBait(t.text) ? CONFIG.baitPenalty : 0; // 「参与筛选」关闭时的罚分
+    const penalty = !ctx.engage ? basePenalty : bait ? CONFIG.baitPenalty : 0;
     const learn = LN().adjust(ctx.learn, t);
-    return { id: String(t.id), tweet: t, rel, age, fresh, heat, parts, penalty, learn, group: groupOf(rel, ctx), score: totalOf(parts, penalty - learn.points) };
+    return { id: String(t.id), tweet: t, rel, age, fresh, heat, parts, bait, twin: null, basePenalty, penalty, learn, group: groupOf(rel, ctx), score: totalOf(parts, penalty - learn.points) };
   }
 
   /** 分数高的在前；平手时较早发布的在前，再按 ID */
@@ -343,16 +361,34 @@
     return d > CONFIG.dedupe.dup && d <= CONFIG.dedupe.similar ? 'similar' : '';
   }
 
+  /**
+   * 处理过、而且正文还在手上的帖子，用来认同一篇稿；只看账号现有的候选，factsOf 可补上本页收到的资料。
+   * 页面资料没有外链清单，带外链的说不准是不是同一篇，不用。
+   */
+  function handledPosts(acct, handled, factsOf) {
+    const byId = new Map(R().radarTweets(acct).map((t) => [String(t.id), t]));
+    return Object.keys(handled).flatMap((id) => {
+      const t = byId.get(id) || comparable(factsOf && factsOf(id));
+      return t ? [{ id, choice: handled[id].choice, url: t.url, authorHandle: t.authorHandle, doc: docOf(t) }] : [];
+    });
+  }
+
+  const comparable = (facts) => (facts && facts.source === 'graphql' && !facts.hasLink ? facts : null);
+
+  /** 与处理过的哪一条是同一篇稿；自己不算，说不准的不算 */
+  const twinOf = (posts, id, doc) => posts.find((p) => p.id !== id && relate(p.doc, doc) === 'same') || null;
+
   /** entries 已按分数排好。逐条只和各组代表比，不沿着相似关系传递；返回代表，折叠的放在 similar 里 */
   function dedupe(entries) {
     const reps = [];
     for (const e of entries) {
-      e.doc = docOf(e.tweet);
+      e.doc = e.doc || docOf(e.tweet);
       e.similar = [];
       const links = reps.map((r) => relate(r.doc, e.doc));
       const same = links.indexOf('same');
       if (same >= 0) {
         reps[same].similar.push(e);
+        reps[same].twin = reps[same].twin || e.twin;
         continue;
       }
       links.forEach((kind, i) => {
@@ -409,10 +445,15 @@
   /* ---------- 名额 ---------- */
 
   const isLow = (e) => e.score === null || tierOf(e.score) === 'D';
+  /** 索取互动的、同稿处理过的：先让给别的候选，不够时才候补 */
+  const isBackup = (e) => Boolean(e.bait || e.twin);
+
+  /** 显示的次序：低分的在最后；同样不低时，候补的在后面。没有候补时就是按分数排 */
+  const byRank = (a, b) => isLow(a) - isLow(b) || isBackup(a) - isBackup(b) || byScore(a, b);
 
   /**
    * 从 pool（已按初筛分排好）里按类别取到 quota.total 条，不够的按初筛分补；chosen 是已经选走的，算进名额。
-   * 低分的只能进探索位，或在 allowLow 时用来补足。
+   * 低分的只能进探索位，或在 allowLow 时用来补足。候补的等其他候选（包括跨类别补位）都取完，再按同样的规则取。
    */
   function pick(pool, quota, ctx, chosen, allowLow) {
     const used = new Set(chosen);
@@ -427,50 +468,69 @@
         room--;
       }
     };
-    const left = (slot) => quota[slot] - chosen.filter((e) => e.slot === slot).length;
-    const good = pool.filter((e) => !isLow(e));
-    const other = pool.filter((e) => e.group === 'other');
-    for (const g of ['core', 'related']) take(g, good.filter((e) => e.group === g), left(g));
-    take('hot', other.filter((e) => !isLow(e)).sort((a, b) => b.heat.score - a.heat.score || byScore(a, b)), left('hot'));
+    const left = (slot) => quota[slot] - chosen.concat(out).filter((e) => e.slot === slot).length;
     // 探索位：按账号、日期与帖子 ID 的哈希取，同一天里重绘不会换
     const key = (e) => TM().hashText(`${ctx.self}|${ctx.day}|${e.id}`);
-    take('explore', other.map((e) => [key(e), e]).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map((x) => x[1]), left('explore'));
-    take('', good, quota.total);
-    if (allowLow) take('', pool, quota.total);
+    const rounds = [pool.filter((e) => !isBackup(e)), pool.filter(isBackup)];
+    for (const list of rounds) {
+      const good = list.filter((e) => !isLow(e));
+      const other = list.filter((e) => e.group === 'other');
+      for (const g of ['core', 'related']) take(g, good.filter((e) => e.group === g), left(g));
+      take('hot', other.filter((e) => !isLow(e)).sort((a, b) => b.heat.score - a.heat.score || byScore(a, b)), left('hot'));
+      take('explore', other.map((e) => [key(e), e]).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map((x) => x[1]), left('explore'));
+      take('', good, quota.total);
+    }
+    if (allowLow) for (const list of rounds) take('', list, quota.total);
     return out;
   }
 
-  /** 合格的推文按初筛分排好，最多留 compare.total 条去比较；各类别都留了名额 */
-  function shortlist(tweets, ctx) {
-    const list = tweets.map((t) => evaluate(t, ctx)).filter(Boolean).sort(byScore);
+  /** 处理过的不参选；点过 ✕ 的照旧归「不要」 */
+  const isDone = (id, ctx) => Boolean(ctx.handled && ctx.handled[id]) && !((ctx.learn.votes[id] || {}).v < 0);
+
+  /** 合格的推文按初筛分排好，最多留 compare.total 条去比较；各类别都留了名额。处理过的不占名额 */
+  function shortlist(tweets, ctx, findTwins) {
+    const list = tweets.filter((t) => !isDone(String(t.id), ctx)).map((t) => evaluate(t, ctx)).filter(Boolean).sort(byScore);
+    if (findTwins && ctx.handledPosts.length) {
+      for (const e of list) {
+        e.doc = docOf(e.tweet);
+        e.twin = twinOf(ctx.handledPosts, e.id, e.doc);
+      }
+    }
     return list.length <= CONFIG.compare.total ? list : pick(list, CONFIG.compare, ctx, [], true).sort(byScore);
   }
 
   /* ---------- 采集时：只存原榜没收的候选 ---------- */
 
-  function compactText(t) {
+  /** bait 是用全文判断出的诱导：截短后可能看不出来，另外记下 */
+  function compactText(t, bait) {
     const text = String(t.text || '');
     if (text.length <= CONFIG.maxText) return { text, cut: t.cut || '' };
-    return { text: text.slice(0, CONFIG.maxText), cut: TM().hashText(text) };
+    return Object.assign({ text: text.slice(0, CONFIG.maxText), cut: TM().hashText(text) }, bait ? { cutBait: bait.kind } : {});
   }
 
   /**
    * 在 mergeRadar 之后调用：acct.radar 是新的原榜，prevRadar 是合并前的。关闭时不收新的，只清掉过期的。
-   * 不改动 incoming（对标与候选发现还要用）。
+   * 不改动 incoming（对标与候选发现还要用）。handled 见 contextOf：处理过的另外保留，不占参选的名额。
    */
-  function updateExtra(acct, prevRadar, incoming, now) {
+  function updateExtra(acct, prevRadar, incoming, now, handled) {
     const byId = new Map(R().radarTweets({ radar: prevRadar }).reverse().map((t) => [String(t.id), t]));
     let extra;
     if (readPrefs(acct).enabled) {
       for (const raw of Array.isArray(incoming) ? incoming : []) {
         if (!raw || !raw.id) continue;
         const id = String(raw.id);
-        byId.set(id, Object.assign(R().mergeSeen(byId.get(id), raw, now), { id, cut: '' }));
+        const t = Object.assign(R().mergeSeen(byId.get(id), raw, now), { id, cut: '' });
+        delete t.cutBait; // 又收到全文，重新判断
+        byId.set(id, t);
       }
       const listed = new Set(acct.radar.items.map((t) => String(t.id)));
-      extra = shortlist([...byId.values()], contextOf(acct, now)).filter((e) => !listed.has(e.id)).map((e) => (
+      const ctx = contextOf(acct, now, null, handled);
+      const all = [...byId.values()];
+      const done = all.filter((t) => isDone(String(t.id), ctx) && !listed.has(String(t.id)))
+        .sort((a, b) => ctx.handled[b.id].at - ctx.handled[a.id].at).slice(0, CONFIG.maxHandled).map((t) => evaluate(t, ctx)).filter(Boolean);
+      extra = shortlist(all, ctx).filter((e) => !listed.has(e.id)).concat(done).map((e) => (
         // 与原榜条目同样的字段，借势写等按 ID 找来源的地方可以直接用
-        Object.assign({}, e.tweet, compactText(e.tweet), { translatedText: String(e.tweet.translatedText || '').slice(0, CONFIG.maxText) }, e.heat, e.rel.history)
+        Object.assign({}, e.tweet, compactText(e.tweet, e.bait), { translatedText: String(e.tweet.translatedText || '').slice(0, CONFIG.maxText) }, e.heat, e.rel.history)
       ));
     } else {
       extra = ((prevRadar && prevRadar.extra) || []).filter((t) => t && now - t.createdAt <= R().RADAR_WINDOW_MS);
@@ -484,6 +544,8 @@
   /** 最多两条能由数据核对的理由，文字由界面按语言写 */
   function reasonsOf(e, ctx) {
     const out = [];
+    if (e.bait) out.push({ kind: 'bait', bait: e.bait.kind, detail: e.bait.detail, points: e.penalty });
+    if (e.twin) out.push({ kind: 'twin', url: e.twin.url, author: e.twin.authorHandle });
     const topics = e.rel.core.concat(e.rel.related);
     if (topics.length) out.push({ kind: 'topic', names: topics.slice(0, 3) });
     if (e.fresh) out.push({ kind: 'fresh', minutes: Math.max(1, Math.round(e.age / 60000)) });
@@ -499,7 +561,12 @@
       prefilterScore: e.score,
       tier: tierOf(e.score),
       parts: e.parts,
+      // 时间线折叠只看这个等级：「参与筛选」多扣的分不会让帖子被折叠
+      foldTier: tierOf(totalOf(e.parts, Math.min(e.penalty, e.basePenalty) - e.learn.points)),
       penalty: e.penalty,
+      bait: e.bait,
+      twin: e.twin && { id: e.twin.id, url: e.twin.url, authorHandle: e.twin.authorHandle },
+      backup: isBackup(e),
       group: e.group,
       slot: e.slot || '',
       near: e.near || '',
@@ -507,6 +574,7 @@
       vote: (ctx.learn.votes[e.id] || { v: 0 }).v,
       rejectedBy: e.rejectedBy || [],
       reasons: reasonsOf(e, ctx),
+      review: ctx.engage ? RV().reviewOf(e.tweet, null, ctx.self) : null, // 只供显示，不参与排序；名单里都是原帖，没有楼主
       similar: e.similar.map((s) => s.tweet),
     });
   }
@@ -518,34 +586,61 @@
     e.parts.novelty = CONFIG.novelty.unique;
     e.score = totalOf(e.parts, e.penalty - e.learn.points);
     e.similar = [];
+    if (ctx.handledPosts.length) e.twin = twinOf(ctx.handledPosts, e.id, docOf(t));
     return cardOf(e, ctx);
+  }
+
+  /**
+   * 首屏里同一类别、同一等级、显示的分数也相同的几条：已有评估建议「优先回复」的排到前面。
+   * adviceOf(卡片) 只读现成的评估，没有的返回空；没评估过的留在原位，不为了排序去评估。
+   */
+  function preferReply(cards, adviceOf) {
+    if (!adviceOf) return cards;
+    const groups = new Map();
+    cards.forEach((c, i) => {
+      const action = c.prefilterScore === null ? '' : adviceOf(c);
+      if (!action) return;
+      const key = [c.slot, c.tier, c.backup, Math.round(c.prefilterScore)].join('|');
+      groups.set(key, (groups.get(key) || []).concat({ i, c, first: action === 'PRIORITY_REPLY' }));
+    });
+    const out = cards.slice();
+    for (const g of groups.values()) {
+      const order = g.filter((x) => x.first).concat(g.filter((x) => !x.first));
+      g.forEach((x, k) => { out[x.i] = order[k].c; });
+    }
+    return out;
   }
 
   /**
    * 智能初筛的名单。关闭时返回 null。
    * home 首屏、more 其余入选的、low 低分折叠的（探索位的低分留在原处）；ranked 是去重后的全部，供「高匹配 / 高流速」筛选；
-   * rejected 是标过「不要」、已移出名单的。
+   * rejected 是标过「不要」、已移出名单的；handled 是处理过、不再参选的，新的在前。
+   * opts：{ blocked, handled, adviceOf }，后两个只在「参与筛选」打开时起作用，见 contextOf 与 preferReply。
    */
   function buildView(acct, now, opts) {
     if (!acct || !readPrefs(acct).enabled) return null;
-    const ctx = contextOf(acct, now, opts && opts.blocked);
+    const { blocked, handled, adviceOf } = opts || {};
+    const ctx = contextOf(acct, now, blocked, handled);
     const byId = new Map(R().radarTweets(acct).reverse().map((t) => [String(t.id), t]));
-    const compared = shortlist([...byId.values()], ctx);
+    const compared = shortlist([...byId.values()], ctx, true);
+    const done = [...byId.keys()].filter((id) => isDone(id, ctx)).map((id) => evaluate(byId.get(id), ctx)).filter(Boolean)
+      .sort((a, b) => ctx.handled[b.id].at - ctx.handled[a.id].at);
     const groups = dedupe(compared);
     const { kept: reps, rejected } = splitRejected(groups, ctx.learn.votes);
     for (const e of reps) e.slot = '';
     const home = pick(reps, CONFIG.home, ctx, []);
     const rest = pick(reps, CONFIG.list, ctx, home, true);
     const folded = (e) => isLow(e) && e.slot !== 'explore';
-    const cards = (list) => list.sort(byScore).map((e) => cardOf(e, ctx));
+    const cards = (list) => list.sort(byRank).map((e) => cardOf(e, ctx));
     return {
       hasInterest: ctx.topics.length > 0 || ctx.hasHistory,
-      home: cards(home),
+      home: preferReply(cards(home), ctx.engage && adviceOf),
       more: cards(rest.filter((e) => !folded(e))),
       low: cards(rest.filter(folded)),
       ranked: cards(reps),
       rejected: cards(rejected),
-      learn: { good: ctx.learn.good, bad: ctx.learn.bad, active: ctx.learn.active, minTotal: LN().CONFIG.minTotal, minEach: LN().CONFIG.minEach },
+      handled: done.map((e) => Object.assign(cardOf(Object.assign(e, { similar: [] }), ctx), { choice: ctx.handled[e.id].choice })),
+      learn: { good: ctx.learn.good, bad: ctx.learn.bad, active: ctx.learn.active, minTotal: LN().CONFIG.minTotal, minEach: LN().CONFIG.minEach, votes: LN().listOf(ctx.learn.votes) },
       stats: { compared: compared.length, folded: reps.reduce((n, e) => n + e.similar.length, 0), selected: home.length + rest.length },
     };
   }
@@ -558,7 +653,7 @@
   }
 
   const api = {
-    CONFIG, readPrefs, savePrefs, feedOn, foldOn, rate, isRejected, parseTopics, contextOf, evaluate, totalOf, tierOf, isBait, normalizeText, simhash, hamming, docOf, relate, dedupe, vote, updateExtra, buildView, filterView,
+    CONFIG, readPrefs, savePrefs, engageOn, feedOn, foldOn, handledPosts, twinOf, comparable, rate, isRejected, parseTopics, contextOf, evaluate, totalOf, tierOf, isBait, normalizeText, simhash, hamming, docOf, relate, dedupe, vote, updateExtra, buildView, filterView,
   };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { prefilter: api });

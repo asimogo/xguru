@@ -76,6 +76,15 @@
     acct.radarFeedback = clean(fb);
   }
 
+  /** 反馈清单：新的在前，不含已撤销的。作者与词都来自记录本身，没有正文 */
+  function listOf(votes) {
+    return Object.entries(votes).filter(([, x]) => x.v).map(([id, { v, at, w }]) => {
+      const words = String(w || '').split(' ').filter(Boolean);
+      const author = /^@\w+$/.test(words[0] || '') ? words.shift().slice(1) : '';
+      return { id, v, at, author, words, url: `https://x.com/${author || 'i/web'}/status/${id}` };
+    }).sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1));
+  }
+
   function reset(acct, now) {
     acct.radarFeedback = { resetAt: now, votes: {} };
   }
@@ -129,7 +138,7 @@
     return { points, words: hits.filter(([, x]) => x * points > 0).slice(0, 3).map(([w]) => w) };
   }
 
-  const api = { CONFIG, wordsOf, vote, undo, reset, merge, modelOf, adjust };
+  const api = { CONFIG, wordsOf, vote, undo, reset, listOf, merge, modelOf, adjust };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { radarLearn: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

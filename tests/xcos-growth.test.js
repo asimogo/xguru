@@ -792,12 +792,13 @@ test('「近期我的爆款」：功能开启时每行有「续写」（与链�
     assert.match(on, /data-act="seq-home"/);
     const headOf = (html) => (html.match(/<div class="tophead">[\s\S]*?<\/div>\s*<div class="tophead small">[\s\S]*?<\/div>/) || [''])[0];
     assert.ok(headOf(on), '找到标题行');
-    assert.equal(headOf(on), headOf(off), '标题行与关闭时完全相同（入口在列表下方）');
+    // 「回复」标签只在 X Creator OS 开启时有（xcos-top-reply.test.js），其余与关闭时完全相同
+    assert.equal(headOf(on).replace(/<button class="seg" data-act="tab" data-v="reply">[\s\S]*?<\/button>/, ''), headOf(off), '续篇的入口在列表下方，不挤占标题行');
     assert.ok(!/<a class="post[^>]*>(?:(?!<\/a>)[\s\S])*seq-open/.test(on), '按钮不在链接里');
     // 关闭本功能：与原来相同
     globalThis.XP.safety.getConfig = () => Safety.normalizeConfig({ growth: { enabled: false } });
     // 总开关打开时，标题栏的 Pro 入口换成云端同步（xcos-sync），与本功能无关，比较时不算
-    const rest = (html) => html.replace(/<button type="button" class="pro-head-btn[\s\S]*?<\/button>/, '');
+    const rest = (html) => html.replace(/<button type="button" class="pro-head-btn[\s\S]*?<\/button>|<button class="seg" data-act="tab" data-v="reply">[\s\S]*?<\/button>/g, '');
     assert.equal(rest(view.render(view.buildModel(acct, settings, now), { collapsed: false })), rest(off));
     // 排行与数值不受影响
     assert.deepEqual(view.buildModel(acct, settings, now).top.map((p) => [p.id, p.impressions]), m.top.map((p) => [p.id, p.impressions]));
@@ -820,7 +821,7 @@ test('接线：manifest 加载顺序、main.js 挂钩、后台消息、设置页
   assert.match(main, /sequelCall\('onHandle', h\)/);
   assert.match(main, /act\.startsWith\('seq-'\)/);
   assert.match(main, /activeEl\.classList\.contains\('cp-seq-inp'\)/);
-  assert.match(main, /fillComposerText\(text, \{ autoPublish: false \}\)/, '续写只填入，不自动发布');
+  assert.match(main, /fillComposerText\(text, Object\.assign\(\{ autoPublish: false \}, xcosFillOpts\(\)\)\)/, '续写只填入，不自动发布');
   const bg = read('src', 'background.js');
   assert.match(bg, /msg\.type === 'xcos:growth-op'/);
   assert.match(bg, /importScripts\('core\/growth\.js'\)/);

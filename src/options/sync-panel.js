@@ -13,7 +13,7 @@
 
   /** ui：options.js 的 DOM 工具与刷新函数 */
   function create(ui) {
-    const { h, field, toggle, setStatus, sendMessage, fmtTime, render } = ui;
+    const { h, field, toggle, setStatus, sendMessage, fmtTime, render, download, stamp } = ui;
     const st = { conn: null, busy: '', code: '', name: '', ask: null, made: null, message: null, history: null };
     const op = (name, more) => sendMessage(Object.assign({ type: 'xcos:sync', op: name }, more));
 
@@ -47,6 +47,13 @@
       } catch (e) {
         setStatus('复制失败，请手动选中复制', true);
       }
+    }
+
+    /** 只存成这台电脑上的一个文本文件，不发到任何地方。Chrome 可能先问存到哪里，所以请用户自己确认一下 */
+    function saveCode(code, url) {
+      const file = X.codeFile(code, url, stamp());
+      download(file.name, file.text, 'text/plain;charset=utf-8');
+      setStatus(`正在下载「${file.name}」，请确认已存好，不要发给别人`);
     }
 
     /* ---------- 连接 ---------- */
@@ -102,7 +109,7 @@
         h('h2', { text: '云端同步' }),
         h('p', { class: 'hint', text: `把${WHAT}同步到你自己的服务器。换电脑或重装插件后，填一次连接码就全部回来。数据仍以本机为准：服务器关机或断网时照常使用，恢复后自动补送。` }),
         h('div', { class: 'grid' }, [
-          field('连接码', code, { hint: '在第一台电脑上生成，保存在你的密码管理器里' }),
+          field('连接码', code, { hint: '在第一台电脑上生成，保存在你的密码管理器，或下载的「XGuru-连接码」文件里' }),
           field('这台电脑的名称', name, { hint: '显示在历史版本里，用来分辨是哪台电脑改的' }),
         ]),
         st.ask ? askBlock() : h('div', { class: 'btns' }, [h('button', { type: 'button', class: 'btn pri', text: st.busy || '连接', disabled: Boolean(st.busy), onclick: () => onConnect() })]),
@@ -149,10 +156,11 @@
           ]),
           h('div', { class: 'btns' }, [
             h('button', { type: 'button', class: 'btn pri', text: '复制连接码', onclick: () => copy(st.made.code, '已复制连接码') }),
+            h('button', { type: 'button', class: 'btn', text: '下载连接码', title: '存成一个文本文件', onclick: () => saveCode(st.made.code, st.made.url) }),
             h('button', { type: 'button', class: 'btn', text: '复制 .env 那一行', onclick: () => copy(line, '已复制') }),
             h('button', { type: 'button', class: 'btn', text: '填到上面的连接码', onclick: () => { st.code = st.made.code; render(); } }),
           ]),
-          h('p', { class: 'hint', text: '离开本页后不再显示。服务启动后，在上面点「连接」。' }),
+          h('p', { class: 'hint', text: '离开本页后不再显示，先下载或复制存好。服务启动后，在上面点「连接」。' }),
         ]) : null,
       ]);
     }
@@ -160,7 +168,7 @@
     /* ---------- 已连接 ---------- */
 
     function onDisconnect() {
-      if (!window.confirm('断开这台电脑？\n\n本机和云端的数据都保留，只是不再同步。之后要再连接，需要连接码：还没有保存的话，先点「复制连接码」。')) {
+      if (!window.confirm('断开这台电脑？\n\n本机和云端的数据都保留，只是不再同步。之后要再连接，需要连接码：还没有保存的话，先点「下载连接码」或「复制连接码」。')) {
         render();
         return;
       }
@@ -207,6 +215,11 @@
           h('button', { type: 'button', class: 'btn', text: '复制连接码', title: '在另一台电脑上填写', onclick: async () => {
             const res = await op('code');
             if (res.ok) copy(res.code, '已复制连接码。它等于数据的钥匙，不要发给别人');
+          } }),
+          h('button', { type: 'button', class: 'btn', text: '下载连接码', title: '存成一个文本文件，重装或换电脑时用', onclick: async () => {
+            const res = await op('code');
+            if (res.ok) saveCode(res.code, st.conn.url);
+            else setStatus(res.error, true);
           } }),
           h('button', { type: 'button', class: 'btn danger', text: '断开', disabled: Boolean(st.busy), onclick: onDisconnect }),
         ]),

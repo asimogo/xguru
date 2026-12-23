@@ -11,8 +11,10 @@
   const B = (root.XP && root.XP.benchmarks) || (typeof require === 'function' ? require('../core/benchmarks.js') : null);
   const C = (root.XP && root.XP.copilot) || (typeof require === 'function' ? require('../core/copilot.js') : null);
   const PF = (root.XP && root.XP.prefilter) || (typeof require === 'function' ? require('../core/prefilter.js') : null);
+  const RV = (root.XP && root.XP.replyReview) || (typeof require === 'function' ? require('../core/reply-review.js') : null);
   const RG = (root.XP && root.XP.replyGuard) || (typeof require === 'function' ? require('../core/reply-guard.js') : null);
   const AB = (root.XP && root.XP.aiBrain) || (typeof require === 'function' ? require('../core/ai-brain.js') : null);
+  const PP = (root.XP && root.XP.pagePosts) || (typeof require === 'function' ? require('../core/page-posts.js') : null);
   const TZ = (root.XP && root.XP.tz) || (typeof require === 'function' ? require('../core/tz.js') : null);
 
   /*
@@ -268,26 +270,34 @@
     m.allPosts = posts; // X Creator OS 续写与回看：选帖、确认与回看用（growth-view.js）
     m.hasPosts = posts.length > 0;
     m.hasContentSynced = m.hasPosts || !!(acct.updated && acct.updated.content > 0);
-    const tp = E.topPosts(posts, { kind: settings.tab, rangeDays: settings.range, sortBy: settings.sortBy, now, limit: 5 });
+    m.topKind = settings.tab === 'reply' && !xcosUiOn() ? 'post' : settings.tab; // 「回复」标签只在 X Creator OS 开启时有
+    // X Creator OS：「内容」页缺的推文用页面上的公开浏览量补；它没有完整的互动数据，不参加互动率排序
+    const byViews = settings.sortBy !== 'engagementRate';
+    const board = xcosUiOn() ? PP.board(acct) : posts;
+    const topOpts = { kind: m.topKind, rangeDays: settings.range, sortBy: settings.sortBy, now, limit: 5 };
+    const tp = E.topPosts(byViews ? board : posts, topOpts);
+    m.topUnrated = byViews ? 0 : E.topPosts(board, topOpts).pool.filter((p) => p.page).length;
     m.poolCount = tp.pool.length;
     m.top = tp.top.map((p) => ({
       id: p.id,
       kind: p.kind,
       url: `https://x.com/${encodeURIComponent(acct.handle)}/status/${p.id}`,
-      text: [...p.text].slice(0, 40).join('') + ([...p.text].length > 40 ? '…' : ''),
-      fullText: p.text,
+      text: [...E.ownText(p)].slice(0, 40).join('') + ([...E.ownText(p)].length > 40 ? '…' : ''),
+      fullText: E.ownText(p),
       title: p.title || '',
       impressions: p.impressions,
-      rate: E.rate(p),
+      page: Boolean(p.page),
+      rate: p.page ? null : E.rate(p),
       likes: p.likes,
       bookmarks: p.bookmarks,
       media: p.media,
       createdAt: p.createdAt,
+      seenAt: p.seenAt || 0,
     }));
-    m.insights = E.insights(tp.top, tp.pool, posts, settings.range, now, LANG, tz);
+    m.insights = E.insights(tp.top, tp.pool, byViews ? board : posts, settings.range, now, LANG, tz);
     m.topFormulaKey = C && typeof C.topFormulaSliceKey === 'function'
-      ? C.topFormulaSliceKey({ kind: settings.tab, rangeDays: settings.range, sortBy: settings.sortBy, lang: LANG })
-      : `${settings.tab || 'post'}:${Number(settings.range) === 7 ? 7 : 30}:${settings.sortBy || 'impressions'}:${LANG}`;
+      ? C.topFormulaSliceKey({ kind: m.topKind, rangeDays: settings.range, sortBy: settings.sortBy, lang: LANG })
+      : `${m.topKind || 'post'}:${Number(settings.range) === 7 ? 7 : 30}:${settings.sortBy || 'impressions'}:${LANG}`;
     m.topFormulaSig = C && typeof C.topPostsSignature === 'function'
       ? C.topPostsSignature(tp.top)
       : tp.top.slice(0, 5).map((p) => String((p && p.id) || '')).filter(Boolean).join(',');
@@ -387,7 +397,11 @@
     m.radarPrefs = PF ? PF.readPrefs(acct) : { enabled: false, core: '', related: '' };
     const xcos = root.XP && root.XP.creatorOs;
     m.radar.smart = PF && settings.panelTab === 'radar'
-      ? PF.buildView(acct, now, { blocked: xcos && xcos.blockedHandles ? xcos.blockedHandles() : [] })
+      ? PF.buildView(acct, now, {
+        blocked: xcos && xcos.blockedHandles ? xcos.blockedHandles() : [],
+        handled: xcos && xcos.handledPosts ? xcos.handledPosts(acct.handle) : null,
+        adviceOf: xcos && xcos.adviceFor,
+      })
       : null;
     m.benchmarks = acct.benchmarks && typeof acct.benchmarks === 'object'
       ? {
@@ -523,6 +537,13 @@
       ${stats.length ? `<div class="mini-row">${stats.join('')}</div>` : `<div class="mini-sub">${L('点击展开查看收益与爆款', 'Click to see earnings and top posts')}</div>`}
       ${bar}${hot}
     </div>`;
+  }
+
+  /** 别的标签页切换了账号，这个页面还停在旧账号：写明自动同步已停，请用户刷新 */
+  function renderLoginSwitched(m, ui) {
+    if (!ui.loginSwitched) return '';
+    return `
+      <div class="cp-stale login-other" role="status"><span>${esc(L(`登录账号已更换，请刷新页面。这里还是 @${m.handle}，自动同步已停。`, `You switched accounts. Reload the page: it still shows @${m.handle}, and auto sync is paused.`))}</span><button type="button" class="cp-mute-act" data-act="xcos-page-reload">${L('刷新页面', 'Reload')}</button></div>`;
   }
 
   /** 底栏：左侧一眼看同步状态（悬停看明细），右侧是可点的快捷按钮 */
@@ -920,15 +941,45 @@
     return out.join('');
   }
 
+  /**
+   * X Creator OS：榜单的数字截至几点。X 每次只返回一部分帖子，这次没返回的停在更早，在标题下写明条数，并在那一行标出时间。
+   * 相差 10 分钟以内的算同一次（内容页往下翻会分几次取）。
+   */
+  function topStale(m, p) {
+    return PP.isStale(p, m.updated && m.updated.content);
+  }
+  function renderTopAsOf(m) {
+    const at = Number(m.updated && m.updated.content) || 0;
+    if (!at || !xcosUiOn()) return '';
+    const old = m.top.filter((p) => topStale(m, p)).length;
+    const when = fmtTimeHM(at, m.now, m.tz);
+    return `<div class="top-asof">${esc(L(`数据截至 ${when}${old ? `，其中 ${old} 条更早` : ''}`, `Data as of ${when}${old ? `; ${old} older` : ''}`))}</div>${renderTopGap(m)}`;
+  }
+
+  /** X「内容」页常缺最近一天的推文：写明怎么补，以及补上的数字是什么 */
+  function renderTopGap(m) {
+    const page = m.top.filter((p) => p.page).length;
+    const mine = `<a href="https://x.com/${encodeURIComponent(m.handle)}${m.topKind === 'reply' ? '/with_replies' : ''}">${L('自己的主页', 'your profile')}</a>`;
+    const how = L(`最近一天的可能不全，打开一次${mine}可补上`, `The last day may be incomplete; open ${mine} once to fill it in`);
+    const note = page
+      ? L(`；${page} 条是公开浏览量，没有互动率`, `; ${page} show public views, without an engagement rate`)
+      : m.topUnrated ? L(`；${m.topUnrated} 条只有公开浏览量，不参加这个排序`, `; ${m.topUnrated} with public views only are left out here`) : '';
+    return `<div class="top-asof top-gap">${how}${note}</div>`;
+  }
+
   function renderTop(m, ui) {
     const s = m.settings;
+    const xcos = xcosUiOn();
+    const kind = m.topKind;
     const TAB_ICONS = {
       // 短帖：对话气泡
       post: '<svg class="tab-ic" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/><path d="M5 6.2h6M5 8.2h3.5"/></svg>',
       // 文章：带折角的文档
       article: '<svg class="tab-ic" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 1.8h5.5l3 3v9.4H4z"/><path d="M9.5 1.8v3h3M6 8h4.5M6 10.5h4.5"/></svg>',
+      // 回复：向左的回复箭头
+      reply: '<svg class="tab-ic" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3.5l-4 4 4 4"/><path d="M2.5 7.5h6a5 5 0 0 1 5 5"/></svg>',
     };
-    const tab = (k, label) => `<button class="seg${s.tab === k ? ' on' : ''}" data-act="tab" data-v="${k}">${TAB_ICONS[k] || ''}${label}</button>`;
+    const tab = (k, label) => `<button class="seg${kind === k ? ' on' : ''}" data-act="tab" data-v="${k}">${TAB_ICONS[k] || ''}${label}</button>`;
     const rng = (k) => `<button class="seg${s.range === k ? ' on' : ''}" data-act="range" data-v="${k}">${L(`近 ${k} 天`, `${k} days`)}</button>`;
     const srt = (k, label) => `<button class="seg${s.sortBy === k ? ' on' : ''}" data-act="sort" data-v="${k}">${label}</button>`;
     // X Creator OS 续写与回看：每行的「续写」与列表下方的「续篇」入口（功能关闭或配置未读到时不显示，原样输出）
@@ -936,8 +987,8 @@
     const seqOn = Boolean(GV && typeof GV.enabled === 'function' && GV.enabled());
     const seqH = { L, esc, lang: LANG };
     const seqFoot = seqOn ? GV.topHomeLink(seqH) : '';
-    const head = `<div class="tophead"><span class="title">${L('近期我的爆款', 'My top posts')}</span><span class="segs">${tab('post', L('短帖', 'Posts'))}${tab('article', L('文章', 'Articles'))}</span></div>
-      <div class="tophead small"><span class="segs">${rng(7)}${rng(30)}</span><span class="segs">${srt('impressions', L('曝光', 'Views'))}${srt('engagementRate', L('互动率', 'Eng. rate'))}</span></div>`;
+    const head = `<div class="tophead"><span class="title">${L('近期我的爆款', 'My top posts')}</span><span class="segs">${tab('post', L('短帖', 'Posts'))}${tab('article', L('文章', 'Articles'))}${xcos ? tab('reply', L('回复', 'Replies')) : ''}</span></div>
+      <div class="tophead small"><span class="segs">${rng(7)}${rng(30)}</span><span class="segs">${srt('impressions', L('曝光', 'Views'))}${srt('engagementRate', L('互动率', 'Eng. rate'))}</span></div>${m.hasPosts ? renderTopAsOf(m) : ''}`;
     if (!m.hasPosts) {
       return `${head}<a class="ob-step compact" data-onboard-target="stepContent" href="${LINKS.content}">
         ${ONBOARD_SVGS.content}
@@ -949,7 +1000,7 @@
       </a>`;
     }
     if (!m.top.length) {
-      return `${head}<div class="empty">${L(`最近 ${s.range} 天没有${s.tab === 'article' ? '文章' : '短帖'}数据。可在 <a href="${LINKS.content}">内容页</a> 调整时间范围后再看。`, `No ${s.tab === 'article' ? 'articles' : 'posts'} in the last ${s.range} days. Try a wider range on the <a href="${LINKS.content}">Content page</a>.`)}</div>${seqFoot}`;
+      return `${head}<div class="empty">${L(`最近 ${s.range} 天没有${kind === 'article' ? '文章' : kind === 'reply' ? '回复' : '短帖'}数据。可在 <a href="${LINKS.content}">内容页</a> 调整时间范围后再看。`, `No ${kind === 'article' ? 'articles' : kind === 'reply' ? 'replies' : 'posts'} in the last ${s.range} days. Try a wider range on the <a href="${LINKS.content}">Content page</a>.`)}</div>${seqFoot}`;
     }
     const topImp = Math.max(1, ...m.top.map((p) => p.impressions));
     const rowHtml = (p, i) => `
@@ -957,7 +1008,7 @@
         <span class="n">${i + 1}</span>
         <span class="body"><span class="txt">${esc(p.text || (p.kind === 'article' ? L('（文章）', '(Article)') : L('（无文字）', '(no text)')))}</span>
         <span class="meta"><span class="pbar"><i style="width:${Math.max(3, Math.round((p.impressions / topImp) * 100))}%"></i></span><b>${fmtCount(p.impressions)}</b>
-        <span class="mm">${L('互动', 'Eng.')} ${(p.rate * 100).toFixed(1)}%${p.bookmarks ? ` · ${L('藏', 'Saves')} ${fmtCount(p.bookmarks)}` : ''}${p.media === 'video' ? ' · ▶' : p.media === 'image' ? ` · ${L('图', 'Img')}` : ''}</span></span></span>
+        <span class="mm">${xcos && topStale(m, p) ? `${L('截至', 'as of')} ${esc(fmtTimeHM(p.seenAt, m.now, m.tz))} · ` : ''}${p.page ? `${L('公开浏览量', 'Public views')} · ` : ''}${L('互动', 'Eng.')} ${p.page ? '—' : `${(p.rate * 100).toFixed(1)}%`}${p.bookmarks ? ` · ${L('藏', 'Saves')} ${fmtCount(p.bookmarks)}` : ''}${p.media === 'video' ? ' · ▶' : p.media === 'image' ? ` · ${L('图', 'Img')}` : ''}</span></span></span>
       </a>`;
     // 「续写」按钮与链接并列（按钮不能放进链接里）
     const items = m.top.map((p, i) => (seqOn
@@ -1004,7 +1055,7 @@
       ? `<div class="ins-err">${esc(ui.formulaError)}${fXcos ? ` <button type="button" class="chip-xs" data-act="xcos-open-options">${L('打开扩展设置', 'Open settings')}</button>` : ''}</div>`
       : '';
     const confirmStrip = confirming
-      ? `<div class="ins-confirm">${renderCopilotXcosEngineNote(m, 'topFormula', { count: m.top.length, rangeDays: s.range, article: s.tab === 'article' }, { full: true })}
+      ? `<div class="ins-confirm">${renderCopilotXcosEngineNote(m, 'topFormula', { count: m.top.length, page: m.top.filter((p) => p.page).length, rangeDays: s.range, article: kind === 'article', reply: kind === 'reply' }, { full: true })}
           <div class="ins-confirm-acts">
             <button type="button" class="chip-xs" data-act="formula-cancel">${L('取消', 'Cancel')}</button>
             <button type="button" class="chip-xs pri" data-act="formula-start">${L('开始解读', 'Start')}</button>
@@ -1805,7 +1856,7 @@
     return `<div class="cp-xcos-note fold${open ? ' open' : ''}" ${attrs}><button type="button" class="cp-xn-sum" data-act="xcos-note-toggle" aria-expanded="${open ? 'true' : 'false'}" title="${esc(open ? L('收起发送范围说明', 'Hide details') : L('展开：点击生成后发送哪些内容、发给谁', 'Show what is sent and to whom'))}"><b>${esc(head)}</b><span class="cp-xn-more">${esc(more)}<svg class="cp-xn-chev" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span></button><span class="cp-xn-body"${open ? '' : ' hidden'}>${esc(scope)}</span></div>`;
   }
 
-  /** kind：'post' | 'reply' | 'breakdown' | 'replyGuard'（extra 为 { windowHours, batchLimit }）| 'styleCard'（extra 为 { handle, hasPosts, redo }）| 'topFormula'（extra 为 { count, rangeDays, article }）；opts.full 为真时不折叠 */
+  /** kind：'post' | 'reply' | 'breakdown' | 'replyGuard'（extra 为 { windowHours, batchLimit }）| 'styleCard'（extra 为 { handle, hasPosts, redo }）| 'topFormula'（extra 为 { count, rangeDays, article, reply }）；opts.full 为真时不折叠 */
   function renderCopilotXcosEngineNote(m, kind, extra, opts) {
     const eng = xcosEngineFor(m && m.settings);
     if (!eng || eng.id !== 'xcos') return '';
@@ -2621,7 +2672,7 @@
       const emptyMsg = filter !== 'all' && allItems.length
         ? L('当前筛选下暂无热帖，试试切换到「全部」或继续刷一会儿时间线。', 'No posts match this filter yet. Switch to All or keep scrolling X.')
         : L('暂无 24h 热帖。刷一下 X 首页时间线，或点击右上角「刷新热点」即可自动捕获圈内起势内容。', 'No 24h hot posts yet. Scroll your X Home feed or click Refresh above.');
-      return `${toolbar}<div class="empty-card">${emptyMsg}</div>${smart ? renderPrefilterRejected(m, ui) : ''}`;
+      return `${toolbar}<div class="empty-card">${emptyMsg}</div>${smart ? renderPrefilterHandled(m, ui) + renderPrefilterRejected(m, ui) : ''}`;
     }
 
     const row = (t, i) => {
@@ -2668,7 +2719,7 @@
     const { home, more, low } = parts;
     return `${toolbar}<div class="cp-list">${home.map(line).join('')}</div>${
       section('more', more, home.length, open.more ? L('收起其余候选', 'Hide the rest') : L(`查看其余 ${more.length} 条候选`, `Show ${more.length} more`))}${
-      section('low', low, home.length + more.length, open.low ? L('收起低分候选', 'Hide low scores') : L(`${low.length} 条低分候选（D 级）已折叠，点开查看`, `${low.length} low-score posts (tier D) folded — show`))}${renderPrefilterRejected(m, ui)}`;
+      section('low', low, home.length + more.length, open.low ? L('收起低分候选', 'Hide low scores') : L(`${low.length} 条低分候选（D 级）已折叠，点开查看`, `${low.length} low-score posts (tier D) folded — show`))}${renderPrefilterHandled(m, ui)}${renderPrefilterRejected(m, ui)}`;
   }
 
   /** 智能初筛：开关、兴趣设置与一行说明 */
@@ -2686,19 +2737,31 @@
       <p class="set-hint">${L(`只用于 @${esc(m.handle)}。每行一个主题，同一行用逗号写别名，第一个是显示名称。`, `For @${esc(m.handle)} only. One topic per line; separate aliases with commas, display name first.`)}</p>
       ${field('core', L('核心', 'Core'), L('优先推荐，刚发布、曝光还低的也会收', 'Preferred; fresh low-view posts count too'), '越南, Vietnam, Việt Nam\n工业园, 工業園, industrial park')}
       ${field('related', L('相关', 'Related'), L('次要方向', 'Secondary'), '供应链, 供應鏈, supply chain')}
-      ${smart && smart.learn.good + smart.learn.bad ? `<p class="set-hint">${L(`你点过：✓ ${smart.learn.good} 条，✕ ${smart.learn.bad} 条。只记作者和部分词语，不存正文。`, `Your feedback: ✓ ${smart.learn.good}, ✕ ${smart.learn.bad}. Only authors and some words are kept, not the posts.`)} <button type="button" class="rp-link" data-act="radar-smart-forget">${L('清空反馈', 'Clear feedback')}</button></p>` : ''}
       <div class="rp-form-foot">
         <button type="button" class="mini-act" data-act="radar-smart-edit">${L('取消', 'Cancel')}</button>
         <button type="button" class="mini-act solid" data-act="radar-smart-save">${L('保存并重排', 'Save & re-rank')}</button>
-      </div>
+      </div>${smart ? renderPrefilterFeedback(m, smart.learn, st.votes) : ''}
     </div>` : '';
     return `<div class="rp-bar">
       <button type="button" class="rp-switch${on ? ' on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" data-act="radar-smart" title="${L('在本机过滤、合并相似稿并按你的兴趣排序，不调用 AI；关闭后恢复原榜', 'Filters, folds near-duplicates and ranks by your interests on this device, no AI. Turn off to restore the original list')}"><i aria-hidden="true"></i><span>${L('智能初筛', 'Smart filter')}</span></button>
       ${on ? `<button type="button" class="mini-act" data-act="radar-smart-edit" aria-expanded="${st.edit ? 'true' : 'false'}">${L('兴趣', 'Interests')}</button>` : ''}
-    </div>${note ? `<div class="sub-status">${note}</div>` : ''}${on ? `<div class="rp-bar">
+    </div>${on ? `<div class="rp-bar">
+      <button type="button" class="rp-switch${prefs.engage ? ' on' : ''}" role="switch" aria-checked="${prefs.engage ? 'true' : 'false'}" data-act="radar-smart-engage" title="${L('先推你能补充内容的帖子：明确索取互动的扣 20 分并排到后面，处理过的移到「已处理」；AI 评估建议回复或引用时，要有具体角度。作者粉丝很多时，提示回复会由哪一级模型审核（不影响分数）。不会自动调用 AI；关闭后恢复原来的筛选与评估', 'Puts posts you can add to first: posts asking for engagement lose 20 points and go last, handled posts move to their own list, and AI advice to reply or quote needs a concrete angle. Posts from very large accounts note which model reviews your reply (scores unchanged). Never calls AI on its own. Turn off to restore the previous behavior')}"><i aria-hidden="true"></i><span>${L('参与筛选', 'Worth joining')}</span></button>
+    </div>` : ''}${note ? `<div class="sub-status">${note}</div>` : ''}${on ? `<div class="rp-bar">
       <button type="button" class="rp-switch${prefs.feed ? ' on' : ''}" role="switch" aria-checked="${prefs.feed ? 'true' : 'false'}" data-act="radar-smart-feed" title="${L('在主页 For you 与 Following 的帖子顶栏显示初筛分和 ✓ 对口 / ✕ 不要，点进帖子也显示同一个分数。只加标记，不改次序、不隐藏', 'Shows the filter score and ✓ Fit / ✕ Skip on posts in For you and Following, and the same score when you open one. Nothing is hidden or reordered')}"><i aria-hidden="true"></i><span>${L('在时间线上标分', 'Scores in timelines')}</span></button>
       ${prefs.feed ? `<button type="button" class="rp-switch${prefs.fold ? ' on' : ''}" role="switch" aria-checked="${prefs.fold ? 'true' : 'false'}" data-act="radar-smart-fold" title="${L('For you：折叠 D 级、重复和点过 ✕ 的帖子；Following：只折叠重复和点过 ✕ 的。折叠后留一行，点一下就展开，不删除、不改次序', 'For you: folds tier D, repeats and posts marked ✕. Following: only repeats and ✕. Each leaves one line you can open; nothing is removed or reordered')}"><i aria-hidden="true"></i><span>${L('折叠低分与重复', 'Fold low & repeats')}</span></button>` : ''}
     </div>` : ''}${form}`;
+  }
+
+  /** 「兴趣」里的反馈：条数、清空，以及可逐条撤销的清单。shown 是已展开的条数 */
+  function renderPrefilterFeedback(m, l, shown) {
+    if (!l.votes.length) return '';
+    const rows = l.votes.slice(0, shown || 0).map((x) => `<li><i class="rp-mark" title="${x.v > 0 ? L('对口', 'Fit') : L('不要', 'Skip')}">${x.v > 0 ? '✓' : '✕'}</i><a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(L(`打开原帖。记下的词：${x.words.join('、') || '无'}`, `Open the post. Words kept: ${x.words.join(', ') || 'none'}`))}"><b>${x.author ? `@${esc(x.author)}` : L('作者未知', 'Unknown author')}</b> ${fmtAgo(x.at, m.now)}</a>${renderPrefilterUndo(x.id, m)}</li>`).join('');
+    const rest = l.votes.length - shown;
+    return `<div class="rp-votes">
+        <p class="set-hint">${L(`@${esc(m.handle)} 点过：✓ ${l.good} 条，✕ ${l.bad} 条。只记作者和部分词语，不存正文。`, `@${esc(m.handle)} feedback: ✓ ${l.good}, ✕ ${l.bad}. Only authors and some words are kept, not the posts.`)} <button type="button" class="rp-link" data-act="radar-smart-forget">${L('清空反馈', 'Clear feedback')}</button></p>
+        <button type="button" class="rp-fold" data-act="radar-smart-open" data-v="votes" aria-expanded="${rows ? 'true' : 'false'}">${rows ? L('收起反馈清单', 'Hide feedback list') : L(`查看反馈清单（${l.votes.length} 条）`, `Show feedback list (${l.votes.length})`)}</button>${rows ? `<ul class="rp-sim">${rows}</ul>${rest > 0 ? `<button type="button" class="rp-fold" data-act="radar-smart-open" data-v="votes-more">${L(`再显示一些（还有 ${rest} 条）`, `Show more (${rest} left)`)}</button>` : ''}` : ''}
+      </div>`;
   }
 
   /** 学习排序的进度：还差多少条反馈才启用 */
@@ -2736,7 +2799,28 @@
     return `<button type="button" class="rp-fold" data-act="radar-smart-open" data-v="rejected" aria-expanded="${open ? 'true' : 'false'}">${L(`点过 ✕ 的 ${list.length} 条`, `${list.length} marked ✕`)}</button>${open ? `<ul class="rp-sim">${list.map((c) => `<li><a href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(tweetTitleAttr(c))}"><b>@${esc(c.authorHandle)}</b> ${esc([...pickTweetText(c)].slice(0, 40).join(''))}</a>${renderPrefilterUndo(c.rejectedBy[0], m)}</li>`).join('')}</ul>` : ''}`;
   }
 
+  /** 处理过的，折叠在最下面。只说选了什么，不代表已经在 X 上做了 */
+  function renderPrefilterHandled(m, ui) {
+    const { handled: list } = m.radar.smart;
+    if (!list.length) return '';
+    const open = Boolean(ui.radarSmart && ui.radarSmart.handled);
+    const chose = {
+      REPLY: L('回复', 'reply'), PRIORITY_REPLY: L('优先回复', 'reply first'), QUOTE: L('引用', 'quote'), ORIGINAL_POST: L('原创选题', 'own post'), ARTICLE: L('长文', 'article'),
+      SAVE_FOR_RESEARCH: L('收藏研究', 'research'), BENCHMARK_CANDIDATE: L('标杆候选', 'watch author'), OBSERVE: L('观察', 'observe'), SKIP: L('跳过', 'skip'), VERIFY_FIRST: L('先核实', 'verify first'),
+    };
+    return `<button type="button" class="rp-fold" data-act="radar-smart-open" data-v="handled" aria-expanded="${open ? 'true' : 'false'}">${L(`已处理的 ${list.length} 条`, `${list.length} handled`)}</button>${open ? `<ul class="rp-sim">${list.map((c) => `<li><a href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(tweetTitleAttr(c))}">${L('你选了', 'You chose ')}<b>${esc(chose[c.choice] || c.choice)}</b> · @${esc(c.authorHandle)} ${esc([...pickTweetText(c)].slice(0, 40).join(''))}</a><button type="button" class="rp-link" data-act="radar-smart-unhandle" data-v="${esc(c.id)}" data-h="${esc(m.handle)}">${L('撤销', 'Undo')}</button></li>`).join('')}</ul>` : ''}`;
+  }
+
+  const baitLabel = (kind) => ({
+    raffle: L('索取互动领奖', 'Asks for engagement to win'),
+    comment: L('索取评论领取', 'Asks for comments in exchange'),
+    share: L('要求转发扩散', 'Asks to be passed on'),
+    mutual: L('索取互粉互赞', 'Follow-for-follow'),
+  }[kind]);
+
   function prefilterReason(r) {
+    if (r.kind === 'bait') return `${baitLabel(r.bait)} −${r.points}${r.detail ? L(`（${r.detail}）`, ` (${r.detail})`) : ''}`;
+    if (r.kind === 'twin') return L('同稿已有处理记录', 'Same text already handled');
     if (r.kind === 'topic') return L(`命中${r.names.join('、')}`, `Matches ${r.names.join(', ')}`);
     if (r.kind === 'fresh') return r.minutes < 60 ? L(`发布 ${r.minutes} 分钟`, `Posted ${r.minutes}m ago`) : L(`发布 ${Math.floor(r.minutes / 60)} 小时`, `Posted ${Math.floor(r.minutes / 60)}h ago`);
     if (r.kind === 'listed') return L('对标作者', 'On your watchlist');
@@ -2756,10 +2840,13 @@
     return { label: `${L('初筛', 'Filter')} ${score}`, tip, top: t.tier === 'S' || t.tier === 'A' };
   }
 
-  /** 时间线上的 ✓ / ✕；没有战略徽章时连分数一起显示 */
+  /** 时间线上的 ✓ / ✕；没有战略徽章时连分数与回复审核提示一起显示（有徽章时由徽章显示） */
   function renderFeedMark(t, withScore) {
     const m = feedMarkText(t);
-    return `${withScore ? `<span class="xcos-mark-score${m.top ? ' is-top' : ''}" title="${esc(m.tip)}">${esc(m.label)}</span>` : ''}${renderVoteButtons(t.vote)}`;
+    const rv = RV.textOf(t.review, LANG === 'en');
+    const text = rv && rv.short ? `${m.label} · ${rv.short}` : m.label;
+    const tip = rv && rv.tip ? `${m.tip}\n${rv.tip}` : m.tip;
+    return `${withScore ? `<span class="xcos-mark-score${m.top ? ' is-top' : ''}" title="${esc(tip)}">${esc(text)}</span>` : ''}${renderVoteButtons(t.vote)}`;
   }
 
   /** 时间线上折叠后留下的一行：为什么折、是谁的什么帖；整行都是「展开」按钮 */
@@ -2778,7 +2865,13 @@
       : tag(` rp-${t.tier.toLowerCase()}`, L(`初筛 ${Math.round(t.prefilterScore)} · ${t.tier}`, `Filter ${Math.round(t.prefilterScore)} · ${t.tier}`), L('推荐的先后顺序，不是成为爆款的概率', 'Priority for you, not the odds of going viral'));
     const pts = Math.round(t.learn.points);
     const learned = pts ? tag(' rp-learn', L(`学习 ${pts > 0 ? '+' : '−'}${Math.abs(pts)}`, `Learned ${pts > 0 ? '+' : '−'}${Math.abs(pts)}`), L(`按你点过的 ✓ / ✕ 加减分，已计入初筛分。主要依据：${t.learn.words.join('、')}`, `From your ✓ / ✕ votes, already in the filter score. Mainly: ${t.learn.words.join(', ')}`)) : '';
-    return `<div class="rp-notes">${score}${learned}${t.slot === 'explore' ? tag(' rp-none', L('探索', 'Explore'), L('随机留给其他主题的位置', 'A spot kept for other topics')) : ''}${t.near ? tag(' rp-none', L('有相似稿', 'Similar post')) : ''}${esc([L(`热度 ${t.score}`, `Heat ${t.score}`)].concat(t.reasons.map(prefilterReason)).join('\u00a0· '))}</div>`;
+    const facts = t.reasons.filter((r) => r.kind !== 'bait' && r.kind !== 'twin');
+    const alerts = t.reasons.filter((r) => !facts.includes(r)).map((r) => (r.kind === 'bait'
+      ? tag(' rp-none', L(`${baitLabel(r.bait)} · 初筛 −${r.points}`, `${baitLabel(r.bait)} · filter −${r.points}`), `${r.detail ? L(`命中「${r.detail}」。`, `Matched “${r.detail}”. `) : ''}${L('按文字规则判断，只影响这里的先后，不代表 X 会怎样处理', 'A text rule that only affects the order here, not how X treats the post')}`)
+      : `${tag(' rp-none', prefilterReason(r))}<a class="rp-link" href="${esc(r.url)}" target="_blank" rel="noopener" title="@${esc(r.author)}">${L('查看来源', 'View source')}</a> `)).join('');
+    const rv = RV.textOf(t.review, LANG === 'en');
+    const review = rv && rv.tag ? tag(' rp-none', rv.tag, rv.tip) : '';
+    return `<div class="rp-notes">${score}${learned}${alerts}${review}${t.slot === 'explore' ? tag(' rp-none', L('探索', 'Explore'), L('随机留给其他主题的位置', 'A spot kept for other topics')) : ''}${t.near ? tag(' rp-none', L('有相似稿', 'Similar post')) : ''}${esc([L(`热度 ${t.score}`, `Heat ${t.score}`)].concat(facts.map(prefilterReason)).join('\u00a0· '))}</div>`;
   }
 
   /** 折叠在这条下面的相似帖，展开后可逐条打开来源 */
@@ -4239,7 +4332,7 @@
         </span>
       </div>
       ${acctBar}
-      ${tabsBar}
+      ${tabsBar}${renderLoginSwitched(m, ui)}
       <div class="body-wrap">
         <div class="content">${body}${top}</div>
         ${skel}

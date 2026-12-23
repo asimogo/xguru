@@ -95,7 +95,7 @@
     trim(docs);
     const skip = vote < 0 || PF().isRejected(doc, votes);
     // 低分只在确定是 For you 时折：认不出分页就不折，免得漏看关注的人
-    const isLow = tab === FOR_YOU && seen.forYou && mark.tier === 'D'
+    const isLow = tab === FOR_YOU && seen.forYou && mark.foldTier === 'D'
       && mark.parts.relevance !== null // 没有兴趣可参考时，分数低不代表不对口
       && mark.parts.author !== PF().CONFIG.author.listed && run < MAX_RUN;
     const why = vote > 0 ? '' : skip ? 'skip' : like ? 'same' : isLow ? 'low' : '';
@@ -156,7 +156,7 @@
     (document.head || document.documentElement).appendChild(st);
   }
 
-  /** opts：{ acct, handle, now, blocked }。只在主页调用；改了设置或换了账号就从头判断 */
+  /** opts：{ acct, handle, now, blocked, handled }。只在主页调用；改了设置或换了账号就从头判断 */
   function apply(targets, opts) {
     ensureStyle();
     const { acct, now } = opts;
@@ -171,7 +171,7 @@
       const id = String(target.linkInfo.id);
       const key = `${tab}:${id}`;
       const seen = FM().seen(id);
-      const mark = seen && tab <= FOLLOWING ? FM().markOf(id, acct, now, opts.blocked) : null;
+      const mark = seen && tab <= FOLLOWING ? FM().markOf(id, acct, now, opts.blocked, '', opts.handled) : null;
       if (!first.has(key)) first.set(key, now);
       trim(first);
       // 资料已被淘汰的旧帖：照原来定的

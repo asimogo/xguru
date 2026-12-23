@@ -76,6 +76,25 @@
     return `xcsync1.${toB64u(new TextEncoder().encode(url))}.${secret}`;
   }
 
+  /** 「下载连接码」的文件：连接码单独一行，方便整行复制。文件名不含连接码与服务地址；开头的 BOM 让 Mac 与 Windows 都按 UTF-8 打开 */
+  function codeFile(code, url, day) {
+    return {
+      name: `XGuru-连接码-${day}.txt`,
+      text: `\uFEFF${[
+        'XGuru 云端同步 · 连接码',
+        `服务器：${url}`,
+        `下载时间：${day}`,
+        '',
+        code,
+        '',
+        '怎么用：打开扩展设置页的「云端同步」，把上面 xcsync1 开头的那一整行贴到「连接码」，点「连接」。重装插件后问以哪边为准时，选「以云端为准」。',
+        '这段连接码等于全部同步数据的钥匙，不要发给别人，也不要放进公开的文件夹。',
+        '这个文件没有加密：存进密码管理器之后可以删掉它。',
+        '重新生成连接码并换掉服务器上的 SYNC_TOKEN_HASH 之后，这个文件就作废了。',
+      ].join('\r\n')}\r\n`,
+    };
+  }
+
   /** 从连接码的密钥得到两把互不相关的：访问令牌（给服务器验证）与加密密钥（不离开本机） */
   async function derive(secret) {
     const base = await crypto.subtle.importKey('raw', fromB64u(secret), 'HKDF', false, ['deriveBits', 'deriveKey']);
@@ -543,7 +562,7 @@
     return { kick, onChanged, handle: (msg) => queued(() => handle(msg)), flush: () => queued(() => cycle({})) };
   }
 
-  const api = { CONN_KEY, SECRET_KEY, STATE_KEY, STAT_MS, OLDEST, normalizeUrl, parseCode, makeCode, newCode, derive, seal, unseal, createSync };
+  const api = { CONN_KEY, SECRET_KEY, STATE_KEY, STAT_MS, OLDEST, normalizeUrl, parseCode, makeCode, codeFile, newCode, derive, seal, unseal, createSync };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { xcosSync: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

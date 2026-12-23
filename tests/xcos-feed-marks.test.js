@@ -183,7 +183,7 @@ test('面板开关与接线：只加标记，不改响应、不折叠；没有�
   assert.doesNotMatch(src, /fetch\(|XMLHttpRequest|sendMessage|postMessage|setTimeout|setInterval|Math\.random|chrome\.|\.click\(\)|display:\s*none(?!; \})/);
   const main = read('src', 'content', 'main.js');
   const ingest = main.slice(main.indexOf('async function ingestTimeline('), main.indexOf('function finishRadarSync('));
-  assert.ok(ingest.indexOf('await setHandle(live, false)') < ingest.indexOf('FM.remember('), '先核对账号再记');
+  assert.ok(ingest.indexOf('await followPageAccount()') > 0 && ingest.indexOf('await followPageAccount()') < ingest.indexOf('FM.remember('), '先核对账号再记');
   assert.match(main, /if \(!needMarks\) FM\.clear\(\);/);
   assert.match(main.slice(main.indexOf('async function setHandle('), main.indexOf('async function setHandle(') + 400), /if \(acct\) FM\.forget\(\);/);
 });

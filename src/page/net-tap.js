@@ -79,11 +79,20 @@
     bookmarksearchtimeline: 'BookmarkSearchTimeline',
     likes: 'Likes',
     communitytweetstimeline: 'CommunityTweetsTimeline',
+    // X Creator OS：X 新版网页改了名的同类查询，只读页面自己收到的响应
+    homelatesttimelinequery: 'HomeLatestTimeline',
+    listtimeline: 'ListLatestTweetsTimeline',
+    searchbyrawquery: 'SearchTimeline',
+    userrepliestimeline: 'UserTweetsAndReplies',
+    bookmarktimeline: 'Bookmarks',
   };
+  /* X Creator OS：新版改了名的查询不存成请求模板，自动刷新不会因此多发一种请求 */
+  const NO_TPL_RE = /\/(?:HomeLatestTimelineQuery|CachedFocalTweetQuery)(?:[/?]|$)/i;
   const SAVE_TIMELINE_TPL_OPS = new Set(['HomeTimeline', 'HomeLatestTimeline', 'UserTweets', 'UserOriginalsTimeline', 'UserByScreenName']);
   const CTX_OP_CANONICAL = {
     tweetdetail: 'TweetDetail',
     tweetresultbyrestid: 'TweetResultByRestId',
+    cachedfocaltweetquery: 'TweetResultByRestId', // X 新版网页
     notificationstimeline: 'NotificationsTimeline',
   };
   const SAVE_CTX_TPL_OPS = new Set(['TweetDetail', 'TweetResultByRestId', 'NotificationsTimeline']);
@@ -179,7 +188,7 @@
       op,
       url: String(url),
       body,
-      tpl: SAVE_CTX_TPL_OPS.has(op) ? (tpl || null) : null,
+      tpl: SAVE_CTX_TPL_OPS.has(op) && !NO_TPL_RE.test(String(url)) ? (tpl || null) : null,
     });
   }
 
@@ -244,7 +253,7 @@
       op,
       url: String(url),
       body,
-      tpl: SAVE_TIMELINE_TPL_OPS.has(op) ? (tpl || null) : null,
+      tpl: SAVE_TIMELINE_TPL_OPS.has(op) && !NO_TPL_RE.test(String(url)) ? (tpl || null) : null,
       rateRemaining: rateRemaining != null ? Number(rateRemaining) : null,
       rateReset: rateReset != null ? Number(rateReset) : null,
       fromReplay: !!fromReplay,
@@ -422,7 +431,8 @@
     }
   }
 
-  function forward(url, body, tpl, forcedOp, encoding, fromReplay) {
+  /** round：自动同步那一轮的编号，main.js 攒齐一轮再核对归属；页面自己的请求没有 */
+  function forward(url, body, tpl, forcedOp, encoding, fromReplay, round) {
     const op = forcedOp || matchOp(url);
     if (!op || !body) return;
     let safeBody = body;
@@ -439,6 +449,7 @@
       body: safeBody,
       encoding: encoding || 'text',
       fromReplay: !!fromReplay,
+      round: round || 0,
       tpl: safeTpl,
     });
   }
@@ -1235,12 +1246,12 @@
             return;
           }
           const buf = await res.arrayBuffer();
-          forward(tpl.url, bytesToBase64(buf), tpl, op, 'base64', true);
+          forward(tpl.url, bytesToBase64(buf), tpl, op, 'base64', true, id);
           synced.push(op);
           return;
         }
         const text = await res.text();
-        forward(tpl.url, text, tpl, op, 'text', true);
+        forward(tpl.url, text, tpl, op, 'text', true, id);
         synced.push(op);
       } catch (e) {
         timings.push({ op, status: 0, ms: Date.now() - t0 });

@@ -227,6 +227,50 @@ test('界面：两个按钮、进度、加减分、原位撤销、已移出的�
   V.setLang('zh');
 });
 
+test('「兴趣」里的反馈清单：新的在前，链到原帖，可逐条撤销；不含正文与已撤销的；按账号分开', () => {
+  const html = (a, st, lang) => V.render(V.buildModel(a, Object.assign({}, S.DEFAULT_SETTINGS, { lang: lang || 'zh', panelTab: 'radar' }), NOW), { radarSmart: Object.assign({ edit: true, draft: {} }, st) });
+  const listed = (page) => [...page.matchAll(/class="rp-mark"[^>]*>([✓✕])<\/i><a href="([^"]+)"[^>]*><b>([^<]+)<\/b> ([^<]+)<\/a><button[^>]*data-v="(\d+)" data-vote="0" data-h="me"/g)].map((x) => x.slice(1));
+  const a = account();
+  const seen = tweet('越南出口关税谈判进展');
+  S.mergeRadarData(a, [seen], NOW);
+  assert.ok(!/rp-votes/.test(html(a)), '没点过就不显示');
+  PF.vote(a, '101', 1, NOW - 2 * 60 * MIN, tweet('越南关税<b>细则</b>', { id: '101', authorHandle: 'Alice' }));
+  PF.vote(a, seen.id, -1, NOW);
+  PF.vote(a, '103', 1, NOW - 5 * MIN, tweet('供应链搬迁', { id: '103', authorHandle: '' }));
+  PF.vote(a, '104', 1, NOW - 9 * MIN, tweet('越南股市', { id: '104' }));
+  PF.vote(a, '104', 0, NOW - 8 * MIN);
+
+  const closed = html(a);
+  assert.match(closed, /@me 点过：✓ 2 条，✕ 1 条[\s\S]*aria-expanded="false">查看反馈清单（3 条）/);
+  assert.equal(listed(closed).length, 0, '默认收起');
+  const page = html(a, { votes: 20 });
+  assert.deepEqual(listed(page), [
+    ['✕', `https://x.com/${seen.authorHandle.toLowerCase()}/status/${seen.id}`, `@${seen.authorHandle.toLowerCase()}`, '刚刚', seen.id],
+    ['✓', 'https://x.com/i/web/status/103', '作者未知', '5 分钟前', '103'],
+    ['✓', 'https://x.com/alice/status/101', '@alice', '2 小时前', '101'],
+  ]);
+  assert.match(page, /收起反馈清单/);
+  assert.ok(!page.includes('votes-more') && !page.includes('细则</b>') && !page.includes('越南关税<'));
+  assert.match(html(a, { votes: 20 }, 'en'), /Hide feedback list[\s\S]*title="Skip">✕<[\s\S]*Unknown author/);
+  V.setLang('zh');
+
+  PF.vote(a, '101', 0, NOW);
+  assert.deepEqual(listed(html(a, { votes: 20 })).map((x) => x[4]), [seen.id, '103']);
+  const b = account();
+  S.mergeRadarData(b, [seen], NOW);
+  assert.ok(!/rp-votes/.test(html(b, { votes: 20 })), '另一个账号看不到');
+
+  const many = Object.assign(teach(account(), '越南关税', 1, 45), { radar: a.radar });
+  assert.equal(listed(html(many, { votes: 20 })).length, 20);
+  assert.match(html(many, { votes: 20 }), /data-v="votes-more">再显示一些（还有 25 条）/);
+  assert.equal(listed(html(many, { votes: 60 })).length, 45);
+  assert.ok(!html(many, { votes: 60 }).includes('votes-more'));
+
+  // 记录被改坏时也不会拼出别的网址
+  const odd = LN.listOf({ 7: { v: 1, at: 1, w: '@a/../x" 词' }, 8: { v: 1, at: 2 } });
+  assert.deepEqual(odd.map((x) => [x.author, x.url]), [['', 'https://x.com/i/web/status/8'], ['', 'https://x.com/i/web/status/7']]);
+});
+
 test('接线：各处的载入顺序；只有点按钮才记；模块里没有请求、AI、定时器与随机数', () => {
   const js = JSON.parse(read('manifest.json')).content_scripts.flatMap((c) => c.js || []);
   const at = (f) => js.indexOf(`src/${f}`);

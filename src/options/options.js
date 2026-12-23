@@ -1544,7 +1544,7 @@
     renderDecisionsAsync(container).catch((e) => container.appendChild(h('div', { class: 'notice', text: `读取失败：${(e && e.message) || e}` })));
     return h('section', { class: 'card' }, [
       h('h2', { text: '决策记录' }),
-      h('p', { class: 'hint', text: '记录 AI 推荐、你的实际选择与反馈，用于复盘和校准。这些记录不会触发任何 X 操作。' }),
+      h('p', { class: 'hint', text: '记录 AI 推荐、你的实际选择与反馈，用于复盘和校准。这些记录不会触发任何 X 操作。时间线与「热点」里点的 ✓ / ✕ 不在这里：切换到对应账号，在「热点」→「兴趣」查看。' }),
       container,
     ]);
   }
@@ -1589,7 +1589,7 @@
     state.setupHint = await detectSetupHint();
   }
 
-  const syncPanel = SyncPanel.create({ h, field, toggle, setStatus, sendMessage, fmtTime, render, reload: reloadAll });
+  const syncPanel = SyncPanel.create({ h, field, toggle, setStatus, sendMessage, fmtTime, render, download, stamp, reload: reloadAll });
 
   function watchSync() {
     chrome.storage.onChanged.addListener((changes, area) => {

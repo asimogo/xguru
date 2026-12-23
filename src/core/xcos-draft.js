@@ -77,7 +77,7 @@
    * 点击生成前给用户看的数据发送范围。
    * kind：'post' | 'reply'（含原帖上下文）| 'breakdown'（爆款拆解）| 'replyGuard'（评论区巡检，extra 为 { windowHours, batchLimit }）
    *   | 'styleCard'（风格卡提取，extra 为 { handle, hasPosts, redo }）
-   *   | 'topFormula'（爆款公式解读，extra 为 { count, rangeDays, article }）
+   *   | 'topFormula'（爆款公式解读，extra 为 { count, rangeDays, article, reply }）
    *   | 'sequel'（续写与回看的「请 AI 协助」，extra 为 { material }）
    */
   function sendScopeText(engine, kind, extra) {
@@ -99,8 +99,8 @@
       const x = extra || {};
       const n = Number(x.count) > 0 ? Math.min(5, Number(x.count)) : 5;
       const days = Number(x.rangeDays) === 7 ? 7 : 30;
-      const unit = x.article ? '文章' : '短帖';
-      return `点击「开始解读」后发送给${to}：当前列表（近 ${days} 天${unit}）排名前 ${n} 条的正文（每条最多 280 字）、曝光、互动率、收藏、形式与发布时间，列表的统计特征，以及你的账号战略摘要；计入每日调用预算。结果保存在本地；「近期建议选题」点「去写稿」只打开写稿面板。`;
+      const unit = x.article ? '文章' : x.reply ? '回复' : '短帖';
+      return `点击「开始解读」后发送给${to}：当前列表（近 ${days} 天${unit}）排名前 ${n} 条的正文（${x.reply ? '去掉开头的 @对方，不附原帖，' : ''}每条最多 280 字）、曝光、互动率、收藏、形式与发布时间${Number(x.page) > 0 ? `（其中 ${Number(x.page)} 条是公开浏览量，没有互动率）` : ''}，列表的统计特征，以及你的账号战略摘要；计入每日调用预算。结果保存在本地；「近期建议选题」点「去写稿」只打开写稿面板。`;
     }
     if (kind === 'styleCard') {
       const x = extra || {};

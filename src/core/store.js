@@ -5,6 +5,7 @@
 (function (root) {
   'use strict';
 
+  const Owner = () => (root.XP && root.XP.accountOwner) || (typeof require === 'function' ? require('./account-owner.js') : null);
   const Radar = () => (root.XP && root.XP.radar) || (typeof require === 'function' ? require('./radar.js') : null);
   const Prefilter = () => (root.XP && root.XP.prefilter) || (typeof require === 'function' ? require('./prefilter.js') : null);
   const Benchmarks = () => (root.XP && root.XP.benchmarks) || (typeof require === 'function' ? require('./benchmarks.js') : null);
@@ -27,6 +28,7 @@
       analyticsLocked: false,
       daily: {},
       posts: [],
+      pagePosts: [],
       postSnaps: {},
       todayTrace: {},
       backfillHourly: [],
@@ -139,6 +141,20 @@
     return acct;
   }
 
+  /**
+   * 概览数据是不是别的账号的。X 的概览响应只带数字 ID，不带 @用户名；在一个标签页切换账号后，
+   * 其他还停在旧账号的标签页会拿到新账号的数据。
+   * others：其他已保存账号的数字 ID，只在这个账号自己的 ID 还不知道时用得上。
+   * 返回 '' 表示可以存；响应里认不出是谁的，无从核对，照原来的做法存。
+   */
+  function overviewMismatch(acct, ov, others) {
+    const own = String(acct.handle || '').toLowerCase();
+    if (ov.handle && String(ov.handle).toLowerCase() !== own) return 'handle';
+    if (!ov.userId) return '';
+    if (acct.userId) return String(acct.userId) === String(ov.userId) ? '' : 'user_id';
+    return (others || []).some((id) => String(id) === String(ov.userId)) ? 'other_account' : '';
+  }
+
   function applyArticleTitles(posts, titleMap) {
     if (!Array.isArray(posts) || !titleMap) return;
     for (const p of posts) {
@@ -167,7 +183,8 @@
     acct.posts = [...byId.values()].filter((p) => p.createdAt >= cutoff).sort((a, b) => b.createdAt - a.createdAt);
     applyArticleTitles(acct.posts, acct.articleTitles);
     recordPostSnaps(acct, acct.posts, now, tz);
-    if (content.userId && !acct.userId) acct.userId = content.userId;
+    // 带 @用户名的内容响应已经核对过归属，以它的数字 ID 为准：以前从别的账号的概览里记错的，在这里改回来
+    if (content.userId && (!acct.userId || content.handle)) acct.userId = content.userId;
     if (content.avatar) acct.avatar = content.avatar;
     if (content.displayName) acct.displayName = content.displayName;
     acct.analyticsLocked = false;
@@ -320,6 +337,40 @@
     return r[k] || emptyAccount(handle);
   }
 
+  async function storageKeys() {
+    const area = chrome.storage.local;
+    return typeof area.getKeys === 'function' ? area.getKeys() : Object.keys((await area.get(null)) || {});
+  }
+
+  /** 其他已保存账号的数字 ID（归属核对用） */
+  async function otherUserIds(handle) {
+    if (extensionGone()) return stalled();
+    const keys = (await storageKeys()).filter((k) => k.startsWith('acct:') && k !== key(handle));
+    if (!keys.length) return [];
+    return Object.values(await chrome.storage.local.get(keys)).map((a) => a && a.userId).filter(Boolean);
+  }
+
+  /**
+   * 改了 @用户名：内容响应已证明 handle 的数字 ID 是 userId，而另一个名字下存着同一个 ID 的数据，就接到新名下。
+   * 返回旧名；不是改名时为空串。
+   */
+  async function adoptRenamed(handle, userId) {
+    if (extensionGone()) return stalled();
+    const AO = Owner();
+    const area = chrome.storage.local;
+    const names = await storageKeys();
+    const stored = await area.get(names.filter((k) => k.startsWith('acct:')));
+    const accounts = {};
+    for (const [k, v] of Object.entries(stored)) if (v) accounts[k.slice(5)] = v;
+    const from = AO.formerName(accounts, handle, userId);
+    if (!from) return '';
+    await update(handle, (a) => { AO.fillAccount(a, accounts[from]); });
+    const { set, remove } = AO.renamePatch(await area.get(names.filter((k) => k.startsWith(XCOS_KEY_PREFIX))), from, handle);
+    if (Object.keys(set).length) await area.set(set);
+    if (remove.length) await area.remove(remove);
+    return from;
+  }
+
   async function save(acct) {
     await local.set({ [key(acct.handle)]: acct });
   }
@@ -468,21 +519,20 @@
   async function clearAll() {
     if (extensionGone()) return stalled();
     const area = chrome.storage.local;
-    const keys = typeof area.getKeys === 'function'
-      ? await area.getKeys()
-      : Object.keys((await area.get(null)) || {});
+    const keys = await storageKeys();
     const upstreamKeys = keys.filter((k) => !String(k).startsWith(XCOS_KEY_PREFIX));
     if (upstreamKeys.length) await area.remove(upstreamKeys);
     return upstreamKeys;
   }
 
-  function mergeRadarData(acct, incomingTweets, now) {
+  /** handled：处理过的帖子，只供智能初筛使用（prefilter.contextOf） */
+  function mergeRadarData(acct, incomingTweets, now, handled) {
     const R = Radar();
     if (!R) return acct;
     const prevRadar = acct.radar;
     acct.radar = R.mergeRadar(prevRadar, incomingTweets, acct.posts, acct.handle, now);
     const PF = Prefilter();
-    if (PF) PF.updateExtra(acct, prevRadar, incomingTweets, acct.radar.updatedAt);
+    if (PF) PF.updateExtra(acct, prevRadar, incomingTweets, acct.radar.updatedAt, handled);
     const B = Benchmarks();
     if (B) B.ingestPassiveTweets(acct, incomingTweets, now);
     const bmList = acct.benchmarks && Array.isArray(acct.benchmarks.list) ? acct.benchmarks.list : [];
@@ -549,7 +599,7 @@
   }
 
   const api = {
-    emptyAccount, mergeOverview, mergeContent, mergeArticleTitles, mergeOcr, recordPostSnaps, recordTodayTrace, mergeRadarData, mergeBenchmarkData, saveTopFormula, updateRateLimit, load, save, update, loadSettings, saveSettings, loadAiKey, saveAiKey, loadProToken, saveProToken, loadLastHandle, saveLastHandle, clearAll, extensionGone, DEFAULT_SETTINGS,
+    emptyAccount, overviewMismatch, otherUserIds, adoptRenamed, mergeOverview, mergeContent, mergeArticleTitles, mergeOcr, recordPostSnaps, recordTodayTrace, mergeRadarData, mergeBenchmarkData, saveTopFormula, updateRateLimit, load, save, update, loadSettings, saveSettings, loadAiKey, saveAiKey, loadProToken, saveProToken, loadLastHandle, saveLastHandle, clearAll, extensionGone, DEFAULT_SETTINGS,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { store: api });

@@ -50,7 +50,7 @@
 
   const tweets = new Map(); // ID → { t, home, forYou }；home 为真表示在主页的两条时间线里出现过，forYou 表示在 For you 里出现过
   const threads = new Set(); // 主页上有人接着回复的帖子：与回复连在一起显示
-  let cache = { acct: null, at: 0, ctx: null, marks: new Map() };
+  let cache = { acct: null, handled: null, at: 0, ctx: null, marks: new Map() };
 
   /** 记下主页两条时间线或帖子页的推文；其他来源不记 */
   function remember(op, list, now) {
@@ -76,7 +76,7 @@
   function forget() {
     tweets.clear();
     threads.clear();
-    cache = { acct: null, at: 0, ctx: null, marks: new Map() };
+    cache = { acct: null, handled: null, at: 0, ctx: null, marks: new Map() };
   }
 
   /** 主页时间线里的一条，附带是否在对话串里；没见过时为 null */
@@ -90,12 +90,14 @@
 
   /**
    * 这条推文的标记；不评分的返回 null。只在帖子页见过的（点开的广告、固定列表里的帖子），回到主页仍不标。
+   * handled 是处理过的帖子（prefilter.contextOf），记录一变就重算。
    */
-  function markOf(id, acct, now, blocked, path) {
+  function markOf(id, acct, now, blocked, path, handled) {
     const seen = tweets.get(id);
     if (!seen || !(seen.home || onPost(path))) return null;
-    if (cache.acct !== acct || now - cache.at > REFRESH_MS) {
-      cache = { acct, at: now, ctx: PF().contextOf(acct, now, blocked), marks: new Map() };
+    const done = handled || null;
+    if (cache.acct !== acct || cache.handled !== done || now - cache.at > REFRESH_MS) {
+      cache = { acct, handled: done, at: now, ctx: PF().contextOf(acct, now, blocked, done), marks: new Map() };
     }
     if (!cache.marks.has(id)) cache.marks.set(id, PF().rate(seen.t, cache.ctx));
     return cache.marks.get(id);
@@ -133,7 +135,7 @@
     }
   }
 
-  /** opts：{ acct, handle, now, blocked, onVote(id, v, handle, tweet) } */
+  /** opts：{ acct, handle, now, blocked, handled, onVote(id, v, handle, tweet) } */
   function decorate(targets, opts) {
     ensureStyle();
     for (const target of targets) {
@@ -141,7 +143,7 @@
       const id = String(target.linkInfo.id);
       const [el, ...extra] = own(target, SEL);
       extra.forEach((x) => x.remove());
-      const mark = markOf(id, opts.acct, opts.now, opts.blocked);
+      const mark = markOf(id, opts.acct, opts.now, opts.blocked, '', opts.handled);
       if (!mark) {
         if (el) el.remove();
         continue;

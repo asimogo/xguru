@@ -630,9 +630,16 @@
     return { link, parent, child, compare: comparability(parent, child) };
   }
 
+  const PENDING_MARK = '[【[]\\s*(?:待查|待核实|待核實|待补充|待補充|VERIFY|TBD)';
+
   /** 草稿里还有【待查】/【待补充】/ [VERIFY] 之类的标记时不能填入 X（X Creator OS 的系统规则让模型用【待补充：…】） */
   function hasPendingFactMark(text) {
-    return /[【[]\s*(?:待查|待核实|待核實|待补充|待補充|VERIFY|TBD)/i.test(String(text || ''));
+    return new RegExp(PENDING_MARK, 'i').test(String(text || ''));
+  }
+
+  /** 每一处标记的起止位置，含括号；没有右括号时到行尾 */
+  function pendingFactMarks(text) {
+    return [...String(text || '').matchAll(new RegExp(`${PENDING_MARK}[^】\\]\\n]*[】\\]]?`, 'gi'))].map((m) => ({ start: m.index, end: m.index + m[0].length }));
   }
 
   /* ---------- 请 AI 协助 ---------- */
@@ -755,6 +762,7 @@
     childCandidates,
     reviewModel,
     hasPendingFactMark,
+    pendingFactMarks,
     sendParts,
     buildSequelPrompt,
     sendScopeItems,

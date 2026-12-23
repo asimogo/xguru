@@ -342,7 +342,7 @@ test('扩展重新加载后：面板只提示刷新页面；页内控制器停�
 
 test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式：上游引擎被关闭时改走 X Creator OS 网关，只在用户点击时调用，不自动填入或发布', () => {
   const main = read('src', 'content', 'main.js');
-  assert.match(main, /xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosVoices: VX \} = window\.XP;/);
+  assert.match(main, /xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosFill: FT, xcosVoices: VX \} = window\.XP;/);
   assert.match(main, /sharedAiBrain\.registerProvider\('xcos', \{[\s\S]*?xcosCall\('aiGenerate', prompt, o\)/);
   const route = main.slice(main.indexOf('function callCopilotAi('), main.indexOf('function cacheCurrentCopilotDraft('));
   assert.match(route, /XD\.currentEngine\(settings, SAFE\)/);
@@ -437,7 +437,7 @@ test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式�
   assert.equal((view.match(/\$\{scNote\}/g) || []).length, 2, '首次提炼与重新提炼前都显示发送范围');
   assert.match(view, /风格卡提取与爆款公式解读（都由你点击发起）改用扩展设置页「AI 模型」的调用方式：\$\{eng\.label\}；自动巡检与爆款公式自动解读不使用它/);
   assert.match(view, /const confirming = fXcos && !isBusy && Boolean\(ui && ui\.formulaConfirmKey && ui\.formulaConfirmKey === m\.topFormulaKey\);/);
-  assert.match(view, /renderCopilotXcosEngineNote\(m, 'topFormula', \{ count: m\.top\.length, rangeDays: s\.range, article: s\.tab === 'article' \}, \{ full: true \}\)[\s\S]*?data-act="formula-cancel"[\s\S]*?data-act="formula-start"/, '爆款公式解读开始前显示引擎与发送范围');
+  assert.match(view, /renderCopilotXcosEngineNote\(m, 'topFormula', \{ count: m\.top\.length, page: m\.top\.filter\(\(p\) => p\.page\)\.length, rangeDays: s\.range, article: kind === 'article', reply: kind === 'reply' \}, \{ full: true \}\)[\s\S]*?data-act="formula-cancel"[\s\S]*?data-act="formula-start"/, '爆款公式解读开始前显示引擎与发送范围');
   assert.match(view, /p === 'xcos' \? 'X Creator OS'/, '结果标签不把 X Creator OS 的结果标成 Grok');
   assert.match(view, /点选后填入/, '发布按钮关闭时不提示「点选发布」');
 });

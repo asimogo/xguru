@@ -70,7 +70,8 @@ test('关闭：候选、次序、原分数与改动前的版本相同；旧账�
   assert.equal(PF.buildView(a, NOW), null);
   for (const bad of [null, 'x', [], 7, { enabled: 'yes', core: 3, related: null }]) {
     a.radarPrefilter = bad;
-    assert.deepEqual(PF.readPrefs(a), { enabled: false, core: '', related: '', feed: false, fold: false });
+    assert.deepEqual(PF.readPrefs(a), { enabled: false, core: '', related: '', feed: false, fold: false, engage: true });
+    assert.equal(PF.engageOn(a), false, '没有打开智能初筛时「参与筛选」不生效');
     assert.doesNotThrow(() => feed(a, list));
   }
 });
@@ -456,7 +457,7 @@ test('接线：加载顺序、检查脚本、按账号写入；模块里没有�
   const main = read('src', 'content', 'main.js');
   assert.match(main, /const updated = await S\.update\(h, fn\);\n\s+if \(h === handle\) acct = updated;/);
   const ingest = main.slice(main.indexOf('async function ingestTimeline('), main.indexOf('function finishRadarSync('));
-  assert.ok(ingest.indexOf('await setHandle(live, false)') > 0 && ingest.indexOf('await setHandle(live, false)') < ingest.indexOf('updateAccount(handle'));
+  assert.ok(ingest.indexOf('await followPageAccount()') > 0 && ingest.indexOf('await followPageAccount()') < ingest.indexOf('updateAccount(handle'));
   const branch = main.slice(main.indexOf("act === 'radar-smart'"), main.indexOf("act === 'bm-track'"));
   assert.match(branch, /rpForm\.toLowerCase\(\) === handle\.toLowerCase\(\)/);
   assert.doesNotMatch(branch, /openCopilot|triggerRadarSync|AB\.|C\./, '打开、重排、展开都不调用模型，也不重新采集');

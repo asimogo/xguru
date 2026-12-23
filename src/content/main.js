@@ -9,7 +9,7 @@
   if (window.__xguruMain) return;
   window.__xguruMain = true;
 
-  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, prefilter: PF, radarLearn: LN, feedMarks: FM, feedFold: FF, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosVoices: VX } = window.XP;
+  const { accountOwner: AO, pagePosts: PP, parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, prefilter: PF, radarLearn: LN, feedMarks: FM, feedFold: FF, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosFill: FT, xcosVoices: VX } = window.XP;
 
   /* X Creator OS：插件不通过内部接口代发任何内容（与 net-tap.js 的 ALLOW_API_POSTING 一致） */
   const API_POSTING_ENABLED = false;
@@ -48,12 +48,20 @@
       /* 战略徽章与分析面板：热点「智能初筛」在时间线上的分数，不评分时为 null */
       getFeedMark: (id) => {
         const path = location.pathname;
-        const m = FM.scores(acct, path) ? FM.markOf(id, acct, Date.now(), xcosCall('blockedHandles') || [], path) : null;
+        const m = FM.scores(acct, path) ? FM.markOf(id, acct, Date.now(), xcosCall('blockedHandles') || [], path, handledPosts()) : null;
         if (m) V.setLang(V.resolveLang(settings && settings.lang));
         return m ? V.feedMarkText(m) : null;
       },
+      /* 「参与筛选」（智能初筛里的开关）：该账号打开时返回它的数据，只供读取；还没读到或正在切换账号时为 null */
+      getEngageAccount: (h) => {
+        const same = (x) => String(x || '').toLowerCase() === String(h || '').toLowerCase();
+        return acct && same(handle) && same(acct.handle) && PF.engageOn(acct) ? acct : null;
+      },
+      refreshPanel: () => renderSoon(),
     },
   });
+  /** 当前账号处理过的帖子（creator-os.js）；拿不到时为 null，筛选照旧 */
+  const handledPosts = () => xcosCall('handledPosts', handle) || null;
 
   /* X Creator OS · 续写与回看（sequel.js，docs/GROWTH_ENGINE.md）：面板状态放在 ui.copilot（mode 'sequel'），
      只在点「请 AI 协助」时调用 AI；填入编辑器不发布、不建立关联；存储只经后台 xcos:growth-op */
@@ -74,7 +82,7 @@
       return v ? v.on : null;
     },
     fill: (text) => (window.XP.share && typeof window.XP.share.fillComposerText === 'function'
-      ? window.XP.share.fillComposerText(text, { autoPublish: false })
+      ? window.XP.share.fillComposerText(text, Object.assign({ autoPublish: false }, xcosFillOpts()))
       : Promise.resolve({ ok: false })),
   };
 
@@ -183,7 +191,7 @@
   let settings = null;
   let acct = null;
   /** 智能初筛的界面状态：兴趣表单、展开了哪些、刚移出的那条；切换账号时重置，免得把没保存的兴趣带到另一个账号 */
-  const newRadarSmart = () => ({ edit: false, draft: {}, more: false, low: false, rejected: false, similar: '', undo: null });
+  const newRadarSmart = () => ({ edit: false, draft: {}, more: false, low: false, rejected: false, handled: false, votes: 0, similar: '', undo: null });
   const ui = {
     collapsed: false,
     showSettings: false,
@@ -191,6 +199,7 @@
     settingsTab: 'general',
     syncing: false,
     syncNote: '',
+    loginSwitched: false, // 浏览器登录的已经是另一个账号：自动同步已停，提示刷新
     exportNote: '',
     dismissOnboard: false,
     onboardModal: false,
@@ -311,6 +320,7 @@
   let pending = []; // handle 识别前收到的数据
   let syncSeq = 0;
   let activeSync = null;
+  let ocrHeldAt = 0; // 收益因为归属无法证明而没存：10 分钟内不为它单独再取
   let syncNoteTimer = null;
   let exportNoteTimer = null;
   let onboardingSyncLock = false;
@@ -471,8 +481,47 @@
     }
   }
 
+  /* ---------- 浏览器登录的还是不是这个页面的账号（account-owner.js） ---------- */
+
+  /*
+   * 登录是整个浏览器共用的：别的标签页切换账号后，这个没刷新的页面还显示旧账号，请求拿回来的却是新账号的数据。
+   * 登录换过，或响应证明是别人的，就停下自动同步、不再存这个页面收到的账号数据，并提示刷新；登录换回来会自己恢复。
+   */
+  const readLogin = () => AO.loginId(document.cookie);
+  let loginAtLoad = readLogin();
+  let foreignFor = ''; // 响应证明登录的不是它时，记下页面上的账号
+  let loginWasOther = false;
+  let loginHeldAt = 0;
+
+  function loginSwitched() {
+    return AO.loginChanged(loginAtLoad, readLogin()) || Boolean(foreignFor && foreignFor === handle);
+  }
+
+  /** X 在本页切换账号时会先换登录再刷新，所以停顿 2 秒再提示；用户点了同步就立刻提示 */
+  function checkLogin(now) {
+    if (!loginAtLoad) loginAtLoad = readLogin();
+    const other = AO.loginChanged(loginAtLoad, readLogin());
+    if (loginWasOther && !other) foreignFor = ''; // 登录换回来了
+    loginWasOther = other;
+    if (!loginSwitched()) loginHeldAt = 0;
+    else if (!loginHeldAt) loginHeldAt = Date.now();
+    const show = Boolean(loginHeldAt) && (Boolean(now) || ui.loginSwitched || Date.now() - loginHeldAt >= 2000);
+    if (show === ui.loginSwitched) return;
+    ui.loginSwitched = show;
+    if (show) logEvent('warn', 'login.switched', { byResponse: Boolean(foreignFor && foreignFor === handle) });
+    renderSoon();
+  }
+
+  /** 存数据前按页面确认一次当前账号：刚打开页面时用的是上次缓存的，刚切换时定时检查还没轮到 */
+  async function followPageAccount() {
+    const live = detectHandle();
+    if (live && live !== handle) await setHandle(live, false);
+  }
+
   async function setHandle(h, fromCache) {
     if (!h || h === handle) return;
+    if (handle) loginAtLoad = readLogin(); // 页面自己换到了新账号，从现在的登录重新算
+    foreignFor = '';
     handle = h;
     xcosCall('setHandle', h);
     sequelCall('onHandle', h);
@@ -576,10 +625,13 @@
         body: null,
       };
     }
+    // 收益响应里没有账号标识：这一轮没有别的数据能证明是谁的，就不取
+    if (out.ocrApi && !out.accountOverviewDailyQuery && !out.contentPageQuery && !(a.userId && readLogin() === String(a.userId))) delete out.ocrApi;
     return out;
   }
 
-  async function ingest(msg) {
+  /** verified：来自已核对过归属的一轮自动同步 */
+  async function ingest(msg, verified) {
     const now = Date.now();
     if (msg.op === 'accountSettings' || msg.op === 'viewerProfile') {
       let info;
@@ -608,6 +660,12 @@
       return;
     }
     if (msg.op === 'ocrApi') {
+      // 收益没有账号标识：自动同步的要整轮核对过，页面自己加载的要求登录没有换过
+      await followPageAccount();
+      if (msg.fromReplay ? !verified : loginSwitched()) {
+        logEvent('warn', 'ingest.ocr_unverified', { fromReplay: Boolean(msg.fromReplay) });
+        return;
+      }
       let ocr = null;
       let format = 'json';
       if (msg.encoding === 'base64') {
@@ -664,8 +722,19 @@
         return;
       }
       if (!handle && ov.handle) await setHandle(ov.handle, false);
+      // 响应里没有 @用户名：先按页面确认当前账号，再核对数字 ID，不是这个账号的不存
+      await followPageAccount();
       if (!handle) return void pending.push(msg);
-      acct = await S.update(handle, (a) => {
+      const owner = handle;
+      const known = await S.load(owner);
+      const mismatch = S.overviewMismatch(known, ov, known.userId ? [] : await S.otherUserIds(owner))
+        || (!known.userId && loginSwitched() ? 'login_switched' : ''); // ID 还没绑定，登录又换过：绑上去就会认错
+      if (mismatch) {
+        logEvent('warn', 'ingest.overview_account_mismatch', { reason: mismatch, expected: owner });
+        if (mismatch !== 'other_account') foreignFor = owner;
+        return;
+      }
+      acct = await S.update(owner, (a) => {
         S.mergeOverview(a, ov, now);
         if (msg.tpl && (!msg.fromReplay || !a.syncTemplates || !a.syncTemplates[msg.op])) {
           a.syncTemplates = Object.assign({}, a.syncTemplates, { [msg.op]: msg.tpl });
@@ -686,12 +755,24 @@
         logEvent('warn', 'ingest.content_empty', { op: msg.op });
         return;
       }
+      await followPageAccount();
       const h = c.handle || handle;
       if (!h) return void pending.push(msg);
       if (!handle) await setHandle(h);
       if (h.toLowerCase() !== handle.toLowerCase()) {
         logEvent('warn', 'ingest.content_handle_mismatch', { got: h, expected: handle });
+        foreignFor = handle;
         return; // 不是当前登录账号的数据
+      }
+      if (c.handle) foreignFor = ''; // 收到的就是这个账号自己的
+      // 改了 @用户名：数字 ID 与另一个名字下的数据相同，先接过来再存这次的
+      if (c.handle && c.userId && !(await S.load(handle)).userId) {
+        const former = await S.adoptRenamed(handle, c.userId);
+        if (former) {
+          logEvent('info', 'account.renamed', { from: former, to: handle });
+          await loadSavedDrafts(handle);
+          showSyncNote(V.L(`已接上改名前 @${former} 的数据`, `Continued from @${former}`));
+        }
       }
       acct = await S.update(handle, (a) => {
         S.mergeContent(a, c, now, currentTz());
@@ -767,6 +848,52 @@
     }, 4000);
   }
 
+  /**
+   * 一轮自动同步结束（或超时）：攒下的响应先整轮核对归属，再一起存。对不上的整轮不存；
+   * 没有东西能证明归属时收益不存，其余照旧（每日曝光与内容各自还会再核对一次）。
+   */
+  async function settleSync(res) {
+    const round = activeSync;
+    if (!round || round.settling) return;
+    round.settling = true;
+    clearTimeout(round.timeout);
+    const parsed = (op, parse) => {
+      const msg = round.got.find((m) => m.op === op);
+      try {
+        return msg ? parse(JSON.parse(msg.body)) : null;
+      } catch (e) {
+        return null;
+      }
+    };
+    let out = res;
+    try {
+      if (round.got.length) {
+        const known = await S.load(round.owner);
+        const verdict = round.owner !== handle ? 'moved' : AO.loginChanged(loginAtLoad, readLogin()) ? 'mismatch' : AO.judgeRound(known, {
+          overview: parsed('accountOverviewDailyQuery', P.parseOverview),
+          content: parsed('contentPageQuery', P.parseContent),
+          others: known.userId ? [] : await S.otherUserIds(round.owner),
+          login: readLogin(),
+        });
+        if (verdict === 'ok' || verdict === 'unknown') {
+          if (verdict === 'ok') foreignFor = '';
+          else ocrHeldAt = Date.now();
+          // 内容响应带 @用户名，先存它：以前记错的数字 ID 会先改正
+          const list = round.got.filter((m) => verdict === 'ok' || m.op !== 'ocrApi');
+          for (const msg of list.sort((a, b) => Number(b.op === 'contentPageQuery') - Number(a.op === 'contentPageQuery'))) await ingest(msg, verdict === 'ok');
+          if (verdict === 'unknown') out = Object.assign({}, res, { synced: res.synced.filter((op) => op !== 'ocrApi') });
+        } else {
+          if (verdict === 'mismatch') foreignFor = round.owner;
+          logEvent('warn', 'sync.account_mismatch', { reason: verdict, expected: round.owner });
+          out = { synced: [], failed: [], dropped: true };
+        }
+      }
+    } finally {
+      finishSync(out);
+      checkLogin();
+    }
+  }
+
   function finishSync(res) {
     if (!activeSync) return;
     const { startedAt, timeout, reason } = activeSync;
@@ -783,7 +910,9 @@
         'sync.done',
         { reason, synced, failed, timings: res && res.timings ? res.timings : undefined }
       );
-      if (failed.length && !synced.length) {
+      if (res && res.dropped) {
+        renderSoon();
+      } else if (failed.length && !synced.length) {
         showSyncNote(V.L('自动同步暂未成功，打开分析页可重新同步', 'Auto sync failed; open Analytics to resync'));
       } else if (reason === 'manual' && !synced.includes('ocrApi') && !OCR_PATH.test(location.pathname)) {
         showSyncNote(V.L('已同步曝光；打开一次「收益」页后可同步收益', 'Views synced; open Rewards once to sync earnings'));
@@ -796,6 +925,7 @@
 
   async function triggerSync(reason) {
     if (ui.syncing || !handle || !acct) return;
+    if (AO.loginChanged(loginAtLoad, readLogin())) return checkLogin(true); // 登录已换人，取回来的不会是这个账号的
     if (reason === 'manual') {
       const prefix = handle.toLowerCase() + ':';
       for (const k of [...articleFetchAttempted]) {
@@ -835,8 +965,8 @@
     }
 
     const id = ++syncSeq;
-    const timeout = setTimeout(() => finishSync({ synced: [], failed: [{ op: 'timeout', status: 0 }] }), 20000);
-    activeSync = { id, startedAt: now, timeout, reason, hadOcrReq: !!replayTemplates.ocrApi };
+    const timeout = setTimeout(() => settleSync({ synced: [], failed: [{ op: 'timeout', status: 0 }] }), 20000);
+    activeSync = { id, startedAt: now, timeout, reason, hadOcrReq: !!replayTemplates.ocrApi, owner: handle, got: [] };
     window.postMessage({ source: 'xguru:sync-req', id, templates: replayTemplates }, location.origin);
   }
 
@@ -844,7 +974,7 @@
     if (!handle || !acct || !settings || ui.syncing || ui.showSettings) return;
     if (settings.autoSync === false) return;
     if (!safetyAllows('autoAnalyticsSync')) return;
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible' || loginSwitched()) return;
     const now = Date.now();
     const templates = acct.syncTemplates || {};
     const replayTemplates = buildReplayTemplates(acct, now);
@@ -853,7 +983,7 @@
     const u = acct.updated || {};
     const lastAttempt = u.syncAttempt || 0;
     const lastCore = Math.max(u.overview || 0, u.content || 0, lastAttempt);
-    const needOcrBackfill = !templates.ocrApi && !!replayTemplates.ocrApi && u.ocr > 0 && now - u.ocr >= 10 * 60000 && now - lastAttempt >= 30000;
+    const needOcrBackfill = !templates.ocrApi && !!replayTemplates.ocrApi && u.ocr > 0 && now - u.ocr >= 10 * 60000 && now - lastAttempt >= 30000 && now - ocrHeldAt >= 10 * 60000;
     if (needOcrBackfill || now - lastCore >= intervalMs) triggerSync('auto');
   }
 
@@ -922,6 +1052,24 @@
     await updateAccount(handle, (a) => { PF.vote(a, id, v, Date.now(), tweet); });
   }
 
+  /* 页面收到的推文先留在内存里：响应可能比账号数据、设置先到，刚切换账号时尤其如此 */
+  const heldTweets = new Map();
+
+  /** 认出账号后，把留着的推文里它自己写的记下来，补榜单里缺的那几条（page-posts.js）。没到时候就继续留着，下一次定时检查再看 */
+  async function fillPagePosts() {
+    if (!heldTweets.size) return;
+    if (!xcosWritingOn()) {
+      if (SAFE && SAFE.isLoaded()) heldTweets.clear(); // 设置已读到，是关着的
+      return;
+    }
+    if (!acct || !PP.isFor(acct, handle) || loginSwitched()) return;
+    const tweets = [...heldTweets.values()];
+    if (detectHandle() === handle) heldTweets.clear(); // 页面也确认是这个账号，不用再留
+    if (!PP.hasNews(acct, PP.own(tweets, acct, Date.now()))) return;
+    await updateAccount(handle, (a) => { PP.merge(a, PP.own(tweets, a, Date.now()), Date.now()); });
+    renderSoon();
+  }
+
   async function ingestTimeline(msg) {
     if (!msg || !msg.body) return;
     let json;
@@ -934,17 +1082,19 @@
     xcosCall('ingestJson', json);
     const now = Date.now();
     const tweets = R ? R.extractTimelineTweets(json) : [];
+    PP.hold(heldTweets, tweets, now);
     if (recordFeedMetrics(tweets)) scheduleTimelineScan();
     // 刚打开页面时用的是上次缓存的账号：写入前按页面核对一次，切换账号后的时间线不会记到旧账号名下
-    const live = detectHandle();
-    if (live && live !== handle) await setHandle(live, false);
+    await followPageAccount();
     if (!handle || !acct || !R) return;
     FM.remember(msg.op, tweets, now);
+    if (loginSwitched()) return; // 这是另一个账号的时间线，不记进这个账号的热点
     const hasRateWarn = msg.rateRemaining != null && Number.isFinite(Number(msg.rateRemaining)) && Number(msg.rateRemaining) <= 2;
     if (!tweets.length && !msg.tpl && !hasRateWarn) return;
 
+    const done = handledPosts();
     await updateAccount(handle, (a) => {
-      if (tweets.length) S.mergeRadarData(a, tweets, now);
+      if (tweets.length) S.mergeRadarData(a, tweets, now, done);
       S.updateRateLimit(a, msg.rateRemaining, msg.rateReset, 200, now);
       if (msg.tpl && (msg.op === 'HomeTimeline' || msg.op === 'HomeLatestTimeline')) {
         a.radarTemplates = Object.assign({}, a.radarTemplates, { [msg.op]: msg.tpl });
@@ -953,6 +1103,7 @@
         a.gqlTemplates = Object.assign({}, a.gqlTemplates, { [msg.op]: msg.tpl });
       }
     });
+    await fillPagePosts();
     renderSoon();
     maybeTriggerAutoPeek();
   }
@@ -977,6 +1128,7 @@
 
   function triggerRadarSync(reason) {
     if (ui.radarSyncing || !handle || !acct || isRateLimited()) return;
+    if (loginSwitched()) return reason === 'auto' ? undefined : checkLogin(true);
     const rTpl = acct.radarTemplates || {};
     const op = rTpl.HomeTimeline ? 'HomeTimeline' : (rTpl.HomeLatestTimeline ? 'HomeLatestTimeline' : 'HomeTimeline');
     const tpl = rTpl[op] || null;
@@ -1097,7 +1249,7 @@
   function checkBenchmarkAutoSync() {
     if (!handle || !acct || !settings || !B || ui.bmSyncing || ui.showSettings) return;
     if (!safetyAllows('autoBenchmarkSync')) return;
-    if (document.visibilityState !== 'visible' || isRateLimited()) return;
+    if (document.visibilityState !== 'visible' || isRateLimited() || loginSwitched()) return;
     const bms = acct.benchmarks && Array.isArray(acct.benchmarks.list) ? acct.benchmarks.list : [];
     if (!bms.length) return;
     const now = Date.now();
@@ -1225,6 +1377,9 @@
       if (recordFeedMetrics(tweets)) scheduleTimelineScan();
       FM.remember(msg.op, tweets, Date.now());
       scheduleTimelineScan();
+      // 打开的是自己的推文：公开浏览量用来补榜单里缺的那几条
+      PP.hold(heldTweets, tweets, Date.now());
+      await fillPagePosts();
     }
     if (msg.tpl && (msg.op === 'TweetDetail' || msg.op === 'TweetResultByRestId' || msg.op === 'NotificationsTimeline') && handle && acct) {
       try {
@@ -1704,6 +1859,12 @@
 
   function xcosWritingOn() {
     return Boolean(XD && typeof XD.outputLanguage === 'function' && SAFE && typeof SAFE.isLoaded === 'function' && SAFE.isLoaded() && SAFE.getConfig().enabled);
+  }
+
+  /** 「填入」之后放好光标、在编辑框旁提醒加一句自己的话（xcos-fill.js）；X Creator OS 关闭时与上游相同 */
+  function xcosFillOpts() {
+    if (!FT || !xcosWritingOn()) return {};
+    return { onFilled: (ctx) => FT.onFilled(ctx, { en: V.resolveLang(settings && settings.lang) === 'en', dark: isDark() }) };
   }
 
   /** source 为原推（原创的参考推文；回复为要回复的推文或评论）；没有原推时按账号战略的主要语言，再没有则按界面语言 */
@@ -2704,6 +2865,8 @@
 
     const now = Date.now();
     const m = V.buildModel(acct, settings, now);
+    // 「回复」榜、补了公开浏览量的榜单，只在点了解读之后才请求 AI
+    if (!force && (m.topKind === 'reply' || m.top.some((p) => p.page))) return;
     const sliceKey = m.topFormulaKey;
     const decision = C.shouldRefreshTopFormula({
       entry: m.aiFormula,
@@ -2726,7 +2889,7 @@
     const prompt = C.buildTopFormulaPrompt({
       topPosts: m.top,
       statsFacts: m.insights,
-      kind: settings.tab,
+      kind: m.topKind,
       rangeDays: settings.range,
       sortBy: settings.sortBy,
       lang: m.lang,
@@ -2945,7 +3108,10 @@
       window.postMessage({ source: 'xguru:ready' }, location.origin);
       return;
     }
-    if (ev.data.source === 'xguru:capture') ingest(ev.data);
+    if (ev.data.source === 'xguru:capture') {
+      if (ev.data.round && activeSync && activeSync.id === ev.data.round && !activeSync.settling) activeSync.got.push(ev.data);
+      else ingest(ev.data);
+    }
     else if (ev.data.source === 'xguru:timeline-capture') ingestTimeline(ev.data);
     else if (ev.data.source === 'xguru:tweet-ctx-capture') ingestTweetContextCapture(ev.data);
     else if (ev.data.source === 'xguru:tweet-ctx-done') {
@@ -3029,7 +3195,7 @@
         logEvent('info', 'net.gql_unmatched', { opName, host: gqlHost, method, path });
       }
     } else if (ev.data.source === 'xguru:sync-done' && activeSync && ev.data.id === activeSync.id) {
-      finishSync(ev.data);
+      settleSync(ev.data);
     } else if (ev.data.source === 'xguru:fetch-articles-done') {
       const d = ev.data;
       logEvent(d.ok ? 'info' : 'warn', 'articles.fetch_done', {
@@ -3100,7 +3266,7 @@
           return;
         }
         const main = document.querySelector('main[role="main"]') || document.querySelector('main');
-        if (!main || !handle) return;
+        if (!main || !handle || loginSwitched()) return;
         const primary = main.querySelector('[data-testid="primaryColumn"]') || main;
         const lines = (primary.innerText || '').split('\n');
         const ocr = P.parseOcrLines(lines);
@@ -3153,7 +3319,7 @@
         clearInterval(paywallTimer);
         return;
       }
-      if (!handle || !acct) return;
+      if (!handle || !acct || loginSwitched()) return;
       const hasOverview = !!(acct.daily && Object.keys(acct.daily).length > 0);
       const hasContentSynced = !!(acct.posts && acct.posts.length > 0) || !!(acct.updated && acct.updated.content > 0);
       const isEnrolled = !!(acct.ocr && acct.ocr.status === 'enrolled');
@@ -3227,6 +3393,8 @@
     const detected = detectHandle();
     if (detected && detected !== handle) setHandle(detected, false);
     else if (handle) syncProfileMeta();
+    checkLogin();
+    fillPagePosts();
     handleRouteChange();
     scheduleTimelineScan();
     if (!isPanelAllowed()) {
@@ -4867,7 +5035,7 @@
     /* X Creator OS 的调用方式只用于用户点击发起的巡检：上游引擎被关闭、写稿改用 X Creator OS 时不自动巡检 */
     if (XD && XD.currentEngine(settings, SAFE).id === 'xcos') return;
     if (!HOME_PATH.test(location.pathname) && !NOTIFICATIONS_PATH.test(location.pathname)) return;
-    if (document.visibilityState !== 'visible' || isRateLimited()) return;
+    if (document.visibilityState !== 'visible' || isRateLimited() || loginSwitched()) return;
     if (settings.replyGuardAutoPeek === false) return;
     if (ui.collapsed || ui.showSettings || ui.showPro || ui.onboardModal || ui.celebrateModal || ui.exposureModal) return;
     if ((ui.copilot && ui.copilot.open) || ui.replyGuard.modalOpen || ui.replyGuard.peekOpen) return;
@@ -5818,6 +5986,10 @@
       await updateAccount(handle, (a) => { PF.savePrefs(a, { feed: !PF.readPrefs(a).feed }); });
     } else if (act === 'radar-smart-fold') {
       await updateAccount(handle, (a) => { PF.savePrefs(a, { fold: !PF.readPrefs(a).fold }); });
+    } else if (act === 'radar-smart-engage') {
+      await updateAccount(handle, (a) => { PF.savePrefs(a, { engage: !PF.readPrefs(a).engage }); });
+    } else if (act === 'radar-smart-unhandle') {
+      await xcosCall('unhandle', v, b.dataset.h);
     } else if (act === 'radar-smart-edit') {
       ui.radarSmart = Object.assign(newRadarSmart(), { edit: !ui.radarSmart.edit });
     } else if (act === 'radar-smart-save') {
@@ -5831,7 +6003,9 @@
       }
     } else if (act === 'radar-smart-open') {
       const st = ui.radarSmart;
-      if (v === 'more' || v === 'low' || v === 'rejected') st[v] = !st[v];
+      if (v === 'more' || v === 'low' || v === 'rejected' || v === 'handled') st[v] = !st[v];
+      else if (v === 'votes') st.votes = st.votes ? 0 : 20;
+      else if (v === 'votes-more') st.votes += 20;
       else st.similar = st.similar === v ? '' : v;
     } else if (act === 'radar-smart-vote') {
       const n = Number(b.dataset.vote);
@@ -6512,21 +6686,13 @@
       /* X Creator OS：引用短评直接引用原推（xcos-quote.js）；关闭时与上游相同 */
       const quote = !isReply && QT && xcosWritingOn() ? QT.targetFor(ui.copilot) : null;
       const quoteUrl = quote ? quote.url : (!isReply && ui.copilot.templateId === 'quote' && src.url ? src.url : null);
-      let replyButton = null;
-      if (isReply && ui.copilot.replyTargetEl && ui.copilot.replyTargetEl.querySelector) {
-        const replyEl = ui.copilot.replyTargetEl;
-        replyButton = replyEl.querySelector('[data-testid="reply"]');
-        if (!replyButton) {
-          const grp = replyEl.querySelector('[role="group"]');
-          if (grp && grp.querySelectorAll) {
-            replyButton = [...grp.querySelectorAll('button, [role="button"]')]
-              .find((el) => !el.hasAttribute('data-xguru-write-btn')) || null;
-          }
-        }
-      }
+      const replyButton = isReply && window.XP.share && typeof window.XP.share.findReplyButton === 'function'
+        ? window.XP.share.findReplyButton(ui.copilot.replyTargetEl)
+        : null;
       const fillOpts = isReply
         ? { replyToId: src.id || '', replyButton, inlineComposerEl: ui.copilot.inlineComposerEl || null, autoPublish }
         : { quoteUrl, autoPublish, openQuote: quote ? (env) => QT.openQuoteComposer(quote, env) : null };
+      Object.assign(fillOpts, xcosFillOpts());
       ui.copilot.quoteFilling = Boolean(quote && !autoPublish);
       if (autoPublish || quote) {
         ui.copilot.publishing = true;
@@ -6597,6 +6763,9 @@
           : (r.ok
             ? V.L('已填入 X 发帖框，确认无误后点击发布即可', 'Loaded into X composer — review and post')
             : V.L('已打开发帖页并带入草稿', 'Opened X composer with draft'));
+      }
+      if (fillOpts.onFilled && !r.published && !r.needsCheck && (r.ok || r.intent)) {
+        ui.copilot.fillNote = FT.panelNote(ui.copilot.fillNote, textToFill, V.resolveLang(settings && settings.lang) === 'en');
       }
       if (isPanelAllowed() && handle && acct && settings) render();
       else renderCopilotPortal();
@@ -7825,7 +7994,7 @@
     xcosCall('decorate', needXcos ? targets : []);
     if (needMarks) { // 排在战略徽章之后：✓ / ✕ 要跟在它后面
       FM.decorate(targets, {
-        acct, handle, now: Date.now(), blocked: xcosCall('blockedHandles') || [],
+        acct, handle, now: Date.now(), blocked: xcosCall('blockedHandles') || [], handled: handledPosts(),
         onVote: (id, v, owner, tweet) => {
           if (v < 0) FF.touch(id, Date.now());
           return voteRadar(id, v, owner, tweet).then(renderSoon);
@@ -7833,7 +8002,7 @@
       });
     }
     // 离开主页时不动：帖子可能还在弹窗后面，改了高度会跳
-    if (needMarks && PF.foldOn(acct)) FF.apply(targets, { acct, handle, now: Date.now(), blocked: xcosCall('blockedHandles') || [] });
+    if (needMarks && PF.foldOn(acct)) FF.apply(targets, { acct, handle, now: Date.now(), blocked: xcosCall('blockedHandles') || [], handled: handledPosts() });
   }
   function scheduleTimelineScan() {
     if (timelineScanRaf) return;

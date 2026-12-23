@@ -157,9 +157,21 @@ AI 必须返回一个 JSON 对象。`validateAiOutput` 规则：
 
 被替换的 AI 原始行动保留在 `alternativeActions` 首位，原始建议另存 `aiRecommendedAction`。
 
+「参与筛选」打开时（ARCHITECTURE.md §7.17），对 PRIORITY_REPLY / REPLY / QUOTE 再依次检查，只会更保守，总分不变：
+
+| 情况 | 结果 |
+|---|---|
+| 正文在索取互动，或同稿已有处理记录 | → OBSERVE |
+| 没有对应格式的角度，或角度只有附和、复述 | → OBSERVE |
+| 信息增量低于 60 分，或不知道发布时间 | PRIORITY_REPLY → REPLY |
+
+备选行动经过同样的检查，被降级的行动不会从备选里冒出来。先核实、跳过与收藏研究不受影响。提示词多一条要求：先指出原帖中一个具体事实，再说明能补充什么。
+
+本地筛查的互粉、引流与索取互动规则，打开时只看作者自己的话。所以只是引用或分析这些话术的帖子不再被硬跳过，总分可能比关闭时高；这是唯一会放宽的地方。
+
 ### 5.5 缓存与去重
 
-缓存键：`<handle>|<strategyId>@<version>|<tweetId>|<textHash>|xcos.eval.v1`。
+缓存键：`<handle>|<strategyId>@<version>|<tweetId>|<textHash>|xcos.eval.v1`。「参与筛选」打开时在 Schema 版本前多一段 `engage.v1`，两种口径的结果各存各的。
 
 - 同一键的并发请求只发一次；结果写入 `xcos:data:<handle>.evaluations`（最多 600 条，超出删除最旧的）。
 - 战略版本、推文正文或 Schema 版本变化后，旧缓存不再命中。

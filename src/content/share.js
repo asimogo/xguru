@@ -41,7 +41,7 @@
     const e = m.earnings;
     const ne = e && e.nextEst;
     const s = m.sincePayout;
-    const topPosts = (m.top || []).slice(0, 3).map((p) => ({ text: p.text, impressions: p.impressions }));
+    const topPosts = (m.top || []).slice(0, 3).map((p) => ({ text: p.text || (p.kind === 'reply' ? L('（无文字）', '(no text)') : ''), impressions: p.impressions, page: Boolean(p.page) }));
     return {
       handle: m.handle,
       displayName: m.displayName || null,
@@ -61,6 +61,7 @@
       showProgress: m.showThresholdProgress,
       top: topPosts[0] || null,
       topPosts,
+      topKind: m.topKind,
       range: m.settings.range,
       dataTo: m.dataTo,
       now: m.now,
@@ -1795,7 +1796,9 @@
     if (topPosts.length) {
       shadowCard(g, cx, ty, cw, th, 36);
       font(g, 24, 800);
-      const tag = L(`🔥 近 ${d.range} 天最爆`, topPosts.length > 1 ? `🔥 Top posts · ${d.range}d` : `🔥 Top post · ${d.range}d`);
+      const tag = d.topKind === 'reply'
+        ? L(`🔥 近 ${d.range} 天最爆回复`, topPosts.length > 1 ? `🔥 Top replies · ${d.range}d` : `🔥 Top reply · ${d.range}d`)
+        : L(`🔥 近 ${d.range} 天最爆`, topPosts.length > 1 ? `🔥 Top posts · ${d.range}d` : `🔥 Top post · ${d.range}d`);
       const tagW = g.measureText(tag).width + 32;
       g.fillStyle = 'rgba(245,179,1,0.16)';
       rr(g, px, ty + 26, tagW, 42, 21);
@@ -1819,7 +1822,7 @@
         const midY = ry + rowH / 2;
 
         // 右侧曝光数 + 单位，与左侧标题垂直居中对齐
-        const unit = L('曝光', 'views');
+        const unit = item.page ? L('公开浏览', 'public views') : L('曝光', 'views');
         const imp = V_.fmtCount(item.impressions);
         g.textAlign = 'right';
         g.textBaseline = 'middle';
@@ -1911,20 +1914,51 @@
     return document;
   }
 
+  /*
+   * X 新版网页的编辑器是原生 textarea，没有 data-testid，靠外层的 data-composer（v1 / v2）识别。
+   * 只认正文框自己的属性（v1 是 aria-multiline，v2 是 aria-autocomplete="list"），
+   * 不会碰到投票选项、图片描述、搜索框和 Grok 输入框；旧版网页没有这些标记，走原来的查找。
+   */
+  const XWEB_EDITOR_SEL = '[data-composer] textarea[aria-multiline="true"], [data-composer] textarea[aria-autocomplete="list"]';
+
+  function isTextarea(el) {
+    return Boolean(el && /^TEXTAREA$/i.test(el.tagName || ''));
+  }
+
+  function xwebEditors(scope) {
+    if (!scope || !scope.querySelectorAll) return [];
+    return [...scope.querySelectorAll(XWEB_EDITOR_SEL)].filter((el) => !el.disabled && !el.readOnly && isVisibleElement(el));
+  }
+
+  /** 弹窗里的新版编辑器；串帖有好几个正文框时优先用光标所在的那个。首页和帖子页自带的输入框不在弹窗里，不算 */
+  function xwebDialogEditor() {
+    const list = xwebEditors(document).filter((el) => el.closest('[role="dialog"]'));
+    return list.find((el) => el === document.activeElement) || list[0] || null;
+  }
+
+  /** 帖子页上 X 自带的回复框（新版）。只在当前页面就是这条帖子时返回，避免回错对象 */
+  function xwebPageReplyEditor(replyToId) {
+    const here = String((root.location && root.location.pathname) || '').match(/\/status\/(\d+)/);
+    if (!here || here[1] !== String(replyToId || '')) return null;
+    return xwebEditors(document).find((el) => !el.closest('[role="dialog"]')) || null;
+  }
+
   function composerEditor() {
+    const xweb = xwebDialogEditor();
+    if (xweb) return xweb;
     const dialog = document.querySelector('[role="dialog"]');
     const eds = [...document.querySelectorAll('[data-testid="tweetTextarea_0"]')];
     const visibleByTestId = eds.find((e) => e.closest && e.closest('[role="dialog"]') && isVisibleElement(e));
     if (visibleByTestId) return visibleByTestId;
     if (dialog) {
-      const visibleTb = [...dialog.querySelectorAll('[role="textbox"][contenteditable="true"]')].find((e) => isVisibleElement(e));
+      const visibleTb = [...dialog.querySelectorAll('[role="textbox"][contenteditable="true"]')].find((e) => isVisibleElement(e) && !e.closest('[data-grok-composer]'));
       if (visibleTb) return visibleTb;
       const visibleContents = [...dialog.querySelectorAll('div[data-contents="true"]')].find((e) => isVisibleElement(e));
       if (visibleContents) return visibleContents;
     }
     const byTestId = eds.find((e) => e.closest && e.closest('[role="dialog"]'));
     if (byTestId) return byTestId;
-    return document.querySelector('[role="dialog"] [role="textbox"][contenteditable="true"]')
+    return [...document.querySelectorAll('[role="dialog"] [role="textbox"][contenteditable="true"]')].find((e) => !e.closest('[data-grok-composer]'))
       || document.querySelector('[role="dialog"] div[data-contents="true"]')
       || null;
   }
@@ -1934,7 +1968,7 @@
     if (ed) return ed;
     const btn = document.querySelector(
       'a[data-testid="SideNav_NewTweet_Button"], a[href="/compose/post"], nav a[aria-label="Post" i], nav a[aria-label="发帖"], nav button[aria-label="Post" i], nav button[aria-label="发帖"], header a[aria-label="Post" i], header a[aria-label="发帖"]'
-    );
+    ) || document.querySelector('[data-compose-fab]');
     if (!btn) return null;
     btn.click();
     return waitFor(composerEditor, 6000);
@@ -1963,7 +1997,25 @@
     editor.focus();
     const dt = new DataTransfer();
     dt.setData('text/plain', text);
-    editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+    editor.dispatchEvent(ev);
+    return ev;
+  }
+
+  /**
+   * 往新版 textarea 里填入：先发粘贴事件（v1 会自己接住并插入）；没有人接住、文字也没变时（v2 只处理文件），在光标处插入，
+   * 并如实报告为粘贴（insertFromPaste）。不冒充手动输入。已有文字保留，光标停在开头时接在末尾。
+   */
+  function insertIntoTextarea(editor, text, skipPasteEvent) {
+    const before = editor.value;
+    editor.focus();
+    if (before && editor.selectionStart === 0 && editor.selectionEnd === 0) editor.setSelectionRange(before.length, before.length);
+    if (!skipPasteEvent) {
+      const ev = insertText(editor, text);
+      if (ev.defaultPrevented || editor.value !== before) return;
+    }
+    editor.setRangeText(text, editor.selectionStart, editor.selectionEnd, 'end');
+    editor.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste', data: text, bubbles: true }));
   }
 
   async function waitForStableEditorText(editor, text, opts) {
@@ -2023,6 +2075,15 @@
         requiredMatches,
       });
       if (alreadyStable) return true;
+    }
+    if (isTextarea(editor)) {
+      const before = editor.value;
+      insertIntoTextarea(editor, text);
+      if (await waitForStableEditorText(editor, text, { timeout: pasteTimeout, interval, requiredMatches })) return true;
+      // 文字已经变了却对不上，不再插第二次，免得重复；一个字都没进去时才直接插入
+      if (editor.value !== before) return false;
+      insertIntoTextarea(editor, text, true);
+      return waitForStableEditorText(editor, text, { timeout: fallbackTimeout, interval, requiredMatches });
     }
     insertText(editor, text);
     if (await waitForStableEditorText(editor, text, { timeout: pasteTimeout, interval, requiredMatches })) {
@@ -2143,7 +2204,21 @@
 
   function findInlineEditor(container) {
     if (!container || !container.querySelector) return null;
-    return container.querySelector('[data-testid="tweetTextarea_0"], [role="textbox"][contenteditable="true"], [contenteditable="true"]');
+    return xwebEditors(container)[0] || container.querySelector('[data-testid="tweetTextarea_0"], [role="textbox"][contenteditable="true"], [contenteditable="true"]');
+  }
+
+  /** 一条帖子自己的回复按钮：旧版按 data-testid，新版按 data-engagement-action（标在按钮外层）；不能回复时为 null */
+  function findReplyButton(tweetEl) {
+    if (!tweetEl || !tweetEl.querySelector) return null;
+    const old = tweetEl.querySelector('[data-testid="reply"]');
+    if (old) return old;
+    const mark = tweetEl.querySelector('[data-engagement-action="reply"]');
+    if (mark) {
+      const btn = mark.closest('button, [role="button"]') || mark.querySelector('button, [role="button"]');
+      return btn && !isButtonDisabled(btn) ? btn : null;
+    }
+    const grp = tweetEl.querySelector('[role="group"]');
+    return (grp && [...grp.querySelectorAll('button, [role="button"]')].find((el) => !el.hasAttribute('data-xguru-write-btn'))) || null;
   }
 
   async function fillComposerText(text, opts) {
@@ -2161,17 +2236,20 @@
     let isInline = false;
 
     if (o.replyToId) {
-      if (o.inlineComposerEl && o.inlineComposerEl.isConnected) {
-        editor = findInlineEditor(o.inlineComposerEl);
+      // 新版会在加载完成后换掉整个回复框：原来的容器不在页面上时，改用同一帖子页上现在的那个
+      const inlineEditor = () => findInlineEditor(o.inlineComposerEl.isConnected ? o.inlineComposerEl : null)
+        || (o.inlineComposerEl.isConnected ? null : xwebPageReplyEditor(o.replyToId));
+      if (o.inlineComposerEl && (o.inlineComposerEl.isConnected || inlineEditor())) {
+        editor = inlineEditor();
         if (!editor) {
           const trigger = o.inlineComposerEl.querySelector('[data-testid="tweetTextarea_0_label"], [role="textbox"], [data-testid="tweetTextarea_0"]')
-            || [...o.inlineComposerEl.querySelectorAll('div, span')].find((el) => !el.closest('button, [role="button"]') && /发布你的回复|Post your reply/i.test(String(el.textContent || '')))
+            || [...o.inlineComposerEl.querySelectorAll('div, span')].find((el) => !el.closest('button, [role="button"]') && /发布你的回复|發佈你的回覆|Post your reply/i.test(String(el.textContent || '')))
             || o.inlineComposerEl;
           try { trigger.click(); } catch {}
-          editor = await waitFor(() => findInlineEditor(o.inlineComposerEl), t.editorTimeout != null ? t.editorTimeout : 2500);
+          editor = await waitFor(inlineEditor, t.editorTimeout != null ? t.editorTimeout : 2500);
         }
         if (editor) {
-          publishScope = o.inlineComposerEl;
+          publishScope = o.inlineComposerEl.isConnected ? o.inlineComposerEl : editor.closest('[data-composer]');
           isInline = true;
         }
       }
@@ -2192,7 +2270,11 @@
     if (editor) {
       const textOk = await fillEditorText(editor, clean, t);
       if (!autoPublish) {
-        if (textOk) return quoted ? { ok: true, quoted } : { ok: true };
+        if (textOk) {
+          // X Creator OS：放好光标、提醒加一句自己的话（xcos-fill.js）
+          if (typeof o.onFilled === 'function') o.onFilled({ editor, button: findSendButton(editor, publishScope, isReply), text: clean, quoted });
+          return quoted ? { ok: true, quoted } : { ok: true };
+        }
       } else {
         if (!textOk) return { ok: false, partial: true, stage: 'text', reason: 'text_not_ready' };
         const settleMs = t.settleBeforeSendMs != null ? t.settleBeforeSendMs : 350;
@@ -3119,6 +3201,8 @@ button.b.loading { opacity: .88; cursor: progress; }
     fillComposerText,
     postToX,
     findSendButton,
+    findReplyButton,
+    composerEditor,
     findFileInput,
     editableContains,
     normalizeComparableText,

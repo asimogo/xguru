@@ -68,7 +68,16 @@
       const names = String(card.textContent || '').toLowerCase().match(/@[a-z0-9_]{1,15}/g) || [];
       if (!ids.length && names.some((n) => n.startsWith(`@${target.handle.toLowerCase()}`))) return true;
     }
-    return false;
+    /* X 新版网页：卡片没有可识别的外层标记，看弹窗里有没有原推链接，或单独显示的作者账号。
+       正文高亮层是 aria-hidden，@ 补全在 listbox 里，都不算 */
+    if (!editor.closest('[data-composer]')) return false;
+    const shown = (el) => !el.contains(editor) && !el.closest('[aria-hidden="true"], [role="listbox"]');
+    const linked = [...dialog.querySelectorAll('a[href*="/status/"]')].some((a) => {
+      const info = shown(a) && C().parseStatusHref(a.getAttribute('href'));
+      return info && info.id === target.id;
+    });
+    return linked || [...dialog.querySelectorAll('span, a, div, p')].some((el) => shown(el)
+      && String(el.textContent || '').trim().toLowerCase() === `@${target.handle.toLowerCase()}`);
   }
 
   /**

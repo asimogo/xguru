@@ -147,6 +147,31 @@ test('连接码：能还原地址与密钥；少一截、http 地址、带帐号
   assert.equal((await X.newCode('http://127.0.0.1:8787')).url, 'http://127.0.0.1:8787');
 });
 
+test('下载连接码：连接码单独一行、整行贴回来能用；文件名不带连接码与服务地址', async () => {
+  const made = await X.newCode('https://sync.example.com');
+  const file = X.codeFile(made.code, made.url, '2026-12-24');
+  assert.equal(file.name, 'XGuru-连接码-2026-12-24.txt');
+  assert.equal(file.text[0], '\uFEFF');
+  const lines = file.text.slice(1).split('\r\n');
+  assert.equal(lines.filter((l) => l.includes('xcsync1.')).length, 1);
+  const line = lines.find((l) => l.startsWith('xcsync1.'));
+  assert.equal(line, made.code);
+  assert.deepEqual(X.parseCode(line), X.parseCode(made.code));
+  assert.match(file.text, /服务器：https:\/\/sync\.example\.com/);
+  assert.match(file.text, /不要发给别人/);
+  assert.match(file.text, /没有加密/);
+  assert.ok(!file.text.includes(made.tokenHash));
+
+  const read = (...p) => require('node:fs').readFileSync(require('node:path').join(__dirname, '..', ...p), 'utf8');
+  const panel = read('src/options/sync-panel.js');
+  assert.equal(panel.split("text: '下载连接码'").length - 1, 2, '刚生成时与连接后各一个');
+  assert.match(panel, /saveCode\(st\.made\.code, st\.made\.url\)/);
+  assert.match(panel, /await op\('code'\);\s*if \(res\.ok\) saveCode\(res\.code, st\.conn\.url\)/);
+  assert.match(read('src/options/options.js'), /SyncPanel\.create\(\{[^}]*\bdownload, stamp\b/);
+  const mf = JSON.parse(read('manifest.json'));
+  assert.deepEqual(mf.permissions, ['storage'], '不需要 downloads 权限');
+});
+
 test('重装或换电脑：填连接码后，设置、分身与风格卡、战略、记录、草稿都回来', async () => {
   const { b, a, srv } = await pair({ settings: Object.assign({}, S.DEFAULT_SETTINGS), 'acct:me': S.emptyAccount('Me') });
   const items = (c) => { const x = I.split(c.mem); for (const k of Object.keys(x)) if (I.kindOf(k) === 'stat') delete x[k]; return x; };

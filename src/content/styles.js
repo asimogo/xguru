@@ -151,6 +151,12 @@ b { font-weight: 700; }
 .sep { height: 1px; background: var(--line); margin: 12px -14px 10px; }
 .tophead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .tophead.small { margin: 6px 0 4px; }
+/* 三个标签时不放图标：右栏最窄 290px 也排得下一行 */
+.segs:has(> [data-act="tab"][data-v="reply"]) .tab-ic { display: none; }
+.segs:has(> [data-act="tab"][data-v="reply"]) .seg { padding: 2px 7px; white-space: nowrap; }
+.top-asof { color: var(--mute); font-size: 12px; margin: 0 0 4px; font-variant-numeric: tabular-nums; }
+.top-gap { line-height: 1.45; }
+.top-gap a { color: var(--blue); }
 .title { font-weight: 800; font-size: 14px; }
 .segs { display: inline-flex; background: var(--soft); border-radius: 8px; padding: 2px; }
 .lang-segs { display: flex; margin-top: 6px; }
@@ -1376,6 +1382,8 @@ b { font-weight: 700; }
 .rp-field b { color: var(--fg); font-size: 12px; }
 .rp-field .set-textarea { display: block; margin-top: 4px; min-height: 58px; }
 .rp-form-foot { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.rp-votes { margin-top: 9px; padding-top: 7px; border-top: 1px solid var(--line); }
+.rp-mark { flex: none; width: 13px; font-style: normal; font-size: 12px; font-weight: 700; text-align: center; color: var(--mute); }
 .rp-notes { margin-top: 4px; font-size: 11px; line-height: 1.7; color: var(--mute); overflow-wrap: anywhere; }
 .rp-notes .cp-tag { margin-right: 4px; }
 .cp-tag.rp-s, .cp-tag.rp-a { background: var(--blue); color: #fff; }
@@ -2140,6 +2148,7 @@ b { font-weight: 700; }
 .cp-restored { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; padding: 5px 9px; border-radius: 9px; background: rgba(0,186,124,.1); font-size: 11.5px; font-weight: 600; color: var(--fg); }
 .cp-stale { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0 8px; padding: 7px 10px; border-radius: 9px; background: rgba(255,173,31,.16); font-size: 11.5px; font-weight: 600; line-height: 1.45; color: var(--fg); }
 .cp-stale .cp-mute-act { flex: none; color: var(--blue); }
+.cp-stale.login-other { margin: 8px 14px 0; }
 .cp-saved { font-size: 10.5px; color: var(--mute); white-space: nowrap; cursor: help; }
 .cp-saved.err { color: var(--bad); font-weight: 600; }
 /* X Creator OS：原创的多个方向用分页切换（点哪个就显示并选中哪个），代替横向滑动；卡片头的方向名与「已选中」由分页显示 */
@@ -3350,6 +3359,7 @@ b { font-weight: 700; }
 .seq-home-btn:hover, .post-seq:hover, .seq-home-btn:focus-visible, .post-seq:focus-visible { color: var(--blue); border-color: var(--blue); background: rgba(29,155,240,.08); outline: none; }
 .post-row.has-seq { display: flex; align-items: center; gap: 4px; }
 .post-row.has-seq > .post { flex: 1 1 auto; min-width: 0; margin-right: 0; }
+.post-row.has-seq .meta b { white-space: nowrap; }
 .seq-wrap { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--fg); }
 .seq-nav { margin-top: 4px; }
 .seq-parent { padding: 8px 10px; border-radius: 10px; background: var(--soft); border: 1px solid var(--line); min-width: 0; }

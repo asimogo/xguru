@@ -3,7 +3,8 @@
  * 1. L0 本地初筛：广告、互关互推、垃圾引流、诱导互动、排除领域、黑白名单、已处理、重复、时效、语言、赛道关键词；
  * 2. L1 AI 评估：构造提示词（推文正文作为不可信数据隔离）、解析与严格校验 AI 输出；
  * 3. 本地约束：按用户权重计算总分，应用赛道相关性闸门、风险降级、分档与推荐行动一致性、事实核查、已处理；
- * 4. 缓存键：账号 + 战略 id@版本 + 推文 ID + 正文指纹 + 评估 Schema 版本。
+ * 4. 缓存键：账号 + 战略 id@版本 + 推文 ID + 正文指纹 + 评估 Schema 版本；「参与筛选」打开时再加它的提示词版本；
+ * 5. 「参与筛选」（初筛结果的 engage，docs/ARCHITECTURE.md §7.17）：诱导只看作者自己的话，参与建议要有具体角度；只收紧、不抬高，也不另扣分。
  * 规则结果永远标注 source='local'，不输出数字分，避免伪装成 AI 评分。
  */
 (function (root) {
@@ -13,8 +14,13 @@
   const TM = isNode ? require('./text-match.js') : (root.XP && root.XP.textMatch);
   const ST = isNode ? require('./strategy.js') : (root.XP && root.XP.strategy);
   const AB = isNode ? require('./ai-brain.js') : (root.XP && root.XP.aiBrain);
+  const BT = isNode ? require('./bait.js') : (root.XP && root.XP.bait);
 
   const SCHEMA_VERSION = 'xcos.eval.v1';
+  /** 「参与筛选」：提示词或约束改动时换版本，旧结果不再沿用 */
+  const ENGAGE_VERSION = 'engage.v1';
+  /** 「优先回复」要求的原创信息增量下限。本地试行的产品选择，不是平台规则 */
+  const ENGAGE_MIN_ORIGINALITY = 60;
   const HOUR_MS = 3600000;
   const MAX_TWEET_CHARS = 2000;
   const MAX_QUOTED_CHARS = 600;
@@ -149,7 +155,7 @@
 
   /**
    * L0 本地初筛。facts 为推文事实（radar.extractTweetFacts 或 DOM 兜底），strategy 为当前账号战略。
-   * ctx: { now, handled: {choice, at}|null, duplicateOf: tweetId|null, selfHandle }
+   * ctx: { now, handled: {choice, at}|null, duplicateOf: tweetId|null, selfHandle, engage, handledTwin: 同一篇稿里处理过的另一条|null }
    */
   function localScreen(facts, strategy, ctx) {
     const c = ctx || {};
@@ -165,8 +171,15 @@
     const author = String(f.authorHandle || '').toLowerCase();
 
     if (f.isPromoted) flags.push(flag('promoted', '广告 / 推广', 'hard'));
+    // 「参与筛选」：只看作者自己的话，引用、分析与劝阻里提到的不算；索取互动与智能初筛同一口径
+    const bait = c.engage ? BT.detect(f.text) : null;
+    const own = c.engage ? BT.ownText(f.text) : folded;
     for (const p of SCREEN_PATTERNS) {
-      const m = folded.match(p.re);
+      if (c.engage && p.id === 'engagement_bait') {
+        if (bait) flags.push(flag(p.id, p.label, p.severity, bait.detail || bait.kind));
+        continue;
+      }
+      const m = own.match(p.re);
       if (m) flags.push(flag(p.id, p.label, p.severity, m[0].slice(0, 20)));
     }
 
@@ -208,6 +221,7 @@
     if (c.handled) {
       flags.push(flag('handled', `你已处理过（${ACTION_LABELS[c.handled.choice] || c.handled.choice || '已记录'}）`, 'soft'));
     }
+    if (c.engage && c.handledTwin) flags.push(flag('handled_twin', '同稿已有处理记录', 'soft'));
     if (c.duplicateOf) flags.push(flag('duplicate_text', '与另一条推文正文相同（可能是搬运或批量发布）', 'soft'));
     const compact = folded.replace(/\s+/g, '');
     // 正文长度只看本帖（去掉 @提及 与链接），被引用推文的内容不算本帖的信息量
@@ -243,6 +257,7 @@
       ageHours: ageHours == null ? null : Math.round(ageHours * 10) / 10,
       textHash,
       evaluatedAt: now,
+      ...(c.engage ? { engage: true } : {}), // 提示词、约束与缓存键都跟着初筛结果走，中途切换开关也不会混用
     };
   }
 
@@ -306,6 +321,9 @@
     return '简体中文';
   }
 
+  /** 「参与筛选」打开时加入评估规则的要求 */
+  const ENGAGE_PROMPT = '先指出原帖中一个具体事实、争议或尚未回答的问题，再判断当前账号能补充什么。优先考虑可核对的数据口径、案例、专业判断、反例或有明确对象的问题。把能补充的内容写进原有 originalAngles 的 infoGain，选择对应 format。若这句建议可以原封不动套到十条不相关的帖子上，就不够具体。不能编造我的经历、论文结论、运营数字或未提供的材料。若只有附和、重复结论、无关自荐或索取互动，优先观察或跳过。若有独立论点适合引用，写清它与原帖的差异。涉及待核实事实时先核实。保留账号的表达风格，分别判断讽刺观点和针对个人的攻击。不要凭作者粉丝数、蓝标或视频格式判断价值。';
+
   /**
    * 构造 L1 评估消息。返回 { messages, sentFields } —— sentFields 列出本次会发送给 AI 的数据范围，供界面展示。
    */
@@ -332,6 +350,7 @@
       '8. 各维度分数相互独立：relevance 只看与账号赛道的相关程度；timing 考虑发布时长与讨论是否仍在进行。',
       '9. 信息不足以判断时，needsHumanJudgment=true，而不是勉强给出高分或低分。',
       `10. 所有自然语言字段使用${outLang}。`,
+      ...(screen && screen.engage ? [`11. ${ENGAGE_PROMPT}`] : []),
       '',
       '行动枚举含义：PRIORITY_REPLY 优先回复；REPLY 回复；QUOTE 引用解读；ORIGINAL_POST 以此为灵感写独立原创主帖；ARTICLE 发展为深度长文；SAVE_FOR_RESEARCH 收藏研究；BENCHMARK_CANDIDATE 作者值得列为标杆候选；OBSERVE 暂时观察；SKIP 跳过；VERIFY_FIRST 先核实再决定。',
       '',
@@ -609,10 +628,49 @@
 
   /* ---------- 本地约束与最终结果 ---------- */
 
-  function cacheKeyFor(handle, strategy, tweetId, textHash) {
+  /** engage：「参与筛选」打开时的结果另存一份，两种口径互不覆盖。Schema 版本始终在最后（备份导入靠它校验） */
+  function cacheKeyFor(handle, strategy, tweetId, textHash, engage) {
     const h = String(handle || '').replace(/^@/, '').toLowerCase();
     const sid = strategy ? `${strategy.id}@${strategy.version}` : 'none';
-    return `${h}|${sid}|${String(tweetId || '')}|${String(textHash || '')}|${SCHEMA_VERSION}`;
+    return `${h}|${sid}|${String(tweetId || '')}|${String(textHash || '')}|${engage ? `${ENGAGE_VERSION}|` : ''}${SCHEMA_VERSION}`;
+  }
+
+  /* 附和、复述、泛泛而谈的词：去掉以后什么都不剩，就是套话。只比对文字，不判断观点好坏 */
+  const CLICHE_RE = /说得?(?:太|真|很)?(?:好|对)|讲得?(?:太|真|很)?(?:好|对)|写得?(?:太|真|很)?(?:好|对)|(?:很|太|非常)?有道理|赞同|认同|同意|支持|附和|学习了|受教|受益匪浅|感谢|谢谢|分享|点赞|转发|收藏|期待|干货|精彩|厉害|优秀|不错|值得|表示|表达|复述|重复|强调|呼应|总结|肯定|原帖|原文|原推|作者|观点|结论|内容|看法|想法|感受|意见|重要性|补充|提供|更多|自己|个人|一下|简单|互动|祝福|恭喜|鼓励|加油|顶(?:一个)?|(?:情绪)?价值|不同|专业|深入|深度|角度|视角|思考|启发|引发|延伸|讨论|话题|信息|增量|大家|读者|从|well said|great (?:post|point|thread|insight)s?|nice (?:post|one)|(?:i )?(?:totally |fully |completely )?agree[ds]?(?: with (?:the )?(?:author|post|this|you))?|so true|thanks?(?: you)?(?: for (?:sharing|this|the post))?|love (?:this|it)|good (?:point|post)|interesting|support|restate|repeat|the|this|author|post|point|view/g;
+  const FILLER_RE = /[的了和与及并也很真太就是对其我你他它这那有在来去让给把将再可以能会并且以及\s\p{P}\p{S}]/gu;
+
+  /** 能用的角度：标题与信息增量都有，格式对得上，且去掉套话后还剩内容 */
+  function usableAngles(angles, format) {
+    return (angles || []).filter((a) => {
+      if (!a || a.format !== format || !a.title || !a.infoGain) return false;
+      const rest = (TM ? TM.foldText(a.infoGain) : String(a.infoGain).toLowerCase()).replace(CLICHE_RE, ' ').replace(FILLER_RE, '');
+      return [...rest].length >= (/\p{Script=Han}/u.test(rest) ? 2 : 4);
+    });
+  }
+
+  const JOIN_ACTIONS = new Set(['PRIORITY_REPLY', 'REPLY', 'QUOTE']);
+
+  /**
+   * 「参与筛选」对回复与引用的约束，在原有约束之后执行；只会把行动改得更保守。
+   * 返回 { action, why }，why 是原因。
+   */
+  function limitEngagement(action, ai, screen) {
+    if (!JOIN_ACTIONS.has(action)) return { action };
+    const has = (id) => (screen.flags || []).find((x) => x.id === id);
+    const to = (next, why) => ({ action: next, why });
+    const bait = has('engagement_bait');
+    if (bait) return to('OBSERVE', `正文在索取互动${bait.detail ? `（${bait.detail}）` : ''}`);
+    if (has('handled_twin')) return to('OBSERVE', '同稿已有处理记录');
+    const format = action === 'QUOTE' ? 'quote' : 'reply';
+    if (!usableAngles(ai.originalAngles, format).length) {
+      const word = format === 'quote' ? '引用' : '回复';
+      return to('OBSERVE', (ai.originalAngles || []).some((a) => a.format === format) ? `${word}角度只有附和或复述原帖` : `没有可用的${word}角度`);
+    }
+    if (action !== 'PRIORITY_REPLY') return { action };
+    const gain = ai.dimensionScores.originality.score;
+    if (gain < ENGAGE_MIN_ORIGINALITY) return to('REPLY', `信息增量 ${gain} 分，低于「优先回复」要求的 ${ENGAGE_MIN_ORIGINALITY} 分`);
+    if (screen.ageHours == null) return to('REPLY', '不知道发布时间，无法确认时机');
+    return { action };
   }
 
   /**
@@ -658,46 +716,51 @@
 
     const tier = tierFor(overall, thresholds);
     const aiAction = ai.recommendedAction;
-    let action = aiAction;
-    const alternatives = ai.alternativeActions.slice();
-    const pushAlt = (a) => { if (a && a !== action && !alternatives.includes(a)) alternatives.unshift(a); };
-
-    if (hardFlags.length && action !== 'SKIP') {
-      const prev = action;
-      action = 'SKIP';
-      pushAlt(prev);
-      adjustments.push(`本地规则识别到风险，推荐行动改为「${ACTION_LABELS.SKIP}」`);
-    }
-
-    const downgraded = downgradeAction(action, tier);
-    if (downgraded !== action) {
-      adjustments.push(`AI 建议「${ACTION_LABELS[action]}」与分档「${TIERS[tier].label}」不一致，改为「${ACTION_LABELS[downgraded]}」`);
-      const prev = action;
-      action = downgraded;
-      pushAlt(prev);
-    } else if (tier === 'high' && (action === 'SKIP' || action === 'OBSERVE')) {
-      adjustments.push(`AI 建议「${ACTION_LABELS[action]}」比分数更保守，保留 AI 的建议`);
-    }
-
-    if (ai.requiresFactCheck && ENGAGE_ACTIONS.has(action)) {
-      const prev = action;
-      action = 'VERIFY_FIRST';
-      pushAlt(prev);
-      adjustments.push('推文含待核实的事实主张，参与前先核实');
-    }
-
+    const engage = Boolean(screen.engage);
     const stale = (screen.flags || []).find((x) => x.id === 'stale');
-    if (stale && action === 'PRIORITY_REPLY') {
-      action = 'REPLY';
-      adjustments.push(`${stale.label}，「优先回复」改为「回复」`);
-    }
-
     const handled = (screen.flags || []).find((x) => x.id === 'handled');
-    if (handled && action !== 'SKIP') {
-      const prev = action;
-      action = 'SKIP';
-      pushAlt(prev);
-      adjustments.push(`${handled.label}，不重复参与`);
+
+    /** 一个行动经过全部约束后变成什么；notes 是每一步的说明，dropped 是被换掉的行动 */
+    const constrain = (from) => {
+      const notes = [];
+      const dropped = [];
+      let action = from;
+      let why = '';
+      const change = (next, note, reason) => {
+        dropped.push(action);
+        action = next;
+        notes.push(note);
+        why = reason;
+      };
+      if (hardFlags.length && action !== 'SKIP') change('SKIP', `本地规则识别到风险，推荐行动改为「${ACTION_LABELS.SKIP}」`, `本地规则识别到风险（${hardFlags.map((x) => x.label).join('、')}）`);
+      const downgraded = downgradeAction(action, tier);
+      if (downgraded !== action) {
+        change(downgraded, `AI 建议「${ACTION_LABELS[action]}」与分档「${TIERS[tier].label}」不一致，改为「${ACTION_LABELS[downgraded]}」`, `总分 ${overall}，属于「${TIERS[tier].label}」`);
+      } else if (tier === 'high' && (action === 'SKIP' || action === 'OBSERVE')) {
+        notes.push(`AI 建议「${ACTION_LABELS[action]}」比分数更保守，保留 AI 的建议`);
+      }
+      if (ai.requiresFactCheck && ENGAGE_ACTIONS.has(action)) change('VERIFY_FIRST', '推文含待核实的事实主张，参与前先核实', '有待核实的事实主张');
+      if (stale && action === 'PRIORITY_REPLY') {
+        action = 'REPLY'; // 只是降一级，不算换掉
+        notes.push(`${stale.label}，「优先回复」改为「回复」`);
+      }
+      if (engage) {
+        const limited = limitEngagement(action, ai, screen);
+        if (limited.action !== action) change(limited.action, `${limited.why}，「${ACTION_LABELS[action]}」改为「${ACTION_LABELS[limited.action]}」`, limited.why);
+      }
+      if (handled && action !== 'SKIP') change('SKIP', `${handled.label}，不重复参与`, handled.label);
+      return { action, notes, dropped, why };
+    };
+
+    const settled = constrain(aiAction);
+    const { action } = settled;
+    adjustments.push(...settled.notes);
+    let alternatives = ai.alternativeActions.slice();
+    if (engage) {
+      // 备选同样要通过约束：刚降级的行动不会又从备选里冒出来
+      alternatives = alternatives.filter((x) => constrain(x).action === x);
+    } else {
+      for (const x of settled.dropped) if (x !== action && !alternatives.includes(x)) alternatives.unshift(x);
     }
 
     const needsHumanJudgment = !!(ai.needsHumanJudgment || ai.confidence < minConfidence);
@@ -748,12 +811,50 @@
       model: c.model || '',
       channel: c.channel === 'manual' || c.channel === 'chatgpt' ? c.channel : 'api',
       evaluatedAt: now,
-      cacheKey: cacheKeyFor(handle, st, facts.id, screen.textHash),
+      cacheKey: cacheKeyFor(handle, st, facts.id, screen.textHash, engage),
+      ...(engage ? {
+        engage: ENGAGE_VERSION,
+        // 读缓存时要从 AI 的原始输出重新套用约束，这两项在上面已经是处理过的
+        aiAlternativeActions: ai.alternativeActions.slice(),
+        aiNeedsHumanJudgment: ai.needsHumanJudgment === true,
+        advice: adviceText(action, settled.why, ai),
+      } : {}),
     };
+  }
+
+  /** 「建议回复：……」「建议观察：……」冒号后面的那句：建议参与的说能补充什么，被本地约束改过的说原因，其余用 AI 的第一条理由 */
+  function adviceText(action, why, ai) {
+    const angle = JOIN_ACTIONS.has(action) && usableAngles(ai.originalAngles, action === 'QUOTE' ? 'quote' : 'reply')[0];
+    return angle ? angle.title : why || ai.reasons[0] || '';
+  }
+
+  /**
+   * 读缓存：用保存的 AI 原始输出与现在的初筛结果，把约束重新套用一遍（处理状态、帖龄会变）。
+   * 每次都从原始分算起，不会重复扣分；只影响显示，不写回历史。ctx：{ strategy, screen }；「参与筛选」关闭时原样返回。
+   */
+  function refreshEvaluation(record, ctx) {
+    if (!record || record.engage !== ENGAGE_VERSION || !ctx.screen.engage) return record;
+    const ai = Object.assign({}, record, {
+      recommendedAction: record.aiRecommendedAction || record.recommendedAction,
+      alternativeActions: record.aiAlternativeActions || [],
+      needsHumanJudgment: record.aiNeedsHumanJudgment === true,
+      confidence: record.confidence || 0,
+    });
+    return Object.assign({}, record, finalizeEvaluation(ai, Object.assign({}, ctx, {
+      facts: { id: record.tweetId, url: record.tweetUrl, authorHandle: record.authorHandle },
+      handle: record.accountId,
+      now: record.evaluatedAt,
+      model: record.model,
+      channel: record.channel,
+      warnings: record.warnings,
+    })), { cacheKey: record.cacheKey, textHash: record.textHash });
   }
 
   const api = {
     SCHEMA_VERSION,
+    ENGAGE_VERSION,
+    ENGAGE_MIN_ORIGINALITY,
+    ENGAGE_PROMPT,
     ACTIONS,
     ACTION_LABELS,
     ENGAGE_ACTIONS,
@@ -774,6 +875,8 @@
     validateAiOutput,
     parseAiOutput,
     finalizeEvaluation,
+    refreshEvaluation,
+    usableAngles,
     cacheKeyFor,
     RELAY_ID_RE,
     RELAY_REPLY_MAX,

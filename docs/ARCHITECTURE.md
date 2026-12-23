@@ -58,7 +58,7 @@
 | `src/core/log.js` | 诊断日志（过滤敏感字段） | 复用 |
 | `src/content/view.js` | 面板、设置、徽章、弹窗的 HTML | 保留；仅按安全策略隐藏「一键发布」 |
 | `src/content/main.js` | 采集入库、同步调度、页内注入、事件处理 | 增加安全策略检查与少量挂钩 |
-| `src/content/share.js` | 分享海报、填入编辑器 / 自动发布 | 按安全策略关闭自动点击发布 |
+| `src/content/share.js` | 分享海报、填入编辑器 / 自动发布 | 按安全策略关闭自动点击发布；认得 X 新版网页的编辑器（§7.18） |
 | `src/page/net-tap.js` | 被动采集 + 只读重放 + `CreateTweet` 代发 | 代发以构建常量关闭 |
 | `src/background.js` | 打开 x.com、自定义 API 请求、Pro 请求 | 增加 Pro 阻断与新的 AI 网关 |
 
@@ -107,6 +107,11 @@
 | 文件 | 运行环境 | 职责 |
 |---|---|---|
 | `src/core/text-match.js` | 内容脚本 / 设置页 / Node | 简繁与全半角折叠、关键词编译与匹配、语言判断、文本哈希 |
+| `src/core/bait.js` | 内容脚本 / Node | 「参与筛选」的诱导识别（§7.17）：取出作者自己的话，判断是不是在索取互动；纯函数 |
+| `src/core/reply-review.js` | 内容脚本 / Node | 「参与筛选」的回复审核提示（§7.19）：按 X 公开代码的门槛判断回复由哪一级模型审核，并给出中英文说明；纯函数 |
+| `src/core/account-owner.js` | 内容脚本 / Node | 数据是哪个 X 账号的（§7.23）：读登录 ID、判断一轮同步的归属、改名后的接续；不读写存储，不发请求 |
+| `src/core/page-posts.js` | 内容脚本 / Node | 用页面上的公开浏览量补榜单里缺的推文（§7.24）；不发请求，不读写存储 |
+| `src/core/xweb-tweet.js` | 内容脚本 / Node | X 新版网页的推文格式换算成旧字段（§7.20）；`radar.js` 与 `copilot.js` 共用；纯函数 |
 | `src/core/prefilter.js` | 内容脚本 / Node | 热点「智能初筛」（§7.16）：兴趣解析、规则过滤、近似去重、计分、名额分配、补充候选；参数集中在 `CONFIG`；纯函数 |
 | `src/content/feed-marks.js` | 内容脚本 / Node | 「智能初筛」的时间线标分（§7.16）：记住主页两条时间线与帖子页的推文（只在内存，≤800 条）、按帖子放标记、点按钮回传反馈 |
 | `src/content/feed-fold.js` | 内容脚本 / Node | 「智能初筛」的时间线折叠（§7.16）：判断折不折（`decide`）、收成一行与展开、X 重建帖子时在绘制前折好（`refold`）；记录只在内存 |
@@ -118,6 +123,7 @@
 | `src/core/xcos-drafts.js` | 内容脚本 / Node | 写稿草稿自动保存（§7.11）：存什么、读出校验、保留期与份数上限、接回规则、列表内容；存储读写 |
 | `src/core/xcos-voices.js` | 内容脚本 / 设置页 / Node | 写作分身（§7.14）：排列顺序、使用次数、输入时从分身库匹配 |
 | `src/content/xcos-quote.js` | 内容脚本 / Node | 「引用短评」直接引用原推（§7.12）：判断哪些草稿要引用、找原推的转推按钮与菜单里的「引用」、确认引用卡片 |
+| `src/content/xcos-fill.js` | 内容脚本 / Node | 「填入」之后的光标定位与提醒（§7.21）：找位置、在两种编辑器里放光标、编辑框旁的提醒条 |
 | `src/core/xcos-upstream.js` | 设置页 / Node | 全量备份里的上游设置（§7.9）：带哪些、不带哪些及原因、导入校验、变化列表、合并对标账号与黑名单 |
 | `src/core/xcos-sync-items.js` | 后台 / 设置页 / Node | 云端同步（§7.15）：哪些内容同步、怎么拆成小项与写回、两边都改过时怎么合、内容指纹、给人看的名称；纯函数 |
 | `src/core/xcos-sync.js` | 后台 / 设置页 / Node | 云端同步（§7.15）：连接码、密钥派生与加密、请求与错误说明、同步过程（扫描 → 读取 → 送出） |
@@ -250,7 +256,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 ### 7.5 内容脚本加载顺序
 
-`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `xcos-drafts.js` → `xcos-voices.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `radar-learn.js` → `prefilter.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `feed-marks.js` → `feed-fold.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
+`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `tz.js` → `account-owner.js` … `estimate.js` → `xweb-tweet.js` → `radar.js` → `page-posts.js` … `ai-brain.js`）→ `text-match.js` → `bait.js` → `reply-review.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `xcos-drafts.js` → `xcos-voices.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `radar-learn.js` → `prefilter.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `feed-marks.js` → `feed-fold.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `xcos-quote.js` → `xcos-fill.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
 
 ### 7.6 帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式（Phase 2 先行项）
 
@@ -487,6 +493,7 @@ setHandle → loadSavedDrafts：读出并校验，清掉过期与损坏的
 ```
 
 - 按钮与菜单的选择器：`[data-testid="retweet"]` / `unretweet` / `[data-engagement-action="retweet"]`；菜单项优先按 `href="/compose/post"` 认，其次按文字；`retweetConfirm`、`unretweetConfirm` 一律排除。X 改版后认不出时会走链接，不会误点。
+- X 新版网页的引用卡片没有可识别的外层标记，改看弹窗里有没有原推链接，或单独显示的作者账号；正文高亮层与 @ 补全列表不算。
 - 「一键发布」只在 `card` 时继续点发布，其他情况只填入。
 
 ### 7.13 更新后的旧页面
@@ -544,7 +551,7 @@ setHandle → loadSavedDrafts：读出并校验，清掉过期与损坏的
 - 认不出的项（别的电脑上版本更新）：不动它。
 - 续写记录原本由后台按账号排队写入，同步写回时排在同一个队列里（`syncLock`）。
 
-**连接码**：`xcsync1.<服务地址>.<密钥>`，在设置页生成。密钥经 HKDF 得到两把互不相关的：访问令牌交给服务器验证，加密密钥（AES-GCM）不离开各台电脑。服务器只存访问令牌的 SHA-256。项的名字参与校验，服务器不能把一项的密文换到另一项上。
+**连接码**：`xcsync1.<服务地址>.<密钥>`，在设置页生成。密钥经 HKDF 得到两把互不相关的：访问令牌交给服务器验证，加密密钥（AES-GCM）不离开各台电脑。服务器只存访问令牌的 SHA-256。项的名字参与校验，服务器不能把一项的密文换到另一项上。「下载连接码」（`codeFile`）在设置页用 Blob 存成文本文件，不需要 `downloads` 权限；连接码单独一行，文件名不含连接码与服务地址，文件没有加密。
 
 **服务端**：三张表，`sync_meta`（数据库标识）、`sync_items`（当前内容）、`sync_history`（旧版本）。内容用 `json` 而不是 `jsonb` 保存，因为后者拒收 `\u0000` 与半个表情。写入用一把事务级的咨询锁排队，版本号取「上一个 + 1」与当前毫秒数中较大的，从旧备份恢复后也不会倒退。
 
@@ -554,11 +561,11 @@ setHandle → loadSavedDrafts：读出并校验，清掉过期与损坏的
 
 每个账号一个开关，默认关闭。流程是规则过滤 → SimHash 近似去重 → 计分与名额，全部在本机同步完成，不发请求。
 
-- **存什么**：原榜 `radar.items` 照旧由 `mergeRadar` 维护，开不开都一样。开启时，合格但原榜收不进的帖另存在 `radar.extra`（≤120 条）。名单、分数与分组在打开「热点」时由 `buildView` 推算，不写入存储。
+- **存什么**：原榜 `radar.items` 照旧由 `mergeRadar` 维护，开不开都一样。开启时，合格但原榜收不进的帖另存在 `radar.extra`（≤120 条；「参与筛选」打开时，处理过的另外最多留 60 条，不占这 120 条）。名单、分数与分组在打开「热点」时由 `buildView` 推算，不写入存储。
 - **按 ID 找来源**：「借势写」「+ 对标」经 `radar.radarTweets(acct)` 查两处候选。自动弹出（`shouldAutoPeek`）仍只看原榜。
 - **去重**：引用来源与外部链接相同，且正文规范化后相同；或指纹距离 ≤3、一条完整包含另一条、多出的部分不超过 12 个字且不含数字、否定、更正、暂停等词，才折叠。正文中间有改动（越南 / 泰国、2 亿 / 3 亿）一律分开保留。距离 4–6 只标「有相似稿」并降低新颖分。只和组里的代表比较，不会连环合并。
 - **账号隔离**：时间线写入前用 `detectHandle()` 核对当前账号；`updateAccount(h, fn)` 只写回发起时的账号。兴趣表单记着所属账号，切换后不会保存到另一个账号。
-- **反馈**：`radarFeedback` 为 `{ resetAt, votes: { <推文 ID>: { v, at, key, w } } }`，`v` 为 1 对口、-1 不要、0 已撤销；`key` 是正文指纹，`w` 是作者与最多 30 个词。标过「不要」的帖仍参加去重，再把所在的整组移出，所以同稿的其他转载不会顶上来；原帖过期后靠 `key` 认出原样转发。撤销与清空都留记录，云端同步时另一台电脑才不会把旧的带回来。
+- **反馈**：`radarFeedback` 为 `{ resetAt, votes: { <推文 ID>: { v, at, key, w } } }`，`v` 为 1 对口、-1 不要、0 已撤销；`key` 是正文指纹，`w` 是作者与最多 30 个词。标过「不要」的帖仍参加去重，再把所在的整组移出，所以同稿的其他转载不会顶上来；原帖过期后靠 `key` 认出原样转发。撤销与清空都留记录，云端同步时另一台电脑才不会把旧的带回来。「兴趣」里的清单由 `listOf` 直接从这份记录得出（作者取自 `w` 的第一个词），不另存；设置页的「决策记录」读的是 `xcos:data:*`，不含这些反馈。
 - **学习**：每个词的对口率取 `(对口次数 + 2 × 总体对口率) ÷ (总次数 + 2)`，与总体对口率的对数几率之差就是权重；只见过一次的不算。一条帖子取影响最大的 8 个词相加，经 `tanh` 压到 ±15 分，与罚分一起并入初筛分。满 30 条且两种各至少 5 条才启用。类别与名额不变，跨主题位仍按热度、探索位仍按哈希选。
 - **时间线标分**：`radarPrefilter.feed` 另设一个开关，默认关闭。分数在 `/home` 与帖子页显示，✓ / ✕ 只在 `/home`。推文取自 `HomeTimeline`、`HomeLatestTimeline` 与帖子页的 `TweetDetail`、`TweetResultByRestId` 响应；只在帖子页见过的（点开的广告、固定列表里的帖子）回到主页仍不标。`prefilter.rate` 用同一套计分，只是不设 500 曝光与 24 小时的门槛，也不与其他帖比相似。分数由战略徽章显示：`creator-os.js` 经 `xcosHost.getFeedMark(id)` 取得，先后是 AI 评估 > 风险 > 初筛分 > 赛道命中，点开是战略价值分析。`feed-marks.js` 只放紧跟其后的 ✓ / ✕；X Creator OS 关闭、没有徽章时才连分数一起显示。两者由原有的时间线扫描补上，内容与位置没变就不碰页面，避免自己触发下一轮扫描。✓ / ✕ 与「热点」卡片共用 `renderVoteButtons`。按钮说明不能含「回复、喜欢、更多」这类字，也不能带 svg，否则会被现有代码认成 X 自己的按钮。反馈与面板共用 `voteRadar`，写入前核对标记所属的账号。只加标记，不折叠、不改次序。
 - **时间线折叠**：`radarPrefilter.fold`，标分打开时才有，默认关闭。原因依次是点过 ✕（或正文与点过的相同）、重复（同一分页里先出现的留着，沿用 `relate`，短文不算）、低分（D 级，只在确定是 For you 时）。分页看页面上选中的是第几个，认不出时不按分数折。
@@ -567,3 +574,111 @@ setHandle → loadSavedDrafts：读出并校验，清掉过期与损坏的
   - 对话串按 `replyToId` 认：主页响应里有回复指向它的不折。这个字段只加在回复上，回复不进热帖池，不会存下来。
   - 离开主页时不展开：帖子可能还在图片弹窗后面，返回时也要与 X 记住的高度一致。
 - **关闭**：显示原榜。兴趣与反馈保留，补充候选不再收新的，过期（24 小时）的照常清掉。
+
+### 7.17 参与筛选
+
+只在「智能初筛」打开时有效的开关（`radarPrefilter.engage`，没存过就是开，`PF.engageOn(acct)`）。它改两处：热点名单怎么排、AI 评估给出的参与建议。关闭时两处都走原来的代码路径。20 分、60 分是本地设定，不是 X 的处罚或概率。
+
+- **诱导识别**：`bait.js` 先用 `ownText` 去掉引用、转述、分析、劝阻与提问的部分，再找「索取动作 + 好处、口令或压力」的组合，返回 `{ kind, detail }` 或 null。初筛与 AI 评估前的本地筛查共用。它是文字规则，不理解语义，隐晦的说法会漏。
+- **扣分**：每次从基础分重算，最多扣一次 20 分（`CONFIG.baitPenalty`），不写回存储，也不当成反馈去学习。正文存下来时会截短，判断时用的是全文，命中的种类另记在 `cutBait`。
+- **名额**：`pick` 分两轮，正常的先选完，再轮到候补（诱导，或同稿已处理）；每一轮的名额规则不变。低分帖不补进首屏也是原有规则，所以首屏可能不满 15 条。渲染前的排序同样把候补放在后面。
+- **已处理**：由 `xcos:data:*` 的 `handled` 经 `xcosHost` 传入，`prefilter.js` 不读存储。取不到时按没有处理过。处理过的不参选，列在 `view.handled`；同稿用 §7.16 的去重规则认，只认正文，不看作者、链接或话题。不同 ID 不会被写成已处理。
+- **时间线**：标分用扣分后的分数；折叠看 `foldTier`，也就是不计这项新扣分的档次，所以打开它不会多折帖子。
+- **参与建议**：约束在 STRATEGY_ENGINE.md §5.4。初筛结果带 `engage`，提示词、约束与缓存键都跟着它走，同一次评估里不会混用两种口径。
+- **读缓存**：`refreshEvaluation` 用记录里保存的 AI 原始输出和现在的处理状态、帖龄，把约束重新套一遍，只影响显示。没有 `engage` 标记的旧评估显示「待重新评估」。
+- **同分排序**：只在首屏，同类别、同档、同样显示的整数分才比较：优先回复 > 其他或没有评估 > 观察、跳过。只读已有的评估，不发请求。
+- **切换账号**：处理状态与建议都按名单所属的账号取；账号对不上时当作没有。
+
+### 7.18 「填入」与 X 新版网页的编辑器
+
+旧版编辑器是 `contenteditable`，带 `data-testid`；新版是原生 `textarea`，没有 `data-testid`，外层有 `data-composer="v1"` 或 `"v2"`。以下结构来自 X 公开的网页脚本（2026-12-23），没有登录验证过。
+
+- **找编辑器**：`share.composerEditor` 先找弹窗里 `[data-composer]` 之下、带 `aria-multiline="true"`（v1）或 `aria-autocomplete="list"`（v2）的 `textarea`，找不到再走旧版的查找。不在弹窗里的（首页自带的输入框）、只读的不算；Grok 输入框（`data-grok-composer`）一律排除。
+- **插入**：先发粘贴事件，v1 会自己接住。没有人接住、文字也没变时（v2 的粘贴只管文件），在光标处插入，再发 `inputType: 'insertFromPaste'` 的 `input` 事件。不使用 `insertText`：那会让 X 以为是手动输入。
+- **不重复插入**：文字变了却对不上时直接算失败，退回开新标签页；一个字都没进去才再试一次。
+- **回复按钮**：`share.findReplyButton` 先认 `data-testid="reply"`，再认 `[data-engagement-action="reply"]` 里的按钮（禁用时为 null），最后是操作栏的第一个按钮。
+- **页内回复框**：`copilot.findInlineReplyComposerTargets` 以 `[data-composer]` 为容器。X 加载完成后会换掉整个回复框；原来的容器不在页面上时，只在网址仍是这条帖子时改用新的，避免回错对象。
+- **X 怎么记录**：v1 把「粘贴过，且没有其他输入」随发布请求送出，v2 看文字是否全部来自粘贴。所以填入后不改就发会被记成粘贴，改一处就不算。
+
+### 7.19 回复审核提示
+
+跟着「参与筛选」开关走。门槛都在 `reply-review.js` 的 `CONFIG`，抄自 X 公开代码 `grox/flows/reply_spam`（2026-12-23）；审核用的提示词没有公开，所以只说由谁审核，不猜会不会被判成垃圾回复。
+
+- **看谁的粉丝**：楼主与被回复的人取多的那个，不看你自己的粉丝数。自己的帖子、自己帖子下面的回复 X 不审核，不提示。
+- **两档**：超过 25 万（不含）由 Grok 审核，超过 10 万（不含）由专查垃圾回复的模型审核；其余按一般模型审核，只在面板里写一句。
+- **另外的检查**：楼主不少于 18 万粉丝、回的又是楼层里的评论，会查多个账号配合刷评；楼主不少于 1,000 粉丝、接在自己的回复后面，会查分段刷评；回复里再引用帖子，不论粉丝数都由 Grok 审核。后两种取决于你怎么回，只写在面板的「还有哪些情况会多查」里。
+- **后果**：被判成垃圾回复的帖子带 `RiskyHighVizReply` 标签，不进搜索，也不推荐给没关注作者的人。高信誉账号与政府认证账号豁免，扩展看不出来，没有写。
+- **没有写进提示的**：公开代码里另有 `fast_reply_spam_post`、`llm_slop_post` 两个标签的处理办法，但没有公开什么情况会被打上，不作提示。
+- **数据**：只用页面已收到的粉丝数。0 可能是接口没给，按未知处理。回复的楼主要在本页出现过才知道。
+- **只供显示**：名单的卡片带 `review`，由 `cardOf` 在计分之后加上；徽章与面板由 `creator-os.js` 的 `reviewFor` 现算。都不进计分、排序、折叠、`localScreen`、提示词与缓存键，也不存盘。
+- **徽章**：位置窄，用短标签「Grok 审」「专审」。处理过的、有风险的、AI 建议里不是回复的，只写在悬停说明里。
+
+### 7.20 X 新版网页的推文格式
+
+新版把正文与时间放在 `details`，互动数放在 `counts`，回复与引用关系放在 `reply_to_results`、`quoted_tweet_results`，图片与链接放在 `media_entities2`、`url_entities`，粉丝数放在 `relationship_counts`；`legacy` 只剩语言、对话 ID 与转推。字段名来自 X 公开的网页脚本（2026-12-23），没有登录验证过。
+
+- `xweb-tweet.js` 的 `legacyOf` 按旧字段名拼出一份，`radar.js` 与 `copilot.js` 照旧读取；旧格式原样返回同一个对象。不改 X 的响应，没给的计数仍是未知。
+- 帖子页的入口改为 `tweet_result_by_rest_id`。广告的标记位置没变；广告里被引用的帖子不算广告。
+- `net-tap.js` 认得改了名的查询（Following 是 `HomeLatestTimelineQuery`）。它们只被动读取，不存成请求模板，自动刷新不会多发一种请求。
+- **没有处理**：对标账号与评论上下文会用页面留下的请求模板主动查询，新版同名查询的参数名不同（例如 `UserTweets` 用 `screenName`，扩展传的是 `userId`），在新版网页上可能失败。
+
+### 7.21 「填入」之后的光标与提醒
+
+`share.fillComposerText` 填好文字、不自动发布时调用 `opts.onFilled`（`main.js` 的 `xcosFillOpts`，只在 X Creator OS 开启时传入），其余都在 `xcos-fill.js`。
+
+- **找位置**（`spotOf`）：第一处未补的标记，用 `growth.pendingFactMarks` 识别，与续写「有【待查】不能填入」共用一份。没有标记时是正文末尾；结尾只有话题标签或链接的行不算正文。
+- **放光标**（`place`）：忽略空白与零宽字符，在编辑器里对出草稿，再换算成 `textarea` 的位置或旧版编辑器的文字节点。对不上时不动。旧版的 Draft.js 会从页面选区同步自己的选区。
+- **不影响粘贴记录**：不改文字，不派发输入事件，只有用户自己的输入才会改变 X 的判断（§7.18）。
+- **提醒条**：X 打开弹窗时网址会变，`handleRouteChange` 随即关闭写稿面板，所以另放一个 shadow root，贴在同时包住正文与发布按钮的那一块下面，放不下时到上面。写稿面板的提示也补一句，面板没关或改开了新标签页时看得到。
+- **收起**：显示期间每 300 ms 看一次编辑器。文字变了且没有剩下的标记、被清空、不在页面上时收起。用轮询是因为发布、关弹窗与 Draft.js 改字都不一定有事件可听；提醒收起后就停。
+- **点提醒**：不夺走编辑器的光标。X 新版的弹窗只有点它自己的背景才关闭（2026-12-23 的公开脚本），点提醒不会关掉它。
+
+### 7.22 回复榜、数据截至与每日曝光的账号核对
+
+**回复榜**（`view.js`）：`settings.tab` 多一个值 `reply`，只在 X Creator OS 开启时有；关闭时停在 `reply` 的按 `post` 显示。实际生效的类型是 `m.topKind`，榜单、公式与海报都看它。
+
+- `estimate.ownText` 去掉回复开头的 @对方，用于显示、统计字数与提示词；保存的正文不变。
+- `copilot.topFormulaSliceKey` 给回复单独的键，否则会和短帖共用一份公式。提示词注明没有附上原帖。`maybeRefreshTopFormula` 对回复不做自动解读，无论用哪个引擎。
+- 「数据截至」取 `acct.updated.content`。每条帖子有自己的 `seenAt`，比它早 10 分钟以上的算「更早」；10 分钟以内的是同一次翻页取到的。
+
+**账号核对**（`store.overviewMismatch`，用在 `main.js` 的 `accountOverviewDailyQuery` 分支）：X 的概览响应只有编码过的数字 ID，没有 @用户名。
+
+1. 先用 `detectHandle` 按页面确认当前账号，变了就切过去。
+2. 账号的 `userId` 已知：与响应不同就不存。
+3. `userId` 未知：响应属于另一个已保存的账号就不存（`otherUserIds` 只在这时读一次本地存储）；否则照常保存并记下 ID。
+4. 响应里没有 ID：无从核对，照原来的做法存。
+
+不存时连请求模板也不留，只写诊断日志 `ingest.overview_account_mismatch`。内容响应带 @用户名、早已核对，所以 `mergeContent` 以它的数字 ID 为准，记错的 ID 会在下次同步内容时改回来。改过 @用户名的账号属于第 3 种情况，打开一次「内容」页后即可恢复，旧名下的数据也会接过来（§7.23）。
+
+收益响应没有账号标识，靠整轮核对（§7.23）。
+
+### 7.23 切换账号：整轮核对、停下旧标签页、改名接续
+
+登录是整个浏览器共用的。别的标签页切换账号后，没刷新的页面还显示旧账号，它的自动同步拿回来的却是新账号的数据。判断都在 `account-owner.js`；关闭 X Creator OS 时照样生效。
+
+**整轮核对**：`net-tap.js` 给自动同步的响应带上那一轮的编号 `round`，`main.js` 先攒在 `activeSync.got`，一轮结束或超时后由 `settleSync` 交给 `judgeRound`：
+
+| 结果 | 依据 | 处理 |
+|---|---|---|
+| `ok` | 内容响应的 @用户名是这个账号，且概览的 ID 不矛盾；没有内容响应时，概览的 ID 与绑定的相同；都没有时，登录 ID 与绑定的相同 | 全部存，内容先存 |
+| `mismatch` / `other` | 是别的账号，或两份响应互相矛盾 | 整轮不存，日志 `sync.account_mismatch` |
+| `unknown` | 没有东西能证明 | 收益不存，其余照旧（各自入库前还会再核对） |
+
+登录在这一轮中间换过，也按 `mismatch` 处理。收益请求本身也受限：没有概览或内容模板、登录 ID 又对不上时，`buildReplayTemplates` 不带收益，因为取回来也无法证明。页面自己加载的收益，只在登录没换过时才存。
+
+**登录有没有换过**：`loginId` 从 `document.cookie` 读 X 的 `twid`（只有数字 ID，X 自己的网页脚本也这样读）。只比「打开页面时」与「现在」，不和页面上的 @用户名比，因为代管账号时两者本来就不同。读不到就当作没换，由响应把关：响应证明是别人的，记在 `foreignFor`。登录 ID 不保存、不写日志、不发送。
+
+`loginSwitched()` 为真时，自动同步、热点刷新、对标刷新、自动巡检都不发请求，时间线、收益页与付费墙的识别也不写入。`checkLogin` 在原有的 800 毫秒定时检查里运行，停顿 2 秒才提示，因为 X 在本页切换账号时会先换登录再刷新；用户点「同步」则立刻提示。登录换回来，或又收到这个账号自己的内容，提示就收起。
+
+**改名**：内容响应证明新 @用户名的数字 ID 与另一个名字下的数据相同，而新名下还没有自己的数据时，`store.adoptRenamed` 把旧名的 `acct:` 数据、战略、评估与续写记录复制过来，草稿搬过去。旧名下的留着，新名下已有的不覆盖。概览响应没有 @用户名，单凭它不接。
+
+### 7.24 榜单补缺：页面上的公开浏览量
+
+X 的 `contentPageQuery` 常常不给最近一天的帖子，即使请求的 `to_time` 是当天结束（`refreshTemplate` 每次重放都会推到当天）。`page-posts.js` 用页面已经收到的响应补：
+
+- **来源**：`ingestTimeline`（主页、回复页、时间线）与 `ingestTweetContextCapture`（推文详情）里 `radar.extractTimelineTweets` 的结果。只收作者是当前账号的；两边都有数字 ID 时还要相同；转帖不算。没有新的请求，不存新的请求模板。
+- **先留着，认出账号再记**：响应可能比账号数据、设置先到，刚切换账号时尤其如此。推文先放进 `heldTweets`（`hold`，只在页面内存里，最多 300 条，带收到的时间），由 `fillPagePosts` 判断能不能记：设置已读到且开着、`acct` 确实是 `handle` 的（`isFor`；`setHandle` 里 `handle` 先换、`acct` 后载入，中间一瞬间对不上）、登录没换过。没到时候就继续留着，每 800 毫秒的定时检查再看一次。写入时按要写的那个账号再挑一次；左侧导航也确认是这个账号后清空。
+- **存放**：`acct.pagePosts`，与正式数据 `acct.posts` 分开，最多 300 条、30 天，浏览量只升不降。云端同步不带它（`ACCT_SKIPPED`）。续写的归属核对、每日曝光、今日拆解、`postSnaps`、回复占比都只看 `acct.posts`。
+- **合并**（`board`，只在 `view.buildModel` 里用）：正式数据没有的补上；正式数据停在更早（最近一次同步没带回来，`isStale`）、页面上的数字又更新更大的，改用页面上的。最近一次同步带回来的，一律用正式数字。
+- **标记**：补上的行带 `page: true`、`rate: null`。面板写「公开浏览量 · 互动 —」，海报的单位写「公开浏览」，爆款公式的提示词写「互动率 未知」，发送范围写明条数。按互动率排序时不列（`m.topUnrated` 是条数）。榜单里有这种行时，`maybeRefreshTopFormula` 不自动解读。
+- 关闭 X Creator OS、或登录已换成别的账号（§7.23）时不记；关闭时榜单与上游相同。

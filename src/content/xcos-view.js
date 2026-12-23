@@ -9,6 +9,7 @@
   const isNode = typeof module !== 'undefined' && module.exports;
   const CJ = isNode ? require('../core/content-judge.js') : (root.XP && root.XP.contentJudge);
   const DL = isNode ? require('../core/decision-log.js') : (root.XP && root.XP.decisionLog);
+  const RV = isNode ? require('../core/reply-review.js') : (root.XP && root.XP.replyReview);
 
   function esc(v) {
     return String(v == null ? '' : v)
@@ -62,8 +63,10 @@
   }
 
   /**
-   * 计算徽章展示模型。input: { configured, screen, evaluation, status, handled, mark }
+   * 计算徽章展示模型。input: { configured, screen, evaluation, status, handled, mark, outdated }
+   * outdated：「参与筛选」打开之前评估过，等用户重新评估。
    * mark 是热点「智能初筛」在时间线上的分数 { label, tip, top }，没有时为 null。先后：AI 评估 > 风险 > 初筛分 > 赛道命中。
+   * review 是回复审核提示（reply-review.js reviewOf），「参与筛选」没打开时为 null；处理过的、有风险的、建议里没有回复的只写在悬停说明里。
    * 返回 { cls, isLocal, segments: [...], title, key }
    */
   function badgeModel(input) {
@@ -82,9 +85,10 @@
       title = 'AI 正在评估，点击查看或取消';
     } else if (i.evaluation) {
       const ev = i.evaluation;
-      cls = colorForEvaluation(ev);
+      const done = ev.engage && i.handled;
+      cls = done ? 'c-gray' : colorForEvaluation(ev);
       segs.push(`战略 ${ev.overallScore}`);
-      segs.push(`${ACTION_LABELS[ev.recommendedAction] || ev.recommendedAction}${ev.needsHumanJudgment ? '?' : ''}`);
+      segs.push(done ? '已处理' : `${ACTION_LABELS[ev.recommendedAction] || ev.recommendedAction}${ev.needsHumanJudgment ? '?' : ''}`);
       title = `AI 评估：${(TIERS[ev.tier] && TIERS[ev.tier].label) || ''}${ev.needsHumanJudgment ? '（需要人工判断）' : ''}，点击查看详情`;
     } else {
       isLocal = true;
@@ -93,11 +97,18 @@
       cls = mark && !risk ? (mark.top ? 'c-blue' : 'c-gray') : colorForScreen(s);
       segs.push(mark && !risk ? mark.label : trackText(s.level));
       if (i.status === 'error') segs.push('分析失败');
+      else if (i.outdated) segs.push('待重新评估');
       title = '本地规则初筛结果（不是 AI 评分），点击查看并分析价值';
       if (mark) title = `${risk ? `${mark.label}\n` : ''}${mark.tip}\n${i.configured ? trackText(s.level) : '当前账号还没有战略配置'}\n${title}`;
     }
     if (i.handled && !i.evaluation) segs.push('已处理');
-    const key = [cls, isLocal ? 'L' : 'A', segs.join('|'), i.handled ? 'h' : '', mark ? title : ''].join('#');
+    const rv = i.status !== 'loading' && (i.evaluation || isLocal) && RV.isAlert(i.review) ? RV.textOf(i.review) : null;
+    if (rv) {
+      const reply = i.evaluation ? /REPLY$/.test(i.evaluation.recommendedAction) : (i.screen || {}).level !== 'risk';
+      if (reply && !i.handled) segs.push(rv.short);
+      title += `\n${rv.tip}`;
+    }
+    const key = [cls, isLocal ? 'L' : 'A', segs.join('|'), i.handled ? 'h' : '', mark || rv ? title : ''].join('#');
     return { cls, isLocal, segments: segs, title, key };
   }
 
@@ -191,6 +202,16 @@
     </section>`;
   }
 
+  /** 回复审核提示。要标的放在「我的实际选择」前面，其余放在后面；没有打开「参与筛选」时为空 */
+  function renderReview(review) {
+    const t = RV.textOf(review);
+    if (!t) return '';
+    return `<section class="blk"><div class="blk-h"><span class="src src-local">回复审核 · 按 X 公开代码</span>${t.tag ? `<span class="lvl">${esc(t.tag)}</span>` : ''}</div>
+      ${list(t.lines)}
+      <details class="scope"><summary>还有哪些情况会多查</summary>${list(t.more)}</details>
+      <p class="muted">${esc(t.note)}</p></section>`;
+  }
+
   function renderDims(ev) {
     const dims = (CJ && CJ.DIMENSIONS) || [];
     return `<table class="dims">${dims.map((d) => {
@@ -213,9 +234,19 @@
     </li>`).join('')}</ol>`;
   }
 
-  function renderEvaluation(ev, showDetails) {
+  /** 结论那一行。「参与筛选」的结果把理由放在建议后面；处理过的只说选了什么，不说已经回复或发布 */
+  function conclusionOf(ev, handled) {
+    const label = ACTION_LABELS[ev.recommendedAction] || ev.recommendedAction;
+    if (!ev.engage) return `推荐：${label}`;
+    if (handled) return `已处理 · 你选了${ACTION_LABELS[handled.choice] || handled.choice}`;
+    return `建议${label}${ev.advice ? `：${ev.advice}` : ''}`;
+  }
+
+  function renderEvaluation(ev, showDetails, handled) {
     const tier = TIERS[ev.tier] || { label: '', hint: '' };
-    const alts = (ev.alternativeActions || []).map((a) => ACTION_LABELS[a] || a);
+    const done = ev.engage && handled;
+    const changed = ev.engage && !done && ev.aiRecommendedAction && ev.aiRecommendedAction !== ev.recommendedAction;
+    const alts = done ? [] : (ev.alternativeActions || []).map((a) => ACTION_LABELS[a] || a);
     const potential = { none: '不建议发展为主帖或长文', post: '值得发展为原创主帖', article: '值得发展为深度长文' }[ev.contentPotential] || '';
     const detail = showDetails ? `
       <div class="lbl">各维度评分（总分 = 各维度 × 你设置的权重）</div>
@@ -225,10 +256,10 @@
       <p class="muted">AI 原始总分 ${esc(ev.rawScore)} · 原始建议 ${esc(ACTION_LABELS[ev.aiRecommendedAction] || ev.aiRecommendedAction)} · ${ev.channel === 'manual' ? `手动转交 · 模型 ${esc(ev.model || '未记录')}` : `${ev.channel === 'chatgpt' ? 'ChatGPT 订阅额度 · ' : ''}模型 ${esc(ev.model || '未知')}`} · 战略 v${esc(ev.strategyVersion)} · ${esc(fmtTime(ev.evaluatedAt))}</p>` : '';
     return `<section class="blk">
       <div class="blk-h">${sourceTag(ev.channel === 'manual' ? 'ai-manual' : (ev.channel === 'chatgpt' ? 'ai-chatgpt' : 'ai'))}<span class="muted">置信度 ${esc(Math.round((ev.confidence || 0) * 100))}%</span></div>
-      <div class="concl ${colorForEvaluation(ev)}">
+      <div class="concl ${done ? 'c-gray' : colorForEvaluation(ev)}">
         <div class="score">${esc(ev.overallScore)}</div>
-        <div><div class="tier">${esc(tier.label)} · ${esc(tier.hint)}</div>
-          <div class="act">推荐：${esc(ACTION_LABELS[ev.recommendedAction] || ev.recommendedAction)}${alts.length ? `<span class="muted"> · 备选：${esc(alts.join('、'))}</span>` : ''}</div></div>
+        <div><div class="tier">${esc(tier.label)}${ev.engage ? '' : ` · ${esc(tier.hint)}`}</div>
+          <div class="act">${esc(conclusionOf(ev, handled))}${alts.length ? `<span class="muted"> · 备选：${esc(alts.join('、'))}</span>` : ''}</div>${changed ? `<div class="muted">AI 原本建议「${esc(ACTION_LABELS[ev.aiRecommendedAction])}」，已由本地规则调整</div>` : ''}</div>
       </div>
       ${ev.needsHumanJudgment ? '<p class="warn">信息不足或置信度低：需要你人工判断。</p>' : ''}
       ${ev.requiresFactCheck ? '<p class="warn">推文含待核实的事实主张，参与前请先核实。</p>' : ''}
@@ -342,7 +373,7 @@
   /**
    * 面板 HTML。state:
    * { configured, strategy:{accountHandle, accountName, stageLabel, version}, handle, presetAvailable,
-   *   facts, screen, evaluation, status, error:{code, message, details[]}, ai:{ready, reason, mode},
+   *   facts, screen, evaluation, outdated, status, error:{code, message, details[]}, ai:{ready, reason, mode},
    *   sentFields[], viral:{score, velocityLabel}, mark:{label, tip}, handled, showDetails, feedbackOpen, feedbackTags[], notice,
    *   relay:{id, prompt, createdAt, copied}, relayText, relayError:{message, details[]} }
    */
@@ -376,9 +407,14 @@
 
     const sections = [];
     const manual = !!(s.ai && s.ai.ready && s.ai.mode === 'manual');
+    if (s.outdated && !s.evaluation) {
+      const old = s.outdated;
+      sections.push(`<section class="blk"><p class="warn">待重新评估</p>
+        <p class="muted">${esc(fmtTime(old.evaluatedAt))} 评估过：战略 ${esc(old.overallScore)}，建议「${esc(ACTION_LABELS[old.recommendedAction] || old.recommendedAction)}」。那次没有检查你能不能补充具体内容，不作为现在的建议。重新评估由你决定，会调用一次 AI。</p></section>`);
+    }
     if (manual && s.relay) sections.push(renderRelay(s));
     if (s.evaluation) {
-      sections.push(renderEvaluation(s.evaluation, s.showDetails));
+      sections.push(renderEvaluation(s.evaluation, s.showDetails, s.handled));
     } else if (manual) {
       if (!s.relay) sections.push(`<section class="blk">${renderRelayStart(s)}</section>`);
     } else {
@@ -407,8 +443,11 @@
       }
       sections.push(`<section class="blk">${aiBlock.join('')}</section>`);
     }
+    const flagged = RV.isAlert(s.review);
+    if (flagged) sections.push(renderReview(s.review));
     sections.push(renderDecisionArea(s));
     sections.push(renderScreen(s.screen, s.mark));
+    if (!flagged) sections.push(renderReview(s.review));
     sections.push(renderFacts(s.facts, s.viral, s.interval));
     const authorHtml = renderAuthor(s.author, s.selfHandle, s.now);
     if (authorHtml) sections.push(authorHtml);

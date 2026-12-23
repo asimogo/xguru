@@ -7,6 +7,7 @@
 (function (root) {
   'use strict';
 
+  const XT = typeof module !== 'undefined' && module.exports ? require('./xweb-tweet.js') : root.XP.xwebTweet; // X 新版网页的推文格式
   const HOUR_MS = 3600000;
   const DAY_MS = 86400000;
   const RADAR_WINDOW_MS = DAY_MS;
@@ -33,7 +34,7 @@
   function promotedTweetIdFrom(obj) {
     if (!obj || typeof obj !== 'object') return null;
     const itemContent = (obj.content && obj.content.itemContent) || obj.itemContent || obj;
-    const isPromoted = /^promoted-/i.test(String(obj.entryId || '')) ||
+    const isPromoted = /^promoted-/i.test(String(obj.entryId || obj.entry_id || '')) ||
       !!(itemContent && (itemContent.promotedMetadata || itemContent.promoted_metadata)) ||
       !!obj.promotedMetadata ||
       !!obj.promoted_metadata;
@@ -59,17 +60,19 @@
     const core = uRes.core || {};
     const avatar = (uRes.avatar && (uRes.avatar.image_url || uRes.avatar.imageUrl)) ||
       legacy.profile_image_url_https || legacy.profile_image_url || '';
+    // X 新版网页的响应把粉丝数放在 relationship_counts，legacy 里没有
+    const counts = uRes.relationship_counts || {};
+    const { is_blue_verified: blue = uRes.is_blue_verified } = uRes.verification || {};
+    const fans = counts.followers != null ? counts.followers : legacy.followers_count;
     return {
       userId: String(uRes.rest_id || uRes.id || ''),
       handle: String(legacy.screen_name || core.screen_name || core.screenName || '').trim(),
       name: String(legacy.name || core.name || '').trim(),
       avatar: typeof avatar === 'string' && avatar.startsWith('http') ? avatar : '',
-      verified: !!(uRes.is_blue_verified || legacy.verified),
-      verifiedKnown: uRes.is_blue_verified !== undefined || legacy.verified !== undefined,
-      followers: Number(legacy.followers_count) || 0,
-      followersCount: legacy.followers_count != null && Number.isFinite(Number(legacy.followers_count))
-        ? Math.max(0, Number(legacy.followers_count))
-        : null,
+      verified: !!(blue || legacy.verified),
+      verifiedKnown: blue !== undefined || legacy.verified !== undefined,
+      followers: Number(fans) || 0,
+      followersCount: fans != null && Number.isFinite(Number(fans)) ? Math.max(0, Number(fans)) : null,
     };
   }
 
@@ -135,8 +138,8 @@
   function extractTweetResult(result) {
     if (!result || typeof result !== 'object') return null;
     const tweet = result.tweet || result;
-    const legacy = tweet.legacy;
-    if (!legacy || !legacy.id_str) return null;
+    const legacy = XT.legacyOf(tweet);
+    if (!legacy.id_str) return null;
     if (legacy.promotedMetadata || tweet.promotedMetadata) return null;
 
     const isRetweet = !!(legacy.retweeted_status_result || legacy.retweeted_status_id_str || /^RT\s+@/i.test(legacy.full_text || ''));
@@ -169,8 +172,7 @@
       .filter(([, f]) => countOrNull(legacy[f]) === null).map(([k]) => k);
     const links = [...new Set(tweetUrls(legacy).concat(tweetUrls({ entities: note && note.entity_set })))].slice(0, 8);
     const isReply = !!(legacy.in_reply_to_status_id_str || legacy.in_reply_to_user_id_str);
-    const qRes = (tweet.quoted_status_result && tweet.quoted_status_result.result) ||
-      (tweet.quotedStatusResult && tweet.quotedStatusResult.result) || null;
+    const qRes = XT.quotedOf(tweet);
     const qTw = qRes && (qRes.tweet || qRes);
     const quotedStatusId = String(
       legacy.quoted_status_id_str ||
@@ -232,8 +234,8 @@
       const res = (obj.tweet_results && obj.tweet_results.result) ||
         (obj.tweetResult && obj.tweetResult.result) ||
         (obj.tweetResults && obj.tweetResults.result) ||
-        (obj.quoted_status_result && obj.quoted_status_result.result) ||
-        (obj.quotedStatusResult && obj.quotedStatusResult.result);
+        (obj.tweet_result_by_rest_id && obj.tweet_result_by_rest_id.result) ||
+        XT.quotedOf(obj);
       if (res) {
         const item = extractTweetResult(res);
         if (item && !promotedIds.has(item.id)) {
@@ -299,8 +301,8 @@
     const tweet = result.tweet || result;
     const typeName = String(tweet.__typename || result.__typename || '');
     if (/Tombstone|Unavailable/i.test(typeName)) return null;
-    const legacy = tweet.legacy;
-    if (!legacy || !legacy.id_str) return null;
+    const legacy = XT.legacyOf(tweet);
+    if (!legacy.id_str) return null;
 
     const id = String(legacy.id_str);
     const user = unwrapUser(tweet);
@@ -322,8 +324,7 @@
       (tweet.retweeted_status_result && tweet.retweeted_status_result.result) || null;
     const isRetweet = !!(rtRes || legacy.retweeted_status_id_str || /^RT\s+@/i.test(legacy.full_text || ''));
 
-    const qRes = (tweet.quoted_status_result && tweet.quoted_status_result.result) ||
-      (tweet.quotedStatusResult && tweet.quotedStatusResult.result) || null;
+    const qRes = XT.quotedOf(tweet);
     const qTw = qRes && (qRes.tweet || qRes);
     const quotedStatusId = String(
       legacy.quoted_status_id_str ||
@@ -333,9 +334,9 @@
     const isQuote = !!(legacy.is_quote_status || quotedStatusId);
     let quotedText = '';
     let quotedAuthorHandle = '';
-    if (qTw && qTw.legacy) {
+    if (qTw && (qTw.legacy || qTw.details)) {
       const qNote = qTw.note_tweet && qTw.note_tweet.note_tweet_results && qTw.note_tweet.note_tweet_results.result && qTw.note_tweet.note_tweet_results.result.text;
-      quotedText = cleanTweetBody(qNote || qTw.legacy.full_text || '').slice(0, 600);
+      quotedText = cleanTweetBody(qNote || XT.legacyOf(qTw).full_text || '').slice(0, 600);
       quotedAuthorHandle = unwrapUser(qTw).handle || '';
     }
 
@@ -390,6 +391,9 @@
     };
   }
 
+  /** 被引用、被转的推文放在这些字段里：外层是广告时，它们不算广告 */
+  const CHILD_KEYS = ['quoted_status_result', 'quotedStatusResult', 'quoted_tweet_results', 'retweeted_status_result', 'retweeted_status_results'];
+
   /** 递归提取 GraphQL 响应中的全部推文事实（广告保留并标注 isPromoted，转帖同时提取原帖） */
   function extractTimelineFacts(json, now) {
     const byId = new Map();
@@ -418,11 +422,12 @@
       const res = (obj.tweet_results && obj.tweet_results.result) ||
         (obj.tweetResult && obj.tweetResult.result) ||
         (obj.tweetResults && obj.tweetResults.result) ||
-        (obj.quoted_status_result && obj.quoted_status_result.result) ||
-        (obj.quotedStatusResult && obj.quotedStatusResult.result) ||
-        (obj.retweeted_status_result && obj.retweeted_status_result.result);
+        (obj.tweet_result_by_rest_id && obj.tweet_result_by_rest_id.result) ||
+        XT.quotedOf(obj) ||
+        (obj.retweeted_status_result && obj.retweeted_status_result.result) ||
+        (obj.retweeted_status_results && obj.retweeted_status_results.result);
       if (res) {
-        const isQuotedChild = !!(obj.quoted_status_result || obj.quotedStatusResult || obj.retweeted_status_result);
+        const isQuotedChild = CHILD_KEYS.some((k) => obj[k]);
         put(extractTweetFacts(res, { promoted: flag && !isQuotedChild, now: ts }));
       }
       if (Array.isArray(obj)) {
@@ -431,7 +436,7 @@
         const keys = Object.keys(obj);
         for (let i = 0; i < keys.length; i++) {
           const v = obj[keys[i]];
-          if (v && typeof v === 'object') walk(v, flag && keys[i] !== 'quoted_status_result' && keys[i] !== 'retweeted_status_result');
+          if (v && typeof v === 'object') walk(v, flag && !CHILD_KEYS.includes(keys[i]));
         }
       }
     }
@@ -784,6 +789,7 @@
       retweets: Math.max(prev.retweets || 0, raw.retweets || 0),
       replies: Math.max(prev.replies || 0, raw.replies || 0),
       bookmarks: Math.max(prev.bookmarks || 0, raw.bookmarks || 0),
+      authorFollowers: raw.authorFollowers || prev.authorFollowers || 0, // 0 是这次没给，不盖掉已知的
       translatedText: hasNewTrans ? raw.translatedText : (prev.translatedText || ''),
       translatedLang: hasNewTrans ? (raw.translatedLang || '') : (prev.translatedLang || ''),
       sourceLang: hasNewTrans ? (raw.sourceLang || '') : (prev.sourceLang || ''),

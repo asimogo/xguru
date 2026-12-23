@@ -9,6 +9,7 @@
 
   const TZ = () => (root.XP && root.XP.tz) || (typeof require === 'function' ? require('./tz.js') : null);
   const Radar = () => (root.XP && root.XP.radar) || (typeof require === 'function' ? require('./radar.js') : null);
+  const XT = () => (root.XP && root.XP.xwebTweet) || (typeof require === 'function' ? require('./xweb-tweet.js') : null); // X 新版网页的推文格式
   const DAY_MS = 86400000;
   const HOUR_MS = 3600000;
   const PEEK_PROFILES = {
@@ -1620,7 +1621,7 @@
         if (b.hasAttribute && (b.hasAttribute('data-xguru-write-btn') || b.hasAttribute('data-xguru-inline-reply-btn'))) return false;
         if (b.closest && (b.closest('[role="dialog"]') || b.closest('article') || b.closest('[data-xguru-write-btn]'))) return false;
         const txt = String(b.textContent || '').replace(/\s+/g, ' ').trim();
-        return /^(?:回复|Reply)$/i.test(txt);
+        return /^(?:回复|回覆|Reply)$/i.test(txt);
       });
     }
 
@@ -1628,14 +1629,16 @@
     const seenContainers = new Set();
     for (const replySubmitBtn of candidates) {
       const isInlineTestId = replySubmitBtn.getAttribute && replySubmitBtn.getAttribute('data-testid') === 'tweetButtonInline';
-      let composerContainer = null;
-      let cur = replySubmitBtn.parentElement;
+      /* X 新版网页：回复框带 data-composer 标记，正文框是 textarea（占位文字不在 textContent 里） */
+      const xweb = replySubmitBtn.closest && replySubmitBtn.closest('[data-composer]');
+      let composerContainer = xweb && xweb.querySelector('textarea[aria-multiline="true"], textarea[aria-autocomplete="list"]') ? xweb : null;
+      let cur = composerContainer ? null : replySubmitBtn.parentElement;
       for (let depth = 0; depth < 8 && cur; depth++) {
         const tag = String(cur.tagName || '').toUpperCase();
         if (tag === 'MAIN' || tag === 'SECTION' || tag === 'BODY') break;
         const hasEditor = cur.querySelector && cur.querySelector('[data-testid="tweetTextarea_0"], [role="textbox"], [contenteditable="true"]');
         const txt = String(cur.textContent || '');
-        if (hasEditor || /发布你的回复|Post your reply/i.test(txt)) {
+        if (hasEditor || /发布你的回复|發佈你的回覆|Post your reply/i.test(txt)) {
           composerContainer = cur;
           break;
         }
@@ -1776,7 +1779,7 @@
   function extractGraphTweetNode(result) {
     if (!result || typeof result !== 'object') return null;
     const tweet = result.tweet || result;
-    const legacy = tweet.legacy || {};
+    const legacy = XT().legacyOf(tweet);
     const id = String(legacy.id_str || tweet.rest_id || '');
     if (!id) return null;
     const uRes = (tweet.core && tweet.core.user_results && tweet.core.user_results.result)
@@ -1905,7 +1908,8 @@
       const res = (obj.tweet_results && obj.tweet_results.result)
         || (obj.tweetResult && obj.tweetResult.result)
         || (obj.tweetResults && obj.tweetResults.result)
-        || (obj.quoted_status_result && obj.quoted_status_result.result);
+        || (obj.tweet_result_by_rest_id && obj.tweet_result_by_rest_id.result)
+        || XT().quotedOf(obj);
       if (res) {
         const node = extractGraphTweetNode(res);
         if (node) saveNode(node);
@@ -2118,7 +2122,7 @@
 
   function topFormulaSliceKey(opts) {
     const o = opts || {};
-    const kind = o.kind === 'article' ? 'article' : 'post';
+    const kind = o.kind === 'article' || o.kind === 'reply' ? o.kind : 'post';
     const rangeDays = Number(o.rangeDays) === 7 ? 7 : 30;
     const sortBy = o.sortBy === 'engagementRate' ? 'engagementRate' : 'impressions';
     const lang = String(o.lang || 'zh').toLowerCase().startsWith('en') ? 'en' : 'zh';
@@ -2172,6 +2176,7 @@
     const tz = o.tz || null;
     const isEn = String(o.lang || 'zh').toLowerCase().startsWith('en');
     const isArticle = o.kind === 'article';
+    const isReply = o.kind === 'reply';
     const rangeDays = Number(o.rangeDays) === 7 ? 7 : 30;
     const sortBy = o.sortBy === 'engagementRate' ? 'engagementRate' : 'impressions';
     const top = Array.isArray(o.topPosts) ? o.topPosts.slice(0, 5) : [];
@@ -2180,15 +2185,16 @@
     const postLines = top.map((p, idx) => {
       const imp = fmtCompactNum(p && p.impressions, isEn);
       const ratePct = ((Number(p && p.rate) || 0) * 100).toFixed(1);
+      const pub = Boolean(p && p.page); // 只有公开浏览量，互动率未知
       const saves = Number(p && p.bookmarks) || 0;
       const media = (p && p.media) || 'none';
       const hhmm = fmtHourHHMM(Number(p && p.createdAt), tz);
       const body = String((p && (p.fullText || p.text || p.title)) || '').replace(/\s+/g, ' ').trim().slice(0, 280);
       if (isEn) {
-        return `[${idx + 1}] Views ${imp} | Eng ${ratePct}%${saves ? ` | Saves ${saves}` : ''}${media !== 'none' ? ` | Media: ${media}` : ''}${hhmm ? ` | Time: ${hhmm}` : ''}\n${body || '(no text)'}`;
+        return `[${idx + 1}] Views ${imp}${pub ? ' (public count) | Eng unknown' : ` | Eng ${ratePct}%`}${saves ? ` | Saves ${saves}` : ''}${media !== 'none' ? ` | Media: ${media}` : ''}${hhmm ? ` | Time: ${hhmm}` : ''}\n${body || '(no text)'}`;
       }
       const mediaZh = media === 'video' ? '视频' : media === 'image' ? '图片' : '纯文字';
-      return `[${idx + 1}] 曝光 ${imp} | 互动率 ${ratePct}%${saves ? ` | 收藏 ${saves}` : ''} | 形式 ${mediaZh}${hhmm ? ` | 发布 ${hhmm}` : ''}\n${body || '（无文字）'}`;
+      return `[${idx + 1}] 曝光 ${imp}${pub ? '（公开浏览量） | 互动率 未知' : ` | 互动率 ${ratePct}%`}${saves ? ` | 收藏 ${saves}` : ''} | 形式 ${mediaZh}${hhmm ? ` | 发布 ${hhmm}` : ''}\n${body || '（无文字）'}`;
     }).join('\n\n');
 
     const factsText = statsFacts.length
@@ -2196,10 +2202,11 @@
       : (isEn ? '(none)' : '（暂无）');
 
     if (isEn) {
-      const sliceLabel = `${isArticle ? 'Articles' : 'Posts'}, last ${rangeDays}d, sorted by ${sortBy === 'engagementRate' ? 'engagement rate' : 'views'}`;
+      const sliceLabel = `${isArticle ? 'Articles' : isReply ? 'Replies' : 'Posts'}, last ${rangeDays}d, sorted by ${sortBy === 'engagementRate' ? 'engagement rate' : 'views'}`;
       return [
         `Distill the shared viral formula behind this X creator's top ${top.length} ${sliceLabel}, AND propose 3 concrete upcoming post topics tailored to what already resonates with their audience.`,
         'Focus on concrete copy hooks, topic angles, post structure, media/length, and timing—write like a sharp strategist, no fluff.',
+        ...(isReply ? ['These are replies under other people\'s posts. The original posts are not provided; do not guess what they said. The 3 topics must work as standalone posts.'] : []),
         '',
         `[Quantitative Baseline] ${factsText}`,
         '',
@@ -2219,10 +2226,11 @@
       ].join('\n');
     }
 
-    const sliceLabelZh = `${isArticle ? '文章' : '短帖'} · 近 ${rangeDays} 天 · 按${sortBy === 'engagementRate' ? '互动率' : '曝光'}排序`;
+    const sliceLabelZh = `${isArticle ? '文章' : isReply ? '回复' : '短帖'} · 近 ${rangeDays} 天 · 按${sortBy === 'engagementRate' ? '互动率' : '曝光'}排序`;
     return [
       `请以资深 X 增长拆解顾问视角，提炼这 ${top.length} 条高表现内容（${sliceLabelZh}）真正跑出来的共性「爆款公式」，并顺带给出 3 个近期最值得写的新选题方向。`,
       '公式看真实标题/开头钩子、选题切入、行文结构、配图/时长与发布窗口；选题要贴合该账号已验证的受众胃口、拿到就能直接写，不要客套或编造虚假战绩。',
+      ...(isReply ? ['这些是在别人帖子下的回复，没有附上原帖：不要猜测原帖说了什么。3 个选题要能单独成帖。'] : []),
       '',
       `【客观统计特征】${factsText}`,
       '',
