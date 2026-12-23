@@ -53,7 +53,7 @@
   /** 当前账号的开关与兴趣；缺失或损坏时按关闭、空白处理 */
   function readPrefs(acct) {
     const p = (acct && acct.radarPrefilter) || {};
-    return { enabled: p.enabled === true, core: cleanInterest(p.core), related: cleanInterest(p.related), feed: p.feed === true };
+    return { enabled: p.enabled === true, core: cleanInterest(p.core), related: cleanInterest(p.related), feed: p.feed === true, fold: p.fold === true };
   }
 
   /** 时间线标分：初筛与它自己的开关都打开才算 */
@@ -61,6 +61,9 @@
     const p = readPrefs(acct);
     return p.enabled && p.feed;
   }
+
+  /** 时间线折叠：标分打开时才有 */
+  const foldOn = (acct) => feedOn(acct) && readPrefs(acct).fold;
 
   function savePrefs(acct, patch) {
     acct.radarPrefilter = readPrefs({ radarPrefilter: Object.assign(readPrefs(acct), patch) });
@@ -383,6 +386,13 @@
     if (t) LN().vote(acct, t, v, keyOf(docOf(t)), now);
   }
 
+  /** 时间线用：正文与点过 ✕ 的完全相同；短文相同很常见，不算 */
+  function isRejected(doc, votes) {
+    if (!doc.hash) return false;
+    const key = keyOf(doc);
+    return Object.values(votes).some((x) => x.v < 0 && x.key === key);
+  }
+
   /** 标过「不要」的稿子：这一组里任何一条标过，或正文与标过的完全相同，就整组移出名单；rejectedBy 是起作用的反馈 */
   function splitRejected(reps, votes) {
     const no = Object.entries(votes).filter(([, x]) => x.v < 0);
@@ -548,7 +558,7 @@
   }
 
   const api = {
-    CONFIG, readPrefs, savePrefs, feedOn, rate, parseTopics, contextOf, evaluate, totalOf, tierOf, isBait, normalizeText, simhash, hamming, docOf, relate, dedupe, vote, updateExtra, buildView, filterView,
+    CONFIG, readPrefs, savePrefs, feedOn, foldOn, rate, isRejected, parseTopics, contextOf, evaluate, totalOf, tierOf, isBait, normalizeText, simhash, hamming, docOf, relate, dedupe, vote, updateExtra, buildView, filterView,
   };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { prefilter: api });

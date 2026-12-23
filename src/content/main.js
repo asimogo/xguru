@@ -9,7 +9,7 @@
   if (window.__xguruMain) return;
   window.__xguruMain = true;
 
-  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, prefilter: PF, radarLearn: LN, feedMarks: FM, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosVoices: VX } = window.XP;
+  const { parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, prefilter: PF, radarLearn: LN, feedMarks: FM, feedFold: FF, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosVoices: VX } = window.XP;
 
   /* X Creator OS：插件不通过内部接口代发任何内容（与 net-tap.js 的 ALLOW_API_POSTING 一致） */
   const API_POSTING_ENABLED = false;
@@ -5816,6 +5816,8 @@
       await updateAccount(handle, (a) => { PF.savePrefs(a, { enabled: !PF.readPrefs(a).enabled }); });
     } else if (act === 'radar-smart-feed') {
       await updateAccount(handle, (a) => { PF.savePrefs(a, { feed: !PF.readPrefs(a).feed }); });
+    } else if (act === 'radar-smart-fold') {
+      await updateAccount(handle, (a) => { PF.savePrefs(a, { fold: !PF.readPrefs(a).fold }); });
     } else if (act === 'radar-smart-edit') {
       ui.radarSmart = Object.assign(newRadarSmart(), { edit: !ui.radarSmart.edit });
     } else if (act === 'radar-smart-save') {
@@ -7801,6 +7803,7 @@
     const needXcos = !!xcosCall('wantsTargets');
     const needMarks = FM.wants(acct, location.pathname);
     if (!needMarks) FM.clear();
+    if (!PF.foldOn(acct)) FF.restore();
     if (!needWrite && !needVel && !needXcos && !needMarks) {
       xcosCall('decorate', []);
       return;
@@ -7823,9 +7826,14 @@
     if (needMarks) { // 排在战略徽章之后：✓ / ✕ 要跟在它后面
       FM.decorate(targets, {
         acct, handle, now: Date.now(), blocked: xcosCall('blockedHandles') || [],
-        onVote: (...args) => voteRadar(...args).then(renderSoon),
+        onVote: (id, v, owner, tweet) => {
+          if (v < 0) FF.touch(id, Date.now());
+          return voteRadar(id, v, owner, tweet).then(renderSoon);
+        },
       });
     }
+    // 离开主页时不动：帖子可能还在弹窗后面，改了高度会跳
+    if (needMarks && PF.foldOn(acct)) FF.apply(targets, { acct, handle, now: Date.now(), blocked: xcosCall('blockedHandles') || [] });
   }
   function scheduleTimelineScan() {
     if (timelineScanRaf) return;
@@ -7837,7 +7845,8 @@
   function startTimelineObserver() {
     if (timelineObserver || !document.documentElement) return;
     injectFeedDecorations();
-    timelineObserver = new MutationObserver(() => {
+    timelineObserver = new MutationObserver((records) => {
+      FF.refold(records);
       scheduleTimelineScan();
     });
     timelineObserver.observe(document.documentElement, { childList: true, subtree: true });

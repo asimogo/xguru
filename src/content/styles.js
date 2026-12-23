@@ -1364,7 +1364,7 @@ b { font-weight: 700; }
 .chip-xs.pri:hover { background: rgba(29,155,240,.2); }
 
 /* 热点「智能初筛」 */
-.rp-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 24px; margin: 0 0 6px; }
+.rp-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; min-height: 24px; margin: 0 0 6px; }
 .rp-switch { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--fg); white-space: nowrap; }
 .rp-switch i { position: relative; flex: none; width: 28px; height: 16px; border-radius: 999px; background: var(--mute); opacity: .55; transition: background .15s ease, opacity .15s ease; }
 .rp-switch i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: transform .15s ease; }

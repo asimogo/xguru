@@ -48,7 +48,8 @@
 
   /* ---------- 本页收到的推文 ---------- */
 
-  const tweets = new Map(); // ID → { t, home }；home 为真表示在主页的两条时间线里出现过
+  const tweets = new Map(); // ID → { t, home, forYou }；home 为真表示在主页的两条时间线里出现过，forYou 表示在 For you 里出现过
+  const threads = new Set(); // 主页上有人接着回复的帖子：与回复连在一起显示
   let cache = { acct: null, at: 0, ctx: null, marks: new Map() };
 
   /** 记下主页两条时间线或帖子页的推文；其他来源不记 */
@@ -60,19 +61,28 @@
       const prev = tweets.get(id);
       const merged = R().mergeSeen(prev && prev.t, t, now);
       tweets.delete(id);
-      tweets.set(id, { t: merged, home: home || Boolean(prev && prev.home) });
+      tweets.set(id, { t: merged, home: home || Boolean(prev && prev.home), forYou: op === 'HomeTimeline' || Boolean(prev && prev.forYou) });
+      if (home && t.replyToId) threads.add(t.replyToId);
       cache.marks.delete(id);
     }
     for (const id of tweets.keys()) {
       if (tweets.size <= MAX_TWEETS) break;
       tweets.delete(id);
+      threads.delete(id);
     }
   }
 
   /** 切换账号时调用 */
   function forget() {
     tweets.clear();
+    threads.clear();
     cache = { acct: null, at: 0, ctx: null, marks: new Map() };
+  }
+
+  /** 主页时间线里的一条，附带是否在对话串里；没见过时为 null */
+  function seen(id) {
+    const s = tweets.get(id);
+    return s && s.home ? { t: s.t, forYou: s.forYou, thread: threads.has(id) } : null;
   }
 
   const onHome = (path) => /^\/home\/?$/.test(path);
@@ -160,7 +170,7 @@
     }
   }
 
-  const api = { remember, forget, markOf, scores, wants, clear, decorate };
+  const api = { remember, forget, seen, onHome, markOf, scores, wants, clear, decorate };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { feedMarks: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

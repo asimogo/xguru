@@ -2697,6 +2697,7 @@
       ${on ? `<button type="button" class="mini-act" data-act="radar-smart-edit" aria-expanded="${st.edit ? 'true' : 'false'}">${L('兴趣', 'Interests')}</button>` : ''}
     </div>${note ? `<div class="sub-status">${note}</div>` : ''}${on ? `<div class="rp-bar">
       <button type="button" class="rp-switch${prefs.feed ? ' on' : ''}" role="switch" aria-checked="${prefs.feed ? 'true' : 'false'}" data-act="radar-smart-feed" title="${L('在主页 For you 与 Following 的帖子顶栏显示初筛分和 ✓ 对口 / ✕ 不要，点进帖子也显示同一个分数。只加标记，不改次序、不隐藏', 'Shows the filter score and ✓ Fit / ✕ Skip on posts in For you and Following, and the same score when you open one. Nothing is hidden or reordered')}"><i aria-hidden="true"></i><span>${L('在时间线上标分', 'Scores in timelines')}</span></button>
+      ${prefs.feed ? `<button type="button" class="rp-switch${prefs.fold ? ' on' : ''}" role="switch" aria-checked="${prefs.fold ? 'true' : 'false'}" data-act="radar-smart-fold" title="${L('For you：折叠 D 级、重复和点过 ✕ 的帖子；Following：只折叠重复和点过 ✕ 的。折叠后留一行，点一下就展开，不删除、不改次序', 'For you: folds tier D, repeats and posts marked ✕. Following: only repeats and ✕. Each leaves one line you can open; nothing is removed or reordered')}"><i aria-hidden="true"></i><span>${L('折叠低分与重复', 'Fold low & repeats')}</span></button>` : ''}
     </div>` : ''}${form}`;
   }
 
@@ -2759,6 +2760,14 @@
   function renderFeedMark(t, withScore) {
     const m = feedMarkText(t);
     return `${withScore ? `<span class="xcos-mark-score${m.top ? ' is-top' : ''}" title="${esc(m.tip)}">${esc(m.label)}</span>` : ''}${renderVoteButtons(t.vote)}`;
+  }
+
+  /** 时间线上折叠后留下的一行：为什么折、是谁的什么帖；整行都是「展开」按钮 */
+  function renderFoldBar(t, s) {
+    const why = s.why === 'skip' ? L('点过 ✕', 'Marked ✕')
+      : s.why === 'same' ? L(`与 @${s.like} 的帖子相同`, `Same as @${s.like}`)
+        : feedMarkText(t).label;
+    return `<span class="xcos-fold-why">${esc(why)}</span><span class="xcos-fold-txt">@${esc(t.authorHandle)} ${esc([...String(t.text).replace(/\s+/g, ' ')].slice(0, 80).join(''))}</span><span class="xcos-fold-open">${L('展开', 'Show')}</span>`;
   }
 
   /** 卡片上的初筛分、原热度分与推荐理由 */
@@ -5242,7 +5251,7 @@
     return 'mounted';
   }
 
-  const api = { MASCOT_MINI_SVG, SCHOLAR_MASCOT_SVG, VELOCITY_MASCOT_SVGS, PRO_MASCOT_SVG, PRO_MASCOT_MINI_SVG, PRO_PERK_SPIRITS, AI_ENGINE_SPIRITS, PRO_PAY_LOGOS, FLAG_SVGS, renderGrokQuotaBoxInner, renderVelocityBadgeInner, feedMarkText, renderFeedMark, renderVelocityPopover, buildModel, render, renderVoicePicker, voiceSuggestView, renderCopilotBubble, renderCopilotParts, setXcosNoteOpen, isXcosNoteOpen, renderReplyGuardPeek, renderReplyGuardModal, renderReplyGuardSettingsModal, renderPackImportPreview, renderExposureModal, renderExposureModalInner, patchOverlayShell, resetOverlayShell, clampFloatingPos, fmtCount, fmtMoney, fmtDay, fmtAgo, esc, extUrl, LINKS, STORE_ID, reviewUrl, resolveLang, setLang, resolveTimezone, setTimezone, getTimezone, L, brandName };
+  const api = { MASCOT_MINI_SVG, SCHOLAR_MASCOT_SVG, VELOCITY_MASCOT_SVGS, PRO_MASCOT_SVG, PRO_MASCOT_MINI_SVG, PRO_PERK_SPIRITS, AI_ENGINE_SPIRITS, PRO_PAY_LOGOS, FLAG_SVGS, renderGrokQuotaBoxInner, renderVelocityBadgeInner, feedMarkText, renderFeedMark, renderFoldBar, renderVelocityPopover, buildModel, render, renderVoicePicker, voiceSuggestView, renderCopilotBubble, renderCopilotParts, setXcosNoteOpen, isXcosNoteOpen, renderReplyGuardPeek, renderReplyGuardModal, renderReplyGuardSettingsModal, renderPackImportPreview, renderExposureModal, renderExposureModalInner, patchOverlayShell, resetOverlayShell, clampFloatingPos, fmtCount, fmtMoney, fmtDay, fmtAgo, esc, extUrl, LINKS, STORE_ID, reviewUrl, resolveLang, setLang, resolveTimezone, setTimezone, getTimezone, L, brandName };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { view: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

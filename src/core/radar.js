@@ -200,6 +200,7 @@
       sourceLang: tr.sourceLang,
       media: detectMedia(legacy),
       isReply,
+      ...(legacy.in_reply_to_status_id_str ? { replyToId: String(legacy.in_reply_to_status_id_str) } : {}), // 时间线折叠用来认出对话串；回复不进热帖池，不会存下来
       isRetweet,
       isArticle,
       quotedStatusId,

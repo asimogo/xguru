@@ -76,7 +76,7 @@
 
 | 键 | 内容 |
 |---|---|
-| `acct:<handle 小写>` | `daily`（每日曝光/认证曝光）、`posts`（近 120 天帖子）、`postSnaps`、`todayTrace`、`ocr`（收益）、`radar`（`items` 为原榜；`extra` 为智能初筛的补充候选，≤120 条）、`radarPrefilter`（智能初筛的开关、时间线标分开关与兴趣）、`radarFeedback`（「对口 / 不要」反馈，≤300 条）、`benchmarks`、`copilot`、`replyGuard`、`syncTemplates`/`radarTemplates`/`gqlTemplates`（请求模板，含 X 网页公开 Bearer，不含 Cookie）等 |
+| `acct:<handle 小写>` | `daily`（每日曝光/认证曝光）、`posts`（近 120 天帖子）、`postSnaps`、`todayTrace`、`ocr`（收益）、`radar`（`items` 为原榜；`extra` 为智能初筛的补充候选，≤120 条）、`radarPrefilter`（智能初筛、时间线标分与折叠的开关，以及兴趣）、`radarFeedback`（「对口 / 不要」反馈，≤300 条）、`benchmarks`、`copilot`、`replyGuard`、`syncTemplates`/`radarTemplates`/`gqlTemplates`（请求模板，含 X 网页公开 Bearer，不含 Cookie）等 |
 | `settings` | 全局设置（语言、时区、开关、AI 引擎、Base URL、模型名等） |
 | `lastHandle` | 最近识别的账号 |
 | `xguruAiKey` | 上游自定义 API Key（明文） |
@@ -109,6 +109,7 @@
 | `src/core/text-match.js` | 内容脚本 / 设置页 / Node | 简繁与全半角折叠、关键词编译与匹配、语言判断、文本哈希 |
 | `src/core/prefilter.js` | 内容脚本 / Node | 热点「智能初筛」（§7.16）：兴趣解析、规则过滤、近似去重、计分、名额分配、补充候选；参数集中在 `CONFIG`；纯函数 |
 | `src/content/feed-marks.js` | 内容脚本 / Node | 「智能初筛」的时间线标分（§7.16）：记住主页两条时间线与帖子页的推文（只在内存，≤800 条）、按帖子放标记、点按钮回传反馈 |
+| `src/content/feed-fold.js` | 内容脚本 / Node | 「智能初筛」的时间线折叠（§7.16）：判断折不折（`decide`）、收成一行与展开、X 重建帖子时在绘制前折好（`refold`）；记录只在内存 |
 | `src/core/radar-learn.js` | 内容脚本 / 后台 / 设置页 / Node | 「智能初筛」的学习排序（§7.16）：反馈记录、取词、贝叶斯词权重、加减分、两台电脑的合并；后台与设置页只用到合并；纯函数 |
 | `src/core/strategy.js` | 内容脚本 / 设置页 / Node | 战略 Schema、五个阶段、觀筑先生预设、校验、版本号、导入导出、提示词摘要 |
 | `src/core/content-judge.js` | 内容脚本 / 设置页 / Node | L0 初筛、评估提示词、AI 输出校验、本地约束与最终评分、缓存键；手动转交的提示词合成与回复解析（`buildRelayPrompt` / `parseRelayReply`） |
@@ -249,7 +250,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 ### 7.5 内容脚本加载顺序
 
-`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `xcos-drafts.js` → `xcos-voices.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `radar-learn.js` → `prefilter.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `feed-marks.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
+`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `ai-brain.js`）→ `text-match.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `xcos-drafts.js` → `xcos-voices.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `radar-learn.js` → `prefilter.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `feed-marks.js` → `feed-fold.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
 
 ### 7.6 帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式（Phase 2 先行项）
 
@@ -560,4 +561,9 @@ setHandle → loadSavedDrafts：读出并校验，清掉过期与损坏的
 - **反馈**：`radarFeedback` 为 `{ resetAt, votes: { <推文 ID>: { v, at, key, w } } }`，`v` 为 1 对口、-1 不要、0 已撤销；`key` 是正文指纹，`w` 是作者与最多 30 个词。标过「不要」的帖仍参加去重，再把所在的整组移出，所以同稿的其他转载不会顶上来；原帖过期后靠 `key` 认出原样转发。撤销与清空都留记录，云端同步时另一台电脑才不会把旧的带回来。
 - **学习**：每个词的对口率取 `(对口次数 + 2 × 总体对口率) ÷ (总次数 + 2)`，与总体对口率的对数几率之差就是权重；只见过一次的不算。一条帖子取影响最大的 8 个词相加，经 `tanh` 压到 ±15 分，与罚分一起并入初筛分。满 30 条且两种各至少 5 条才启用。类别与名额不变，跨主题位仍按热度、探索位仍按哈希选。
 - **时间线标分**：`radarPrefilter.feed` 另设一个开关，默认关闭。分数在 `/home` 与帖子页显示，✓ / ✕ 只在 `/home`。推文取自 `HomeTimeline`、`HomeLatestTimeline` 与帖子页的 `TweetDetail`、`TweetResultByRestId` 响应；只在帖子页见过的（点开的广告、固定列表里的帖子）回到主页仍不标。`prefilter.rate` 用同一套计分，只是不设 500 曝光与 24 小时的门槛，也不与其他帖比相似。分数由战略徽章显示：`creator-os.js` 经 `xcosHost.getFeedMark(id)` 取得，先后是 AI 评估 > 风险 > 初筛分 > 赛道命中，点开是战略价值分析。`feed-marks.js` 只放紧跟其后的 ✓ / ✕；X Creator OS 关闭、没有徽章时才连分数一起显示。两者由原有的时间线扫描补上，内容与位置没变就不碰页面，避免自己触发下一轮扫描。✓ / ✕ 与「热点」卡片共用 `renderVoteButtons`。按钮说明不能含「回复、喜欢、更多」这类字，也不能带 svg，否则会被现有代码认成 X 自己的按钮。反馈与面板共用 `voteRadar`，写入前核对标记所属的账号。只加标记，不折叠、不改次序。
+- **时间线折叠**：`radarPrefilter.fold`，标分打开时才有，默认关闭。原因依次是点过 ✕（或正文与点过的相同）、重复（同一分页里先出现的留着，沿用 `relate`，短文不算）、低分（D 级，只在确定是 For you 时）。分页看页面上选中的是第几个，认不出时不按分数折。
+  - X 的时间线是虚拟列表，记住每条帖子的高度，滚动时拆掉重建。所以每条帖子只定一次（键为「分页:推文 ID」），不随分数变；只折屏幕下方的或刚出现不到 1 秒的；`refold` 在 `MutationObserver` 回调里直接执行，等到下一帧才折会让高度反复变化。
+  - 低分连续最多折 5 条。整屏都折掉时，X 会以为快到底了而不停加载。
+  - 对话串按 `replyToId` 认：主页响应里有回复指向它的不折。这个字段只加在回复上，回复不进热帖池，不会存下来。
+  - 离开主页时不展开：帖子可能还在图片弹窗后面，返回时也要与 X 记住的高度一致。
 - **关闭**：显示原榜。兴趣与反馈保留，补充候选不再收新的，过期（24 小时）的照常清掉。
