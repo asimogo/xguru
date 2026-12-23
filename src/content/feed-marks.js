@@ -1,8 +1,9 @@
 /*
  * 热点「智能初筛」· 时间线标分：在主页 For you / Following 的帖子顶栏显示初筛分与「对口 / 不要」（docs/ARCHITECTURE.md §7.16）。
- * 分数由战略徽章显示（creator-os.js，点开是战略价值分析），这里放紧跟其后的 ✓ / ✕。
+ * 分数由战略徽章显示（creator-os.js，点开是战略价值分析），这里放紧跟其后的 ✓ / ✕。点进帖子后徽章显示同一个分数，不放 ✓ / ✕：
+ * 帖子页的顶栏可能有「订阅」按钮，再加两个按钮会挤掉作者名。
  *
- * 只加标记：不折叠、不隐藏、不改次序，也不改 X 的响应。推文取自页面自己收到的这两条时间线，只留在内存里；
+ * 只加标记：不折叠、不隐藏、不改次序，也不改 X 的响应。推文取自页面自己收到的这两条时间线与帖子页，只留在内存里；
  * 其他页面、固定的列表、广告、回复、转推与没有曝光数的帖都不标。
  */
 (function (root) {
@@ -15,6 +16,7 @@
   const V = () => (isNode ? require('./view.js') : root.XP.view);
 
   const HOME_OPS = new Set(['HomeTimeline', 'HomeLatestTimeline']);
+  const POST_OPS = new Set(['TweetDetail', 'TweetResultByRestId']);
   const MAX_TWEETS = 800;
   const REFRESH_MS = 60000; // 时效会变：同一批帖子最多隔这么久重算一次
   const SEL = '[data-xcos-mark]';
@@ -46,17 +48,19 @@
 
   /* ---------- 本页收到的推文 ---------- */
 
-  const tweets = new Map();
+  const tweets = new Map(); // ID → { t, home }；home 为真表示在主页的两条时间线里出现过
   let cache = { acct: null, at: 0, ctx: null, marks: new Map() };
 
-  /** 记下一批时间线；op 不是主页的两条时间线时不记 */
+  /** 记下主页两条时间线或帖子页的推文；其他来源不记 */
   function remember(op, list, now) {
-    if (!HOME_OPS.has(op)) return;
+    const home = HOME_OPS.has(op);
+    if (!home && !POST_OPS.has(op)) return;
     for (const t of list) {
       const id = String(t.id);
-      const merged = R().mergeSeen(tweets.get(id), t, now);
+      const prev = tweets.get(id);
+      const merged = R().mergeSeen(prev && prev.t, t, now);
       tweets.delete(id);
-      tweets.set(id, merged);
+      tweets.set(id, { t: merged, home: home || Boolean(prev && prev.home) });
       cache.marks.delete(id);
     }
     for (const id of tweets.keys()) {
@@ -71,18 +75,28 @@
     cache = { acct: null, at: 0, ctx: null, marks: new Map() };
   }
 
-  /** 这条推文的标记；不评分的返回 null */
-  function markOf(id, acct, now, blocked) {
+  const onHome = (path) => /^\/home\/?$/.test(path);
+  const onPost = (path) => /^\/[^/]+\/status\/\d+/.test(path);
+
+  /**
+   * 这条推文的标记；不评分的返回 null。只在帖子页见过的（点开的广告、固定列表里的帖子），回到主页仍不标。
+   */
+  function markOf(id, acct, now, blocked, path) {
+    const seen = tweets.get(id);
+    if (!seen || !(seen.home || onPost(path))) return null;
     if (cache.acct !== acct || now - cache.at > REFRESH_MS) {
       cache = { acct, at: now, ctx: PF().contextOf(acct, now, blocked), marks: new Map() };
     }
-    if (!cache.marks.has(id)) cache.marks.set(id, tweets.has(id) ? PF().rate(tweets.get(id), cache.ctx) : null);
+    if (!cache.marks.has(id)) cache.marks.set(id, PF().rate(seen.t, cache.ctx));
     return cache.marks.get(id);
   }
 
   /* ---------- 页面 ---------- */
 
-  const wants = (acct, path) => Boolean(acct && /^\/home\/?$/.test(path) && PF().feedOn(acct));
+  /** 徽章显示分数：主页与帖子页 */
+  const scores = (acct, path) => Boolean(acct && (onHome(path) || onPost(path)) && PF().feedOn(acct));
+  /** 放 ✓ / ✕：只在主页 */
+  const wants = (acct, path) => onHome(path) && scores(acct, path);
 
   function clear() {
     document.querySelectorAll(SEL).forEach((el) => el.remove());
@@ -132,7 +146,7 @@
           ev.preventDefault();
           ev.stopPropagation();
           const btn = ev.target.closest('button');
-          if (btn) opts.onVote(box.dataset.xcosMark, Number(btn.dataset.vote), box.dataset.owner, tweets.get(box.dataset.xcosMark));
+          if (btn) opts.onVote(box.dataset.xcosMark, Number(btn.dataset.vote), box.dataset.owner, (tweets.get(box.dataset.xcosMark) || {}).t);
         });
       }
       // 内容没变就不碰页面：每次改动都会再触发一轮扫描
@@ -146,7 +160,7 @@
     }
   }
 
-  const api = { remember, forget, markOf, wants, clear, decorate };
+  const api = { remember, forget, markOf, scores, wants, clear, decorate };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { feedMarks: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

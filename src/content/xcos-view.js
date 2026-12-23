@@ -48,6 +48,12 @@
     return 'c-gray';
   }
 
+  /** 赛道命中。不叫「初筛」：那是热点「智能初筛」的分数 */
+  function trackText(level) {
+    const label = LEVEL_LABELS[level] || '—';
+    return ['core', 'extended', 'none'].includes(level) ? `赛道 ${label}` : label;
+  }
+
   function colorForScreen(screen) {
     if (!screen) return 'c-gray';
     if (screen.level === 'risk') return 'c-red';
@@ -85,10 +91,10 @@
       const s = i.screen || {};
       const risk = s.level === 'risk';
       cls = mark && !risk ? (mark.top ? 'c-blue' : 'c-gray') : colorForScreen(s);
-      segs.push(risk ? LEVEL_LABELS.risk : mark ? mark.label : `初筛 ${LEVEL_LABELS[s.level] || '—'}`);
+      segs.push(mark && !risk ? mark.label : trackText(s.level));
       if (i.status === 'error') segs.push('分析失败');
       title = '本地规则初筛结果（不是 AI 评分），点击查看并分析价值';
-      if (mark) title = `${risk ? `${mark.label}\n` : ''}${mark.tip}\n${i.configured ? `赛道：${LEVEL_LABELS[s.level] || '—'}` : '当前账号还没有战略配置'}\n${title}`;
+      if (mark) title = `${risk ? `${mark.label}\n` : ''}${mark.tip}\n${i.configured ? trackText(s.level) : '当前账号还没有战略配置'}\n${title}`;
     }
     if (i.handled && !i.evaluation) segs.push('已处理');
     const key = [cls, isLocal ? 'L' : 'A', segs.join('|'), i.handled ? 'h' : '', mark ? title : ''].join('#');
@@ -176,10 +182,9 @@
 
   function renderScreen(screen, mark) {
     const s = screen || {};
-    const level = LEVEL_LABELS[s.level] || '—';
     const tracks = (s.matchedTracks || []).map((t) => `${t.name}（${t.tier === 'core' ? '核心' : '延伸'}：${t.keywords.join('、')}）`);
     const flags = (s.flags || []).map((f) => f.label);
-    return `<section class="blk"><div class="blk-h">${sourceTag('local')}<span class="lvl">${esc(['core', 'extended', 'none'].includes(s.level) ? `赛道 ${level}` : level)}</span></div>
+    return `<section class="blk"><div class="blk-h">${sourceTag('local')}<span class="lvl">${esc(trackText(s.level))}</span></div>
       ${mark ? `<div class="lbl">${esc(mark.label)}</div>${list(mark.tip.split('\n'))}` : ''}
       ${tracks.length ? `<div class="lbl">关键词命中</div>${list(tracks)}` : '<p class="muted">没有命中赛道关键词（不代表语义无关，可点击「分析价值」让 AI 判断）。</p>'}
       ${flags.length ? `<div class="lbl">规则标记</div>${list(flags, 'flags')}` : ''}

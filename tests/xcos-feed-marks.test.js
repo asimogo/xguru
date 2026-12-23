@@ -40,6 +40,10 @@ test('开关：默认关闭；初筛与标分都打开、并且在主页时才�
   assert.equal(PF.feedOn(S.emptyAccount('me')), false);
   assert.deepEqual([FM.wants(account(), '/home'), FM.wants(account(), '/home/'), FM.wants(null, '/home')], [true, true, false]);
   for (const p of ['/explore', '/me', '/i/bookmarks', '/homes', '/me/status/1']) assert.equal(FM.wants(account(), p), false, p);
+  // 帖子页：徽章显示分数，不放 ✓ / ✕；两个开关关掉时都没有
+  assert.deepEqual(['/home', '/me/status/1', '/me/status/1/photo/1', '/me', '/search', '/me/status/'].map((p) => FM.scores(account(), p)), [true, true, true, false, false, false]);
+  for (const o of [{ feed: false }, { enabled: false }]) assert.equal(FM.scores(account('me', o), '/me/status/1'), false);
+  assert.equal(FM.scores(null, '/me/status/1'), false);
   assert.equal(FM.wants(account('me', { feed: false }), '/home'), false);
   assert.equal(FM.wants(account('me', { enabled: false }), '/home'), false);
   const a = account('me', { enabled: false });
@@ -60,6 +64,26 @@ test('只记主页的两条时间线；切换账号后清掉；数量有上限',
   const many = Array.from({ length: 900 }, (_, i) => tweet(`越南 ${i}`));
   FM.remember('HomeTimeline', many, NOW);
   assert.deepEqual([many[0], many[99], many[100], many[899]].map((t) => Boolean(FM.markOf(t.id, a, NOW))), [false, false, true, true]);
+});
+
+test('帖子页：分数与时间线一致；只在帖子页见过的，回到主页不标', () => {
+  FM.forget();
+  const a = account();
+  const [seen, ad] = [tweet('越南工业园'), tweet('越南广告')];
+  const post = (t) => FM.markOf(t.id, a, NOW, [], `/${t.authorHandle}/status/${t.id}`);
+  const home = (t) => FM.markOf(t.id, a, NOW, [], '/home');
+  FM.remember('HomeTimeline', [seen], NOW);
+  assert.ok(home(seen).prefilterScore > 0);
+  assert.equal(post(seen).prefilterScore, home(seen).prefilterScore);
+  FM.remember('TweetDetail', [seen, ad], NOW);
+  assert.equal(post(seen).prefilterScore, home(seen).prefilterScore, '点进去再回来不变');
+  assert.ok(post(ad));
+  assert.equal(home(ad), null, '主页收到时已排除的广告，点开后回到主页仍不标');
+  const other = tweet('越南');
+  FM.remember('NotificationsTimeline', [other], NOW);
+  assert.equal(post(other), null, '通知页的不记');
+  const main = read('src', 'content', 'main.js');
+  assert.match(main.slice(main.indexOf('async function ingestTweetContextCapture(')), /^[\s\S]{0,700}FM\.remember\(msg\.op, tweets, Date\.now\(\)\);\n\s*scheduleTimelineScan\(\);/);
 });
 
 test('标哪些：低曝光与超过 24 小时的也标；回复、转推、自己的、黑名单的、没有曝光数的不标', () => {
@@ -161,5 +185,5 @@ test('面板开关与接线：只加标记，不改响应、不折叠；没有�
   const ingest = main.slice(main.indexOf('async function ingestTimeline('), main.indexOf('function finishRadarSync('));
   assert.ok(ingest.indexOf('await setHandle(live, false)') < ingest.indexOf('FM.remember('), '先核对账号再记');
   assert.match(main, /if \(!needMarks\) FM\.clear\(\);/);
-  assert.match(main.slice(main.indexOf('async function setHandle('), main.indexOf('async function setHandle(') + 400), /FM\.forget\(\);/);
+  assert.match(main.slice(main.indexOf('async function setHandle('), main.indexOf('async function setHandle(') + 400), /if \(acct\) FM\.forget\(\);/);
 });

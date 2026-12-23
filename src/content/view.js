@@ -2696,7 +2696,7 @@
       <button type="button" class="rp-switch${on ? ' on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" data-act="radar-smart" title="${L('在本机过滤、合并相似稿并按你的兴趣排序，不调用 AI；关闭后恢复原榜', 'Filters, folds near-duplicates and ranks by your interests on this device, no AI. Turn off to restore the original list')}"><i aria-hidden="true"></i><span>${L('智能初筛', 'Smart filter')}</span></button>
       ${on ? `<button type="button" class="mini-act" data-act="radar-smart-edit" aria-expanded="${st.edit ? 'true' : 'false'}">${L('兴趣', 'Interests')}</button>` : ''}
     </div>${note ? `<div class="sub-status">${note}</div>` : ''}${on ? `<div class="rp-bar">
-      <button type="button" class="rp-switch${prefs.feed ? ' on' : ''}" role="switch" aria-checked="${prefs.feed ? 'true' : 'false'}" data-act="radar-smart-feed" title="${L('在主页 For you 与 Following 的帖子顶栏显示初筛分和 ✓ 对口 / ✕ 不要。只加标记，不改次序、不隐藏', 'Shows the filter score and ✓ Fit / ✕ Skip on posts in For you and Following. Nothing is hidden or reordered')}"><i aria-hidden="true"></i><span>${L('在时间线上标分', 'Scores in timelines')}</span></button>
+      <button type="button" class="rp-switch${prefs.feed ? ' on' : ''}" role="switch" aria-checked="${prefs.feed ? 'true' : 'false'}" data-act="radar-smart-feed" title="${L('在主页 For you 与 Following 的帖子顶栏显示初筛分和 ✓ 对口 / ✕ 不要，点进帖子也显示同一个分数。只加标记，不改次序、不隐藏', 'Shows the filter score and ✓ Fit / ✕ Skip on posts in For you and Following, and the same score when you open one. Nothing is hidden or reordered')}"><i aria-hidden="true"></i><span>${L('在时间线上标分', 'Scores in timelines')}</span></button>
     </div>` : ''}${form}`;
   }
 

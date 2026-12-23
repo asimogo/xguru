@@ -56,11 +56,11 @@ const FACTS = {
   source: 'graphql',
 };
 
-test('徽章：没有初筛分时显示赛道命中，虚线样式，并标明「初筛」', () => {
+test('徽章：没有初筛分时显示「赛道 …」，虚线样式，不叫「初筛」', () => {
   const m = XV.badgeModel({ configured: true, screen: { level: 'core' }, status: 'idle' });
   assert.equal(m.isLocal, true);
   assert.equal(m.cls, 'c-yellow');
-  assert.deepEqual(m.segments, ['初筛 核心']);
+  assert.deepEqual(m.segments, ['赛道 核心']);
   assert.ok(!/战略 \d/.test(m.segments.join('')), '初筛结果不能显示成战略分');
   assert.equal(XV.badgeModel({ configured: true, screen: { level: 'risk' } }).cls, 'c-red');
   assert.equal(XV.badgeModel({ configured: true, screen: { level: 'none' } }).cls, 'c-gray');
@@ -72,7 +72,7 @@ test('徽章：时间线初筛分取代赛道命中；AI 评估、分析中与�
   const mark = { label: '初筛 85 · A', tip: '命中越南', top: true };
   const b = (o) => XV.badgeModel(Object.assign({ configured: true, screen: { level: 'none' }, status: 'idle', mark }, o));
   assert.deepEqual([b().segments, b().isLocal, b().cls], [['初筛 85 · A'], true, 'c-blue']);
-  assert.match(b().title, /命中越南\n赛道：未命中\n[^\n]*不是 AI 评分/);
+  assert.match(b().title, /命中越南\n赛道 未命中\n[^\n]*不是 AI 评分/);
   assert.equal(b({ mark: Object.assign({}, mark, { top: false }) }).cls, 'c-gray');
   const risk = b({ screen: { level: 'risk' } });
   assert.deepEqual([risk.segments, risk.cls], [['风险'], 'c-red']);

@@ -47,7 +47,9 @@
       getOwnPost: (id) => ownPostById(id),
       /* 战略徽章与分析面板：热点「智能初筛」在时间线上的分数，不评分时为 null */
       getFeedMark: (id) => {
-        const m = FM.wants(acct, location.pathname) ? FM.markOf(id, acct, Date.now(), xcosCall('blockedHandles') || []) : null;
+        const path = location.pathname;
+        const m = FM.scores(acct, path) ? FM.markOf(id, acct, Date.now(), xcosCall('blockedHandles') || [], path) : null;
+        if (m) V.setLang(V.resolveLang(settings && settings.lang));
         return m ? V.feedMarkText(m) : null;
       },
     },
@@ -475,7 +477,7 @@
     xcosCall('setHandle', h);
     sequelCall('onHandle', h);
     ui.radarSmart = newRadarSmart();
-    FM.forget();
+    if (acct) FM.forget(); // 第一次认出账号时不清：直接打开帖子页时，推文可能先到
     logEvent('info', 'handle.set', { handle: h, fromCache: !!fromCache });
     if (!fromCache) S.saveLastHandle(handle).catch(() => {});
     acct = await S.load(handle);
@@ -1219,7 +1221,10 @@
     indexTweetGraphFromJson(json);
     xcosCall('ingestJson', json);
     if (R && typeof R.extractTimelineTweets === 'function') {
-      if (recordFeedMetrics(R.extractTimelineTweets(json))) scheduleTimelineScan();
+      const tweets = R.extractTimelineTweets(json);
+      if (recordFeedMetrics(tweets)) scheduleTimelineScan();
+      FM.remember(msg.op, tweets, Date.now());
+      scheduleTimelineScan();
     }
     if (msg.tpl && (msg.op === 'TweetDetail' || msg.op === 'TweetResultByRestId' || msg.op === 'NotificationsTimeline') && handle && acct) {
       try {
