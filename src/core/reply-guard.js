@@ -303,6 +303,9 @@
     const exLabels = Boolean(o.expertiseLabels);
     const useBenchmarkVoice = Boolean(voice && voice.mode === 'benchmark');
     const C = Copilot();
+    /* X Creator OS：每条回复另附一句可以自己敲进去的话与它该接在哪句后面，填入后显示在编辑框旁（xcos-fill.js）；同一次请求，不传时与上游相同 */
+    const addLines = o.addLine && C && typeof C.buildAddLines === 'function' ? C.buildAddLines({ lang: isEn ? 'en' : 'zh', isReply: true, json: true }).join('\n') : '';
+    const addShape = addLines ? ',"add":"","after":""' : '';
 
     let voiceBlock = '';
     if (useBenchmarkVoice) {
@@ -349,8 +352,9 @@
         `   - "bot": generic AI engagement bot / templated praise / obvious bot pattern.`,
         `   - "spam": promotional pitch, link-drop, affiliate/DM funnel, or unsolicited solicitation.`,
         `   - "review": sensitive/controversial question, rule/copyright/factual claim requiring the creator's verification (still draft a cautious placeholder or note).`,
+        addLines,
         `Output ONLY a valid JSON array inside \`\`\`json ... \`\`\` with objects:`,
-        `[{"id":"<exact id>","reply":"<draft reply>","risk":"none|bot|spam|review","riskNote":"<short reason in English if risk!=none, else empty string>"}]`,
+        `[{"id":"<exact id>","reply":"<draft reply>","risk":"none|bot|spam|review","riskNote":"<short reason in English if risk!=none, else empty string>"${addShape}}]`,
         `Comments:\n${itemsBlock}`,
       ].filter(Boolean).join('\n\n');
     }
@@ -368,8 +372,9 @@
       `   - "bot"：疑似 AI 刷评机器人（套话、机械附和、无关泛赞等）。`,
       `   - "spam"：广告引流、拉群、推广链接或商务硬推，不建议回复。`,
       `   - "review"：涉及授权/收益规则/争议质疑或事实未核实，需本人先看再决定是否回复。`,
+      addLines,
       `请严格只输出一个 \`\`\`json ... \`\`\` 代码块内的 JSON 数组，每个元素格式：`,
-      `[{"id":"原样保留id","reply":"起草的回复正文","risk":"none|bot|spam|review","riskNote":"非 none 时给一句简短中文原因（不超过 18 字），none 时留空字符串"}]`,
+      `[{"id":"原样保留id","reply":"起草的回复正文","risk":"none|bot|spam|review","riskNote":"非 none 时给一句简短中文原因（不超过 18 字），none 时留空字符串"${addShape}}]`,
       `待处理评论列表：\n${itemsBlock}`,
     ].filter(Boolean).join('\n\n');
   }
@@ -410,6 +415,8 @@
       const risk = (rawRisk === 'bot' || rawRisk === 'spam' || rawRisk === 'review') ? rawRisk : 'none';
       const replyText = hit && typeof hit.reply === 'string' ? hit.reply.trim() : '';
       const riskNote = hit && typeof hit.riskNote === 'string' ? hit.riskNote.trim().slice(0, 60) : '';
+      const note = (v) => String(typeof v === 'string' ? v : '').trim().slice(0, 300);
+      const extra = hit && note(hit.add) ? { add: note(hit.add), after: note(hit.after), firstReply: replyText } : null; // 能不能显示由 xcos-fill.js 再核对
       const defaultDecision = risk === 'none' && replyText ? 'reply' : 'skip';
       const blacklistReason = risk === 'bot' ? 'bot' : (risk === 'spam' ? 'spam' : 'skip');
       return Object.assign({}, c, {
@@ -421,7 +428,7 @@
         regenBusy: false,
         sendStatus: '',
         sendError: '',
-      });
+      }, extra);
     });
   }
 

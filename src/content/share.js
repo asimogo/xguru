@@ -2337,6 +2337,7 @@
       }
     }
 
+    if (o.noIntent) return { ok: false, reason: editor ? 'text' : 'editor' }; // 已经在那条评论的页面上，不再另开一页
     const intentUrl = isReply
       ? `https://x.com/intent/post?in_reply_to=${encodeURIComponent(o.replyToId)}&text=${encodeURIComponent(plainText)}`
       : (o.quoteUrl

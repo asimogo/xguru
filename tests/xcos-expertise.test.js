@@ -257,8 +257,8 @@ test('接线：只在点击生成的写稿请求里带上开关；开关只存�
   assert.match(rgf, /if \(!eng \|\| eng\.id !== 'xcos'\) return null;/);
   assert.match(rgf, /\[c\.parentText, c\.text \|\| c\.translatedText\]/);
   assert.match(main, /const exMode = !exLabeled \? undefined : \(exFlags\.every\(\(f\) => !f\) \? false : \(exFlags\.some\(\(f\) => !f\) \? 'mixed' : undefined\)\);/);
-  assert.match(main, /expertiseLabels: exLabeled,\n\s+\}\);\n\s+const aiRes = await callCopilotAi\(prompt, \{ xcosKind: 'replyGuard', xcosExpertise: exMode, timeoutMs: 55000 \}\);/);
-  assert.match(main, /const rgEx = rgExpertiseFor\(target\);[\s\S]{0,500}outputLang: outLang \? XD\.promptLanguage\(outLang, lang, \{ expertise: rgEx !== false \}\) : null,\n\s+\}\);\n\s+const res = await callCopilotAi\(prompt, \{ xcosExpertise: rgEx === false \? false : undefined, timeoutMs: 45000 \}\);/);
+  assert.match(main, /expertiseLabels: exLabeled,\n\s+addLine: xcosWritingOn\(\),\n\s+\}\);\n\s+const aiRes = await callCopilotAi\(prompt, \{ xcosKind: 'replyGuard', xcosExpertise: exMode, timeoutMs: 55000 \}\);/);
+  assert.match(main, /const rgEx = rgExpertiseFor\(target\);[\s\S]{0,500}outputLang: outLang \? XD\.promptLanguage\(outLang, lang, \{ expertise: rgEx !== false \}\) : null,\n\s+addLine: xcosWritingOn\(\),\n\s+\}\);\n\s+const res = await callCopilotAi\(prompt, \{ xcosExpertise: rgEx === false \? false : undefined, timeoutMs: 45000 \}\);/);
   // 续写：host 提供开关与带参数的输出语言
   assert.match(main, /outputLang: \(source, o\) => \{[\s\S]{0,200}XD\.promptLanguage\(out, V\.resolveLang\(settings && settings\.lang\), o\)/);
   assert.match(main, /expertise: \(\) => \{\n\s+const v = ui\.copilot && ui\.copilot\.mode === 'sequel' \? copilotExpertise\(ui\.copilot\) : null;/);

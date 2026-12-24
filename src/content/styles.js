@@ -2843,6 +2843,8 @@ b { font-weight: 700; }
   flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain;
   margin: 0 -14px; padding: 0 14px;
 }
+/* 上面的内容很长时按钮也要看得到：sticky 只在父元素里生效，所以这一块自己不占盒子，让按钮贴着整个滚动区 */
+.cp-portal-wrap .cp-slot-main { display: contents; }
 .cp-portal-wrap .cp-slot-main > .cp-foot,
 .cp-portal-wrap .cp-slot-main > .cp-foot-stack {
   position: sticky; bottom: 0; z-index: 3; background: var(--bg); padding-top: 2px;
@@ -3223,6 +3225,14 @@ b { font-weight: 700; }
   color: var(--fg); box-shadow: none;
 }
 .rg-card.status-sent .rg-regen-btn { background: rgba(0, 186, 124, .14); color: var(--ok); }
+/* X Creator OS：打开这条评论并填好草稿 */
+.rg-fill-btn {
+  margin-top: 6px; padding: 7px 10px; border-radius: 10px; text-align: center;
+  font-size: 12px; font-weight: 700; color: var(--blue); background: rgba(29, 155, 240, .12);
+}
+.rg-fill-btn:hover:not(:disabled) { background: rgba(29, 155, 240, .22); }
+.rg-fill-btn:disabled { opacity: .45; cursor: default; }
+.rg-send-tag .link-btn { font-size: 11px; }
 .rg-card-foot { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 6px; min-width: 0; margin-top: 8px; }
 .rg-dec-bar { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
 .rg-dec-btn {
@@ -3237,6 +3247,7 @@ b { font-weight: 700; }
 .rg-send-tag { font-size: 11px; font-weight: 700; }
 .rg-send-tag.is-sent { color: var(--ok); }
 .rg-send-tag.is-sending { color: var(--blue); }
+.rg-send-tag.is-filled { color: var(--mute); }
 .rg-send-tag.is-err { color: var(--bad); }
 .rg-bl-reasons {
   display: flex; align-items: center; flex-wrap: nowrap; gap: 3px;

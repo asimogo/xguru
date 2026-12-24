@@ -130,6 +130,7 @@
 | `src/core/xcos-voices.js` | 内容脚本 / 设置页 / Node | 写作分身（§7.14）：排列顺序、使用次数、输入时从分身库匹配 |
 | `src/content/xcos-quote.js` | 内容脚本 / Node | 「引用短评」直接引用原推（§7.12）：判断哪些草稿要引用、找原推的转推按钮与菜单里的「引用」、确认引用卡片 |
 | `src/content/xcos-fill.js` | 内容脚本 / Node | 「填入」之后的光标定位与提醒（§7.21）：找位置、在两种编辑器里放光标、编辑框旁的提醒条 |
+| `src/content/xcos-reply.js` | 内容脚本 / Node | 从「评论区待回复审查」直接回复（§7.27）：认出已经发送、评论页上方的进度条 |
 | `src/core/xcos-upstream.js` | 设置页 / Node | 全量备份里的上游设置（§7.9）：带哪些、不带哪些及原因、导入校验、变化列表、合并对标账号与黑名单 |
 | `src/core/xcos-sync-items.js` | 后台 / 设置页 / Node | 云端同步（§7.15）：哪些内容同步、怎么拆成小项与写回、两边都改过时怎么合、内容指纹、给人看的名称；纯函数 |
 | `src/core/xcos-sync.js` | 后台 / 设置页 / Node | 云端同步（§7.15）：连接码、密钥派生与加密、请求与错误说明、同步过程（扫描 → 读取 → 送出） |
@@ -231,6 +232,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:opp-inbox` | 内容脚本 | 「+ 研究」：`{ handle, items }`，合并进收件箱（只在内存）。功能关闭时拒绝。返回 `{ ok, ids }` |
 | `xcos:opp-open` | 内容脚本、设置页 | 打开选题工作台的某一处：`{ to }`，只认账号、帖子、步骤、页签这几项 |
 | `xcos:opp-handoff` | 工作台 | 把写稿或续写材料交给 X：存好后打开那条帖子的页面。网页发来的一律拒绝 |
+| `xcos:reply-open`、`xcos:reply-take`、`xcos:reply-progress` | X 页面 | 从巡检列表打开一条评论、评论页取走草稿、报告进度或回到列表（§7.27） |
 | `xcos:opp-take` | 内容脚本 | 指定的标签页取走材料，并回报 `done` 或 `failed` |
 | `xcos:opp-forget` | 设置页 | 清除研究时，把内存里的收件箱与交接一起清掉 |
 | `xcos:brief-tick` | 内容脚本、工作台 | 看看今天的简报要不要准备：`{ handle }`。到没到时间、还有没有次数由后台判断；一次最多备一条，返回 `{ ok, code, more }`，`more` 为真时由叫它的页面接着叫 |
@@ -268,6 +270,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:brief:<handle 小写>` | 后台（`xcos:brief-*`） | 每日选题简报：当天的几条（只有归纳后的文字与帖子编号，没有原文）、准备到哪一步、7 天内看过的编号、近 14 天用了几条跳过几条。只在本机，随选题研究一起清除（§7.26） |
 | `xcos:brief-usage` | 后台 | 简报当天的次数：`by` 里每个账号用了几次 AI（`asked` 是其中点「再找」用的）、查了几次评论、当天清除过没有；外层的 `fx` 是各账号查评论的合计。只有日期、账号名与次数；清除数据时留着，免得清一次就能多用一轮。只在本机 |
 | `xcos:opp-inbox:<handle 小写>`、`xcos:opp-handoff`（`storage.session`） | 后台 | 收进来的帖子与评论、正在交给 X 的材料。只在内存，关闭浏览器、关掉功能或清除研究时清空 |
+| `xcos:reply-tab:<标签页编号>`（`storage.session`） | 后台 | 从巡检列表打开的评论页：评论编号、账号、列表所在的标签页；草稿取走即删 |
 | `xcos:draft:<handle 小写>:<id>` | 内容脚本（`main.js`） | 自动保存的写稿草稿，一份一个键：各方向正文、所选参数、切换过的版本、参考推文的公开内容；不含账号战略与提示词。保留 7 天，每个账号最多 20 份；不进备份，随「清除评估、决策、续写与草稿」删除（§7.11） |
 | `xcos:sync` | 后台 | 云端同步的连接与状态：服务地址、设备标识与名称、上次同步时间、待送出的项数、错误说明；不含密钥。存在就表示已连接 |
 | `xcos:syncSecret` | 后台 | 连接码里的密钥。能读写云端的全部内容，不进备份与同步，断开时删除 |
@@ -279,7 +282,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 ### 7.5 内容脚本加载顺序
 
-`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `tz.js` → `account-owner.js` … `estimate.js` → `xweb-tweet.js` → `radar.js` → `page-posts.js` … `ai-brain.js`）→ `text-match.js` → `bait.js` → `reply-review.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `xcos-drafts.js` → `xcos-voices.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `radar-learn.js` → `prefilter.js` → `xcos-opportunity.js` → `xcos-fx.js` → `xcos-brief.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `feed-marks.js` → `feed-fold.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `opportunity-view.js` → `opportunity.js` → `qr.js` → `share.js` → `xcos-quote.js` → `xcos-fill.js` → `main.js` → `creator-os.js`。`sequel.js` 与 `opportunity.js` 在第一次被调用时才读取 `XP.sequelHost`、`XP.opportunityHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
+`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `tz.js` → `account-owner.js` … `estimate.js` → `xweb-tweet.js` → `radar.js` → `page-posts.js` … `ai-brain.js`）→ `text-match.js` → `bait.js` → `reply-review.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `xcos-drafts.js` → `xcos-voices.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `radar-learn.js` → `prefilter.js` → `xcos-opportunity.js` → `xcos-fx.js` → `xcos-brief.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `feed-marks.js` → `feed-fold.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `opportunity-view.js` → `opportunity.js` → `qr.js` → `share.js` → `xcos-quote.js` → `xcos-fill.js` → `xcos-reply.js` → `main.js` → `creator-os.js`。`sequel.js` 与 `opportunity.js` 在第一次被调用时才读取 `XP.sequelHost`、`XP.opportunityHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
 
 ### 7.6 帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式（Phase 2 先行项）
 
@@ -812,3 +815,21 @@ X 的 `contentPageQuery` 常常不给最近一天的帖子，即使请求的 `to
 **存储**：硬盘上只有归纳后的文字与帖子编号；帖子原文与评论放进内存里的收件箱（标 `brief`，不算用户自己收的），「看详情」直接用上。浏览器重开后原文没了，去 X 写时从打开的原帖补上。
 
 **停用**：关开关、换账号、清除数据、收回域名权限都会停下在途的一步，之后不写回。在设置里取消勾选一个账号，只停它的那一步，以及简报正在替它查的评论，不影响别的账号和用户自己点的查询。已经备好的留着，与选题研究一起清除。彻底移除：删掉 `xcos-brief.js` 与各处名字里带 `brief` 的部分。
+
+### 7.27 从「评论区待回复审查」直接回复
+
+以前这个弹窗只给草稿，用户要自己找到那条评论再粘贴。现在卡片上有「填入回复」（`rg-fill`），填好后由用户点发送。
+
+| 步骤 | 在哪里 | 做法 |
+|---|---|---|
+| 打开 | 列表页 `openGuardReply` → 后台 `openReply` | 核对编号、作者与账号的格式，用它们重建 `https://x.com/<作者>/status/<编号>`，在旁边开一页。同一条已经开着时直接用；上次没填成的重新加载 |
+| 取草稿 | 评论页 `takeGuardReply` → 后台 `takeReply` | 先问有没有（`peek`），认出登录的账号后再取。只给那个标签页、同一个账号，取走即删，3 分钟作废。打开、取走排在同一个队列里，页面不会扑空 |
+| 填入 | `share.fillComposerText`，`noIntent: true` | 点这条评论的回复按钮，填进弹出的回复框；没有弹出时用这一页自带的。填不了就说明原因，不再另开带草稿的网页。光标与提醒同 §7.21 |
+| 认出已发送 | `xcos-reply.js` 的 `watchSent` | 每 600 ms 看一次页面，最多 30 分钟。多出一条本人的、填入之后才有的帖子（按编号里的时间，留 2 分钟误差）就算；没有链接时，要同时有 X 的成功提示、并且编辑框已清空或关掉。只关掉编辑框不算 |
+| 记下 | 评论页写账本（`replyGuard.repliedIds`），后台把 `xcos:reply-state` 转给列表页 | 卡片变成「✓ 已回复」。没认出时停在「已填好」，由「我已发出」标记 |
+| 回到列表 | 后台 `replyProgress` 的 `back` | 切到列表那一页，关掉这一页。列表已经关掉时不关，只说明 |
+
+- **为什么另开一页**：列表与没处理完的草稿只在列表页的内存里，在原页跳转会丢；X 的回复框也只能由 X 自己的按钮打开，评论通常不在当前页面上。
+- **那句可以补上的话**：X Creator OS 开启时，批量起草的提示词多要 `add` 与 `after` 两个字段（`copilot.buildAddLines` 的 `json`），规则与 §7.21 相同，显示前同样经 `usableAdd` 核对。单条重写用 `addLine`，只加这一段，不要推荐。不开时提示词与解析结果和上游相同。
+- **状态**：`sendStatus` 新增 `opening`、`filled`，只在内存里。账号不对、评论已删时不给「去 X 手动回」的链接。
+- **彻底移除**：删掉 `xcos-reply.js`、后台的 `openReply` 一段、`main.js` 里同名的一段与 `view.js` 的 `fillRow`。

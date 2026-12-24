@@ -1267,6 +1267,102 @@
     });
   }
 
+  /* ---------- 评论区待回复审查 → 那条评论的页面：草稿只在内存里停到页面取走，网址里只有作者与编号；不发送 ---------- */
+
+  const REPLY_PREFIX = 'xcos:reply-tab:'; // 浏览器内存（storage.session），不写硬盘
+  const REPLY_KEEP_MS = 12 * 3600000;
+  const replyKey = (tabId) => `${REPLY_PREFIX}${tabId}`;
+  const replyText = (v, max) => (typeof v === 'string' ? v : '').slice(0, max);
+
+  /** 清除账号时，还没取走的草稿一起丢掉 */
+  async function dropReplies(handle, d) {
+    const mem = sessionAreaOf(d || {});
+    if (!mem) return;
+    await growthQueued(REPLY_PREFIX, async () => {
+      const keys = Object.entries((await mem.get(null)) || {}).filter(([k, v]) => k.startsWith(REPLY_PREFIX) && v && v.handle === String(handle || '').toLowerCase()).map(([k]) => k);
+      if (keys.length) await mem.remove(keys);
+    });
+  }
+
+  /** 告诉列表所在的标签页这一条现在怎样；它已经关掉时返回 false */
+  const tellList = (rec, tabs, state, why) => Promise.resolve(tabs.sendMessage(rec.from, { type: 'xcos:reply-state', handle: rec.handle, id: rec.id, state, why: why || '' })).then(() => true, () => false);
+
+  /** 打开那条评论的页面；同一条已经开着时直接用它 */
+  async function openReply(msg, sender, d) {
+    const mem = sessionAreaOf(d);
+    const tabs = tabsOf(d);
+    const from = sender && sender.tab && sender.tab.id;
+    if (!mem || !tabs || !from) return { ok: false, code: 'unavailable' };
+    const name = (v) => (/^[A-Za-z0-9_]{1,15}$/.test(String(v || '')) ? String(v) : '');
+    const id = /^\d{1,25}$/.test(String(msg.id || '')) ? String(msg.id) : '';
+    const author = name(msg.author);
+    const handle = name(msg.handle).toLowerCase();
+    const text = replyText(msg.text, 25000).trim();
+    if (!id || !author || !handle || !text) return { ok: false, code: 'bad_request' };
+    const at = nowOf(d);
+    const rec = { id, handle, at, from, text, add: replyText(msg.add, 300), after: replyText(msg.after, 300) };
+    const url = `https://x.com/${author}/status/${id}`;
+    return growthQueued(REPLY_PREFIX, async () => {
+      const all = Object.entries((await mem.get(null)) || {}).filter(([k, v]) => k.startsWith(REPLY_PREFIX) && v);
+      const old = all.filter(([, v]) => at - v.at > (v.text ? HANDOFF_MS : REPLY_KEEP_MS)).map(([k]) => k);
+      if (old.length) await mem.remove(old);
+      const hit = all.find(([k, v]) => v.id === id && v.from === from && !old.includes(k));
+      if (hit) {
+        const tabId = Number(hit[0].slice(REPLY_PREFIX.length));
+        try { await mem.set({ [hit[0]]: rec }); } catch (e) { return { ok: false, code: 'quota' }; }
+        // 上次没填成的那一页（评论没出来、账号不对）重新加载再试；其余的直接用
+        const ready = hit[1].failed
+          ? await Promise.resolve(tabs.update(tabId, { url, active: true })).then(() => true, () => false)
+          : await Promise.resolve(tabs.sendMessage(tabId, { type: 'xcos:reply-ready', id })).then((r) => Boolean(r && r.ok), () => false);
+        if (ready) { if (!hit[1].failed) await focusTab({ id: tabId }, tabs).catch(() => {}); return { ok: true }; }
+        await mem.remove(hit[0]);
+      }
+      const tab = await tabs.create(Object.assign({ url, active: true }, besideOf(sender)));
+      try { await mem.set({ [replyKey(tab.id)]: rec }); } catch (e) { return { ok: false, code: 'quota' }; } // 页面来取要排在这后面，不会扑空
+      return { ok: true };
+    });
+  }
+
+  /** 评论页来取草稿：只给指定的那个标签页、同一个账号，只给一次。peek 只问有没有 */
+  async function takeReply(msg, sender, d) {
+    const mem = sessionAreaOf(d);
+    const tabs = tabsOf(d);
+    const tabId = sender && sender.tab && sender.tab.id;
+    if (!mem || !tabs || !tabId) return { ok: false, code: 'none' };
+    return growthQueued(REPLY_PREFIX, async () => {
+      const key = replyKey(tabId);
+      const rec = await readKey(mem, key);
+      if (!rec || !rec.text || rec.id !== String(msg.id || '')) return { ok: false, code: 'none' };
+      const { text, add, after, ...left } = rec;
+      if (nowOf(d) - rec.at > HANDOFF_MS) { await mem.set({ [key]: left }); return { ok: false, code: 'none' }; }
+      if (msg.peek) return { ok: true };
+      const wrong = String(msg.handle || '').toLowerCase() !== rec.handle;
+      await mem.set({ [key]: wrong ? Object.assign(left, { failed: true }) : left });
+      if (wrong) { await tellList(rec, tabs, 'failed', 'wrong_account'); return { ok: false, code: 'wrong_account' }; }
+      return { ok: true, text, add, after };
+    });
+  }
+
+  /** 评论页报告进度（filled / sent / failed），或回到列表（back：关掉这一页）。只认由列表打开的标签页 */
+  async function replyProgress(msg, sender, d) {
+    const mem = sessionAreaOf(d);
+    const tabs = tabsOf(d);
+    const tabId = sender && sender.tab && sender.tab.id;
+    const rec = mem && tabs && tabId ? await readKey(mem, replyKey(tabId)) : null;
+    if (!rec || rec.id !== String(msg.id || '')) return { ok: false, code: 'none' };
+    if (msg.state === 'back') {
+      const list = await Promise.resolve(tabs.get(rec.from)).catch(() => null);
+      if (!list) return { ok: false, code: 'gone' };
+      await focusTab(list, tabs);
+      await mem.remove(replyKey(tabId));
+      await tabs.remove(tabId);
+      return { ok: true };
+    }
+    if (!['filled', 'sent', 'failed'].includes(msg.state)) return { ok: false, code: 'bad_state' };
+    if (msg.state === 'failed') await growthQueued(REPLY_PREFIX, async () => { const cur = await readKey(mem, replyKey(tabId)); if (cur) await mem.set({ [replyKey(tabId)]: Object.assign(cur, { failed: true }) }); });
+    return { ok: await tellList(rec, tabs, msg.state, /^[a-z_]{1,30}$/.test(String(msg.why || '')) ? msg.why : '') };
+  }
+
   let fxGeneration = 0; // 开关、权限、账号数据一有变化就加一，迟到的响应据此丢弃
   let fxClient = null;
   const fxClientOf = (d) => d.fxClient || (fxClient = fxClient || (Fx ? Fx.createClient({}) : null));
@@ -1449,6 +1545,7 @@
         const fxOf = (v) => JSON.stringify((v && v.enabled !== false && v.opportunity) || null, (k, x) => (['briefFor', 'briefItems', 'briefTimes', 'briefFx'].includes(k) ? undefined : x)); // 改简报的账号、条数与时间，不打断正在查的
         const gone = Object.entries(changes).filter(([k, v]) => (k.startsWith('acct:') || k.startsWith(Opp.KEY_PREFIX) || (Brief && k.startsWith(Brief.KEY_PREFIX))) && v.newValue === undefined).map(([k]) => k);
         for (const k of gone) dropInbox(k.split(':').pop()).catch(() => {}); // 清除账号或研究时，内存里收着的一起丢掉
+        for (const k of gone) if (k.startsWith('acct:')) dropReplies(k.slice(5)).catch(() => {});
         if (cfg && !Opp.flags(cfg.newValue).on) dropInbox().catch(() => {});
         if (gone.length || (cfg && fxOf(cfg.oldValue) !== fxOf(cfg.newValue))) dropFx();
         if (!briefRunner) return;
@@ -1592,6 +1689,16 @@
       }
       const jobs = { 'xcos:opp-inbox': () => handleInbox(msg, d), 'xcos:opp-open': () => openWorkbench(msg, sender, d), 'xcos:opp-take': () => handleTake(msg, sender, d), 'xcos:opp-handoff': () => handleHandoff(msg, sender, d), 'xcos:opp-forget': () => dropInbox('', d).then(() => ({ ok: true })) };
       jobs[msg.type]().then(sendResponse, () => sendResponse({ ok: false, code: 'error' }));
+      return true;
+    }
+    if (msg.type === 'xcos:reply-open' || msg.type === 'xcos:reply-take' || msg.type === 'xcos:reply-progress') {
+      const rt = d.runtime || (typeof chrome !== 'undefined' && chrome.runtime);
+      if (!isTrustedXcosSender(sender, rt)) {
+        sendResponse({ ok: false, code: 'untrusted_sender', error: '拒绝来自未知来源的请求' });
+        return false;
+      }
+      const job = { 'xcos:reply-open': openReply, 'xcos:reply-take': takeReply, 'xcos:reply-progress': replyProgress }[msg.type];
+      job(msg, sender, d).then(sendResponse, () => sendResponse({ ok: false, code: 'error' }));
       return true;
     }
     if (msg.type === 'xcos:brief-tick' || msg.type === 'xcos:brief-run' || msg.type === 'xcos:brief-op') {

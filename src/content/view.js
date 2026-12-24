@@ -3884,7 +3884,7 @@
           : L(`结合你的历史爆款风格，基于 @${src.authorHandle || ''} 这条草拟好了：`, `Drafted in your voice based on @${src.authorHandle || ''}'s post:`));
     }
 
-    if (sendAs && (isPreGen || cp.loading || !cp.reason) && !(cp.voiceSyncing && activeVoiceBm)) headline = sendHeadline(sendAs, { author: src.authorHandle, voice: activeVoiceName, step: isPreGen ? 'pick' : cp.loading ? 'busy' : 'done' });
+    if (sendAs && (isPreGen || cp.loading || !cp.reason) && !(cp.voiceSyncing && activeVoiceBm)) headline = sendHeadline(sendAs, { author: src.authorHandle, voice: activeVoiceName, step: isPreGen || (cp.error && !items.length) ? 'pick' : cp.loading ? 'busy' : 'done' });
 
     if (isCoarse && (isPreGen || cp.loading || coarseGen)) {
       const coHead = coarseHeadline({ isPreGen, loading: cp.loading, res: coRes, opts: coOpts, isReplyMode: asReply, author: src.authorHandle || '', hasItems: items.length > 0 });
@@ -5060,6 +5060,7 @@
     const muteOpen = Boolean(rgUi.muteMenuOpen);
     const isSummon = !isBusy && !items.length && !rgUi.hasScanned && !rgUi.error;
     const isCompact = !items.length;
+    const noApiPosting = !!(root.XP && root.XP.safety);
 
     let replyCount = 0;
     let skipCount = 0;
@@ -5155,8 +5156,12 @@
           ? `<span class="rg-send-tag is-sent">${L('✓ 已回复', '✓ Sent')}</span>`
           : (it.sendStatus === 'sending'
             ? `<span class="rg-send-tag is-sending">${L('正在发送…', 'Sending…')}</span>`
+            : it.sendStatus === 'opening'
+            ? `<span class="rg-send-tag is-sending">${L('正在打开这条评论…', 'Opening the comment…')}</span>`
+            : it.sendStatus === 'filled'
+            ? `<span class="rg-send-tag is-filled">${L('已填好，等你在 X 上点发送', 'Filled in; press Reply on X')} · <button type="button" class="link-btn" data-act="rg-mark-sent" data-v="${esc(it.id)}">${L('我已发出', 'I sent it')}</button></span>`
             : (it.sendStatus === 'error'
-              ? `<span class="rg-send-tag is-err">${esc(it.sendError || L('发送失败', 'Failed'))} · <a href="https://x.com/intent/post?in_reply_to=${encodeURIComponent(it.id)}&text=${encodeURIComponent(it.replyText || '')}" target="_blank" rel="noopener">${L('去 X 手动回 ↗', 'Reply on X ↗')}</a></span>`
+              ? `<span class="rg-send-tag is-err">${esc(it.sendError || L('发送失败', 'Failed'))}${it.noLink ? '' : ` · <a href="https://x.com/intent/post?in_reply_to=${encodeURIComponent(it.id)}&text=${encodeURIComponent(it.replyText || '')}" target="_blank" rel="noopener">${L('去 X 手动回 ↗', 'Reply on X ↗')}</a>`}</span>`
               : ''));
         const blReasons = [['bot', L('AI 机器人', 'AI bot')], ['spam', L('广告引流', 'Spam')], ['skip', L('不再回复', 'No reply')]];
         const blReasonBar = dec === 'blacklist' && it.sendStatus !== 'sent'
@@ -5165,6 +5170,10 @@
             </div>`
           : '';
         const cardDisabled = isSending || it.sendStatus === 'sent';
+        /* X Creator OS：不代发。点了在旁边打开这条评论并填好草稿，由用户自己点发送（main.js openGuardReply） */
+        const fillRow = noApiPosting && dec === 'reply' && it.sendStatus !== 'sent'
+          ? `<button type="button" class="rg-fill-btn" data-act="rg-fill" data-v="${esc(it.id)}"${it.regenBusy ? ' disabled' : ''} title="${esc(L('在旁边打开这条评论，把上面的回复填好；检查后由你点发送', 'Opens this comment in a tab next to this one with the reply filled in; you check it and press Reply'))}">${it.sendStatus === 'filled' ? L('再填一次', 'Fill again') : L('填入回复', 'Fill reply')}</button>`
+          : '';
         const showDraft = dec === 'reply' || it.sendStatus === 'sent';
         const draftAreaHtml = showDraft
           ? (it.regenBusy
@@ -5202,6 +5211,7 @@
             <div class="rg-comment">${esc(commentDisplay)}</div>
           </div>
           ${draftAreaHtml}
+          ${fillRow}
           <div class="rg-card-foot">
             <div class="rg-dec-bar" role="group" aria-label="${L('审查结论', 'Decision')}">
               <button type="button" class="rg-dec-btn${dec === 'reply' ? ' on is-reply' : ''}" data-act="rg-decide" data-id="${esc(it.id)}" data-v="reply"${cardDisabled ? ' disabled' : ''}>✓ ${L('回复', 'Reply')}</button>
@@ -5236,7 +5246,6 @@
       primaryBtn = `<button type="button" class="rg-send-btn" data-act="rg-close">${L('完成并关闭', 'Done')}</button>`;
     } else if (items.length) {
       // X Creator OS 加载安全策略后不再代发回复，按钮只保存筛选结果
-      const noApiPosting = !!(root.XP && root.XP.safety);
       const label = pendingReplyCount > 0 && !noApiPosting
         ? L(`一键批量回复 (${pendingReplyCount})`, `Batch Reply (${pendingReplyCount})`)
         : L('保存跳过与黑名单', 'Apply Skips & Blocks');
@@ -5255,8 +5264,8 @@
               <span class="rg-head-mascot" aria-hidden="true">${MASCOT_MINI_SVG}</span>
               <div>
                 <div class="rg-title">${L('评论区待回复审查', 'Batch Reply Review')}</div>
-                <div class="rg-sub">${root.XP && root.XP.safety
-                  ? L('AI 已批量草拟并标注风险；草稿不会自动发出，请到原帖亲自回复', 'Drafts & risk labels only — nothing is sent; reply on each post yourself')
+                <div class="rg-sub">${noApiPosting
+                  ? L('AI 已批量草拟并标注风险。点「填入回复」打开那条评论并填好，由你点发送', 'AI drafted these and flagged risks. “Fill reply” opens the comment with the text filled in; you press Reply')
                   : L('AI 已批量草拟并标注风险，确认后将逐条自然间隔回复', 'Review drafts & block AI bots — confirmed replies send sequentially')}</div>
               </div>
             </div>

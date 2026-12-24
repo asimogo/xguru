@@ -9,7 +9,7 @@
   if (window.__xguruMain) return;
   window.__xguruMain = true;
 
-  const { accountOwner: AO, pagePosts: PP, parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, prefilter: PF, radarLearn: LN, feedMarks: FM, feedFold: FF, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosFill: FT, xcosVoices: VX } = window.XP;
+  const { accountOwner: AO, pagePosts: PP, parse: P, store: S, view: V, log: Log, radar: R, benchmarks: B, copilot: C, aiBrain: AB, replyGuard: RG, tz: TZ, safety: SAFE, prefilter: PF, radarLearn: LN, feedMarks: FM, feedFold: FF, xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosFill: FT, xcosReply: RP, xcosVoices: VX } = window.XP;
 
   /* X Creator OS：插件不通过内部接口代发任何内容（与 net-tap.js 的 ALLOW_API_POSTING 一致） */
   const API_POSTING_ENABLED = false;
@@ -171,8 +171,141 @@
       if (!msg || !sender || sender.id !== chrome.runtime.id || (sender.tab && !String(sender.url || '').startsWith(chrome.runtime.getURL('')))) return false;
       if (msg.type === 'xcos:opp-ready') { reply({ ok: Boolean(oppCall('enabled')) }); takeFromWorkbench(); }
       else if (msg.type === 'xcos:opp-ask') reply(oppCall('answer', msg.handle, msg.ids) || []); // 只交已经在内存里的，不为此读取任何东西
+      else if (msg.type === 'xcos:reply-ready') { reply({ ok: !replyTaking }); takeGuardReply(msg.id); }
+      else if (msg.type === 'xcos:reply-state') { onGuardReplyState(msg); reply({ ok: true }); }
       return false;
     });
+  }
+
+  /* ---------- 评论区待回复审查：从卡片直接去回复（xcos-reply.js，docs/ARCHITECTURE.md §7.27） ---------- */
+
+  const replyAsk = (m) => (chrome.runtime && chrome.runtime.id ? Promise.resolve(chrome.runtime.sendMessage(m)).catch(() => null) : Promise.resolve(null));
+
+  /** 列表页：把这张卡片的草稿交给后台，在旁边打开那条评论。发送由用户在 X 上点 */
+  async function openGuardReply(id) {
+    const it = ui.replyGuard && (ui.replyGuard.items || []).find((x) => String(x.id) === String(id));
+    const text = it ? String(it.replyText || '').trim() : '';
+    if (!it || !handle || it.regenBusy || it.sendStatus === 'sent') return;
+    if (it.sendStatus === 'opening' && Date.now() - it.openedAt < 8000) return; // 连点两下只开一页
+    if (!text) {
+      Object.assign(ui.replyGuard, { noticeKind: 'err', notice: V.L('先在框里写好要回复的话，再填入', 'Write the reply in the box first') });
+      renderRgModalPortal();
+      return;
+    }
+    Object.assign(it, { decision: 'reply', sendStatus: 'opening', sendError: '', openedAt: Date.now() });
+    ui.replyGuard.notice = '';
+    countGuardPending();
+    renderRgModalPortal();
+    const hint = FT && xcosWritingOn() && it.add
+      ? { add: FT.usableAdd(it.add, { text, original: it.firstReply, refs: [it.text, it.translatedText, it.parentText] }), after: FT.hasLine(text, it.add) ? '' : it.after }
+      : { add: '', after: '' };
+    const r = await replyAsk(Object.assign({ type: 'xcos:reply-open', handle, id: it.id, author: it.authorHandle, text }, hint));
+    if (r && r.ok) return;
+    Object.assign(it, { sendStatus: 'error', sendError: guardReplyWhy(r ? 'open' : 'stale') });
+    renderRgModalPortal();
+  }
+
+  function guardReplyWhy(why) {
+    return {
+      stale: V.L('插件已更新，请刷新这个页面', 'The extension was updated; reload this page'),
+      open: V.L('没能打开这条评论', 'Could not open this comment'),
+      wrong_account: V.L('X 上登录的是别的账号', 'Another account is signed in on X'),
+      not_found: V.L('没找到这条评论，可能已删除', 'Comment not found; it may have been deleted'),
+      no_box: V.L('没能打开回复框，可能限制了谁能回复', 'Could not open the reply box; replies may be limited'),
+      not_filled: V.L('草稿没有完整填进去', 'The draft was not filled in completely'),
+    }[why] || V.L('没能填入', 'Could not fill it in');
+  }
+
+  function countGuardPending() {
+    ui.replyGuard.pendingCount = (ui.replyGuard.items || []).filter((x) => x.decision === 'reply' && x.sendStatus !== 'sent').length;
+  }
+
+  /** 列表页：评论页报告的进度 */
+  function onGuardReplyState(msg) {
+    const it = ui.replyGuard && (ui.replyGuard.items || []).find((x) => String(x.id) === String(msg.id));
+    if (!it || it.sendStatus === 'sent' || String(msg.handle) !== String(handle || '').toLowerCase()) return;
+    it.sendStatus = { filled: 'filled', sent: 'sent' }[msg.state] || 'error';
+    it.sendError = msg.state === 'failed' ? guardReplyWhy(msg.why) : '';
+    it.noLink = ['wrong_account', 'not_found'].includes(msg.why); // 换个网页打开也回不了，或者会用错账号发出去
+    countGuardPending();
+    renderRgModalPortal();
+    renderSoon();
+  }
+
+  /** 没认出已经发送时，由用户自己标记 */
+  async function markGuardReplied(id) {
+    const it = ui.replyGuard && (ui.replyGuard.items || []).find((x) => String(x.id) === String(id));
+    if (!it || !handle || !RG) return;
+    it.sendStatus = 'sent';
+    countGuardPending();
+    renderRgModalPortal();
+    acct = await S.update(handle, (a) => { RG.markReplied(a, it.id); });
+    renderSoon();
+  }
+
+  /** 评论页：取到草稿后找到这条评论、打开回复框、填入、放好光标，再看着它有没有发出去。不点发送 */
+  let replyTaking = false;
+  let stopReplyWatch = null;
+  async function takeGuardReply(askedId) {
+    const id = String(askedId || (RP && RP.statusId(location.pathname)) || '');
+    const share = window.XP.share;
+    if (!RP || !id || replyTaking || !share) return;
+    replyTaking = true;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const report = (state, why) => replyAsk({ type: 'xcos:reply-progress', id, state, why });
+    const say = (text, o) => RP.showBar(document, Object.assign({ text, dark: isDark(), closeLabel: V.L('关闭', 'Dismiss') }, o));
+    const goBack = async () => {
+      const r = await report('back');
+      if (!r || !r.ok) say(V.L('列表所在的页面已经关掉了。', 'The page with the list has been closed.'));
+    };
+    const back = { label: V.L('关闭这一页，回到列表', 'Close and go back to the list'), run: goBack };
+    const fail = (why) => { report('failed', why); say(`${guardReplyWhy(why)}${V.L('。草稿还在列表里。', '. The draft is still in the list.')}`, { kind: 'err', action: back }); };
+    try {
+      const has = await replyAsk({ type: 'xcos:reply-take', id, peek: true });
+      if (!has || !has.ok) return;
+      for (let i = 0; i < 40; i += 1) { // 与 takeFromWorkbench 相同：先等认出登录的是谁
+        const login = detectHandle();
+        if (handle && acct && settings && (login ? login.toLowerCase() === handle.toLowerCase() : i > 16)) break;
+        await wait(500);
+      }
+      V.setLang(V.resolveLang(settings && settings.lang));
+      const got = await replyAsk({ type: 'xcos:reply-take', id, handle });
+      if (!got || !got.ok) {
+        if (got && got.code === 'wrong_account') say(`${guardReplyWhy('wrong_account')}${V.L('，没有填入。草稿还在列表里。', ', so nothing was filled in. The draft is still in the list.')}`, { kind: 'err', action: back });
+        return;
+      }
+      const open = share.composerEditor(); // 回复框还开着：里面有字就不动它，免得盖掉或重复
+      if (open && String(open.value || open.textContent || '').trim()) { open.focus(); report('filled'); return; }
+      say(V.L('正在把草稿填进这条评论的回复框…', 'Filling your draft into the reply box for this comment…'));
+      const getStyle = window.getComputedStyle;
+      const find = () => (C.findFeedTweetTargets(document, getStyle, { pathname: location.pathname }) || []).find((t) => t.linkInfo && String(t.linkInfo.id) === id);
+      let target = find();
+      for (let i = 0; i < 60 && !target; i += 1) { await wait(250); target = find(); }
+      if (!target) { fail('not_found'); return; }
+      let editor = null;
+      const tip = xcosFillOpts({ add: got.add, after: got.after });
+      const fill = (o) => share.fillComposerText(got.text, Object.assign({ replyToId: id, autoPublish: false, noIntent: true, onFilled: (ctx) => { editor = ctx.editor; RP.hideBar(); if (tip.onFilled) tip.onFilled(ctx); } }, o));
+      let r = await fill({ replyButton: share.findReplyButton(target.tweetContainer) });
+      if (!r.ok && r.reason === 'editor') { // 没有弹出回复框：用这一页自带的那个
+        const box = (C.findInlineReplyComposerTargets(document, getStyle, { pathname: location.pathname }) || []).find((x) => String(x.detailId) === id);
+        if (box) r = await fill({ inlineComposerEl: box.composerContainer });
+      }
+      if (!r.ok || !editor) { fail(r.reason === 'text' ? 'not_filled' : 'no_box'); return; }
+      if (QT) QT.markBox(editor, `reply:${id}`);
+      report('filled');
+      if (stopReplyWatch) stopReplyWatch();
+      stopReplyWatch = RP.watchSent({
+        editor,
+        me: handle,
+        onSent: async () => {
+          const me = handle;
+          report('sent');
+          say(V.L('已回复，列表里记下了。', 'Replied, and marked in the list.'), { kind: 'ok', action: back });
+          const next = await S.update(me, (a) => { RG.markReplied(a, id); });
+          if (me === handle) acct = next;
+        },
+      });
+    } finally { replyTaking = false; }
   }
 
   function oppCall(name, ...args) {
@@ -5207,6 +5340,7 @@
         lang,
         followCommentLanguage: xcosWritingOn(),
         expertiseLabels: exLabeled,
+        addLine: xcosWritingOn(),
       });
       const aiRes = await callCopilotAi(prompt, { xcosKind: 'replyGuard', xcosExpertise: exMode, timeoutMs: 55000 });
       if (seq !== rgScanSeq) return;
@@ -5296,13 +5430,14 @@
       customPrompt: settings.copilotPersona || '',
       lang,
       outputLang: outLang ? XD.promptLanguage(outLang, lang, { expertise: rgEx !== false }) : null,
+      addLine: xcosWritingOn(),
     });
     const res = await callCopilotAi(prompt, { xcosExpertise: rgEx === false ? false : undefined, timeoutMs: 45000 });
     target.regenBusy = false;
     if (res && res.ok && res.text) {
-      const parsed = C.parseDraftResponse(res.text);
+      const parsed = C.parseDraftResponse(res.text, { adds: xcosWritingOn() });
       const nextText = (parsed && parsed.drafts && parsed.drafts[0]) || String(res.text).trim();
-      if (nextText) target.replyText = nextText;
+      if (nextText) Object.assign(target, { replyText: nextText, firstReply: nextText, add: (parsed && parsed.adds && parsed.adds[0]) || '', after: (parsed && parsed.afters && parsed.afters[0]) || '' });
     } else {
       ui.replyGuard.noticeKind = 'err';
       ui.replyGuard.notice = (res && res.error) || V.L('单条重写失败，请重试', 'Rewrite failed, please retry');
@@ -5342,10 +5477,10 @@
     if (!API_POSTING_ENABLED) {
       ui.replyGuard.finished = false;
       ui.replyGuard.pendingCount = queue.length;
-      ui.replyGuard.noticeKind = 'err';
+      ui.replyGuard.noticeKind = '';
       ui.replyGuard.notice = V.L(
-        `已保存筛选（跳过 ${toSkip.length} · 拉黑 ${toBlock.length}）。X Creator OS 不代发回复：请打开原帖亲自回复，待回复 ${queue.length} 条`,
-        `Decisions saved (${toSkip.length} skipped · ${toBlock.length} blocked). X Creator OS never posts for you — reply manually on each post (${queue.length} pending)`
+        `已保存筛选（跳过 ${toSkip.length} · 拉黑 ${toBlock.length}）。还有 ${queue.length} 条待回复：点卡片上的「填入回复」，填好后由你点发送`,
+        `Decisions saved (${toSkip.length} skipped · ${toBlock.length} blocked). ${queue.length} left to reply: click “Fill reply” on a card, then press Reply on X yourself`
       );
       renderRgModalPortal();
       renderSoon();
@@ -7235,6 +7370,12 @@
         renderRgModalPortal();
       }
       return;
+    } else if (act === 'rg-fill') {
+      openGuardReply(v);
+      return;
+    } else if (act === 'rg-mark-sent') {
+      markGuardReplied(v);
+      return;
     } else if (act === 'rg-regen-one') {
       regenerateOneReplyGuardCard(v);
       return;
@@ -7539,6 +7680,7 @@
   });
 
   takeFromWorkbench(); // 这个标签页可能就是从选题工作台打开的
+  takeGuardReply(); // 也可能是从「评论区待回复审查」打开的
 
   /* 时间相关文字（"N 分钟前"）每分钟刷新；每 30 秒检查一次自动同步 */
   setInterval(renderSoon, 60000);

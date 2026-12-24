@@ -334,6 +334,7 @@
   /**
    * X Creator OS：每条正文后面另附一句 `ADD:` 与它该接在哪句后面 `AFTER:`；填入后光标停在那里，这句显示在编辑框旁的提醒里，由创作者自己敲（xcos-fill.js）。
    * 与正文同一次请求写好，不另外调用 AI；能不能显示、位置对不对得上，由 xcos-fill.js 再核对一遍。
+   * json 为真时（评论区巡检，一次写好几条回复）改成 JSON 里的 `add` 与 `after` 两个字段，其余要求相同。
    */
   function buildAddLines(ctx) {
     const c = ctx || {};
@@ -343,26 +344,26 @@
       const about = isReply ? 'the comment and its original post' : (c.isFreeWrite ? "the creator's topic" : 'the source post');
       return [
         '[One optional line the creator may type by hand into each ' + what + ']',
-        `1. Right after each code block add two lines: \`ADD: <one sentence>\` and \`AFTER: <the sentence in the ${what} it comes right after>\`. Keep both out of the code block, and do not say the ADD sentence in the ${what} itself.`,
+        c.json ? '1. Give every object two more string fields: `add` (one sentence) and `after` (the sentence in `reply` it comes right after). Do not say the `add` sentence in `reply` itself.' : `1. Right after each code block add two lines: \`ADD: <one sentence>\` and \`AFTER: <the sentence in the ${what} it comes right after>\`. Keep both out of the code block, and do not say the ADD sentence in the ${what} itself.`,
         `2. First find the spot where one more sentence helps most, such as right after a judgement, a distinction or an example. It does not have to be the end: if the ${what} already closes with a conclusion or a question, do not put anything after that. Do not split a list.`,
         `3. Write the sentence for that spot. It must connect with the sentence before it and the one after it, so the ${what} reads smoothly with it and is still complete without it. It must engage with something specific in ${about}: a judgement, a condition, a counter-example, or a question only someone who read it would ask. Never restate the ${what}.`,
         `4. AFTER is one full sentence copied word for word from this ${what}: no quotation marks, no ellipsis, not a line of hashtags or links.`,
         `5. Same language and tone as the ${what}, short enough to type in a few seconds: 4-18 words, or 8-30 characters in Chinese or Japanese.`,
         `6. Never present it as the creator's own experience, client or project. No numbers, names or cases that are not already in the material or the ${what}. No filler such as "What do you think?" or "Great point". No hashtags, links or @mentions.`,
-        '7. If there is nothing useful to add, leave both lines out.',
+        c.json ? '7. If there is nothing useful to add, make both fields empty strings.' : '7. If there is nothing useful to add, leave both lines out.',
       ];
     }
     const what = isReply ? '回复' : '草稿';
     const about = isReply ? '要回复的评论与原帖' : (c.isFreeWrite ? '创作选题' : '参考原推');
     return [
       `【每条${what}另附一句可以补上的话（创作者自己敲进正文，用不用由 ta 决定）】`,
-      `1. 每条的代码块后面紧跟两行：\`ADD: <一句话>\` 和 \`AFTER: <正文里排在它前面的那句>\`；都不要写进代码块，正文里也不要先说出 ADD 这句。`,
+      c.json ? '1. 每个元素多给两个字段：`add`（一句话）和 `after`（`reply` 里排在它前面的那句）；`reply` 里不要先说出 add 这句。' : `1. 每条的代码块后面紧跟两行：\`ADD: <一句话>\` 和 \`AFTER: <正文里排在它前面的那句>\`；都不要写进代码块，正文里也不要先说出 ADD 这句。`,
       '2. 先找正文里最值得补一句的位置，比如刚下了判断、刚摆出区别、刚举完例子的地方。不必在末尾：正文结尾已经收住，或者是提问、总结，就不要接在它后面。不要插进清单的两项之间。',
       `3. 再为这个位置写这句：和前一句、后一句都接得上，加进去整条读着通顺，不加也完整。要针对${about}里的具体内容：补一个判断、一个适用条件、一个反例，或者一个读过它才问得出的问题。不要把正文换个说法再说一遍。`,
       `4. AFTER 是这条${what}里完整的一句，逐字照抄：不加引号，不用省略号，不选只有标签或链接的那一行。`,
       `5. 与正文用同一种语言和口吻，短到几秒就能敲完：中文 8–30 字，其他语言 4–18 个词。`,
       `6. 不要写成创作者的亲身经历、客户或项目；不要出现素材与正文里没有的数字、人名和案例；不要写「你怎么看」「学到了」这类空话；不加标签、链接和 @。`,
-      '7. 想不出有用的一句，这两行都不写。',
+      c.json ? '7. 想不出有用的一句，两个字段都留空字符串。' : '7. 想不出有用的一句，这两行都不写。',
     ];
   }
 
@@ -371,10 +372,11 @@
     /* 选题工作台：用户勾选的研究材料与改稿规则（opportunity.js promptBlock）；没有时与原来相同 */
     const body = buildDraftPromptBody(opts);
     const base = o.research ? `${body}\n\n${o.research}` : body;
-    if (!o.recommend) return base;
+    if (!o.recommend && !o.addLine) return base;
     const src = o.sourceTweet || {};
     const isReply = o.mode === 'reply' || Boolean(src.isReply);
     const lang = o.lang === 'en' ? 'en' : 'zh';
+    if (!o.recommend) return `${base}\n\n${buildAddLines({ lang, isReply }).join('\n')}`; // 评论区巡检的单条重写：只用第一条，不需要推荐
     const out = o.outputLang && o.outputLang.id && o.outputLang.rule ? o.outputLang : null;
     const userIdea = normalizeIdea(o.idea != null ? o.idea : o.userIdea);
     const userTopic = normalizeTopic(o.topic);
@@ -2427,6 +2429,7 @@
     extractDna,
     buildVoiceContextLines,
     buildDraftPrompt,
+    buildAddLines,
     buildStyleCardPrompt,
     parseStyleCardResponse,
     buildBreakdownPrompt,

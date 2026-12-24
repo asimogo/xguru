@@ -342,7 +342,7 @@ test('扩展重新加载后：面板只提示刷新页面；页内控制器停�
 
 test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式：上游引擎被关闭时改走 X Creator OS 网关，只在用户点击时调用，不自动填入或发布', () => {
   const main = read('src', 'content', 'main.js');
-  assert.match(main, /xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosFill: FT, xcosVoices: VX \} = window\.XP;/);
+  assert.match(main, /xcosDraft: XD, xcosCoarse: XC, xcosDrafts: DR, xcosQuote: QT, xcosFill: FT, xcosReply: RP, xcosVoices: VX \} = window\.XP;/);
   assert.match(main, /sharedAiBrain\.registerProvider\('xcos', \{[\s\S]*?xcosCall\('aiGenerate', prompt, o\)/);
   const route = main.slice(main.indexOf('function callCopilotAi('), main.indexOf('function cacheCurrentCopilotDraft('));
   assert.match(route, /XD\.currentEngine\(settings, SAFE\)/);
@@ -395,7 +395,7 @@ test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式�
   assert.match(setScan, /const xcosFirstScan = Boolean\(XD && XD\.currentEngine\(settings, SAFE\)\.id === 'xcos' && ui\.replyGuard && !ui\.replyGuard\.hasScanned\);/);
   assert.match(setScan, /!ui\.replyGuard\.loading && !xcosFirstScan\) runReplyGuardScan/);
   assert.equal(main.match(/const API_POSTING_ENABLED = (\w+);/)[1], 'false', '巡检不代发回复');
-  assert.match(read('src', 'content', 'view.js'), /草稿不会自动发出，请到原帖亲自回复/, '巡检弹窗不再写「确认后将逐条自然间隔回复」');
+  assert.match(read('src', 'content', 'view.js'), /点「填入回复」打开那条评论并填好，由你点发送/, '巡检弹窗不再写「确认后将逐条自然间隔回复」');
   // 爆款拆解：X Creator OS 引擎时先显示引擎与发送范围，点「开始拆解」才生成
   const bdOpen = main.slice(main.indexOf('function openBreakdownForSource('), main.indexOf('async function generateCopilotBreakdown('));
   assert.match(bdOpen, /const waitForStart = !cached && Boolean\(xcosEngine && xcosEngine\.id === 'xcos'\);/);

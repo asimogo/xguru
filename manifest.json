@@ -4,7 +4,7 @@
   "name": "__MSG_extName__",
   "short_name": "__MSG_extShortName__",
   "version": "0.1.12",
-  "version_name": "0.1.12-xcos.28",
+  "version_name": "0.1.12-xcos.30",
   "description": "__MSG_extDescription__",
   "icons": {
     "16": "icons/xcos/icon16.png",
@@ -140,6 +140,7 @@
         "src/content/share.js",
         "src/content/xcos-quote.js",
         "src/content/xcos-fill.js",
+        "src/content/xcos-reply.js",
         "src/content/main.js",
         "src/content/creator-os.js"
       ],
