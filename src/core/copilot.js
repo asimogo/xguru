@@ -358,7 +358,7 @@
 
   function buildDraftPrompt(opts) {
     const o = opts || {};
-    /* 选题机会：用户勾选的研究材料与改稿规则（opportunity.js promptBlock）；没有时与原来相同 */
+    /* 选题工作台：用户勾选的研究材料与改稿规则（opportunity.js promptBlock）；没有时与原来相同 */
     const body = buildDraftPromptBody(opts);
     const base = o.research ? `${body}\n\n${o.research}` : body;
     if (!o.recommend) return base;
@@ -1123,7 +1123,7 @@
     const withEx = o.expertise === false ? `${key}|x:off` : key;
     const lang = String(o.lang || '').trim();
     const base = lang && lang !== 'auto' ? `${withEx}|l:${lang}` : withEx;
-    /* 选题机会带来的稿：体裁、研究材料与改稿规则的版本（哈希，不含文字）；没有时键不变 */
+    /* 选题工作台带来的稿：体裁、研究材料与改稿规则的版本（哈希，不含文字）；没有时键不变 */
     return base + [['f', o.formatIntent], ['r', o.researchRev], ['w', o.rulesRev]].map(([k, v]) => (v ? `|${k}:${v}` : '')).join('');
   }
 

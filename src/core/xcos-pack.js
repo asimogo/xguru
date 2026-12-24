@@ -518,7 +518,7 @@
     const cur = Safety.normalizeConfig(current);
     const inc = Safety.normalizeConfig(incoming);
     inc.ai.chatgptRemember = cur.ai.chatgptRemember;
-    inc.opportunity = cur.opportunity; // 「选题机会」的开关与自有账号名单只在本机设置，不随备份恢复
+    inc.opportunity = cur.opportunity; // 「选题工作台」的开关与自有账号名单只在本机设置，不随备份恢复
     const changes = [];
     const turnsOn = [];
     const onOff = (v) => (v ? '开' : '关');

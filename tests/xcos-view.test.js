@@ -337,7 +337,7 @@ test('扩展重新加载后：面板只提示刷新页面；页内控制器停�
   assert.match(src, /function decorate\(targets\) \{\s*if \(!extensionAlive\(\)\) return;/);
   assert.match(src, /function wantsTargets\(\) \{\s*return extensionAlive\(\) &&/);
   assert.match(src, /act === 'reload-page'[\s\S]{0,40}location\.reload\(\)/);
-  assert.match(src, /st\.code === 'context_invalidated'/);
+  assert.match(read('src', 'core', 'xcos-draft.js'), /st\.code === 'context_invalidated'/);
 });
 
 test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式：上游引擎被关闭时改走 X Creator OS 网关，只在用户点击时调用，不自动填入或发布', () => {

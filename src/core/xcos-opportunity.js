@@ -1,5 +1,5 @@
 /*
- * 「选题机会」的本地研究逻辑（docs/ARCHITECTURE.md §7.25）：把已经读到的帖子按同一事件归在一起，
+ * 「选题工作台」的本地研究逻辑（docs/ARCHITECTURE.md §7.25）：把已经读到的帖子按同一事件归在一起，
  * 整理读者问题、主张与证据、原创增量，再交给现有写稿面板；另有个人改稿规则（错题本）。
  *
  * 全部是纯函数：不发请求、不调用 AI、不读写存储、没有随机数；存储只经后台的 applyOp / applyRuleOp 写入。
@@ -19,6 +19,8 @@
 
   const KEY_PREFIX = 'xcos:opportunity:';
   const RULES_PREFIX = 'xcos:writing-rules:';
+  const INBOX_PREFIX = 'xcos:opp-inbox:'; // 浏览器内存（storage.session），不写硬盘
+  const HANDOFF_KEY = 'xcos:opp-handoff'; // 同上
   const STATE_VERSION = 1;
   const HOUR_MS = 3600000;
   const DAY_MS = 24 * HOUR_MS;
@@ -45,12 +47,100 @@
   const time = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
   const byId = (a, b) => (a.length - b.length) || (a < b ? -1 : a > b ? 1 : 0); // 数字字符串按大小
 
-  /** 选题机会的三个开关：缺失、损坏时按关闭处理；后两个依赖第一个 */
+  /** 选题工作台的三个开关：缺失、损坏时按关闭处理；后两个依赖第一个 */
   function flags(config) {
     const c = plain(config) ? config : {};
     const o = plain(c.opportunity) ? c.opportunity : {};
     const on = c.enabled !== false && plain(config) && o.enabled === true;
     return { on, fx: on && o.fx === true, ai: on && o.ai === true };
+  }
+
+  /* ---------- 选题工作台的地址与收件箱 ---------- */
+
+  const inboxKey = (h) => (storageKey(h) ? INBOX_PREFIX + hk(h) : '');
+  const INBOX = Object.freeze({ items: 40, replies: 120, textLen: 8000, replyLen: 1200, chars: 1200000 });
+  const SECTIONS = Object.freeze(['sources', 'questions', 'claims', 'gain', 'ai', 'own']);
+  const VIEWS = Object.freeze(['ideas', 'sequel', 'rules']);
+
+  /** 去哪里：{ handle, view, post, section, bm, rule }；认不出的部分丢掉 */
+  function cleanRoute(raw) {
+    const r = plain(raw) ? raw : {};
+    const out = {};
+    if (storageKey(r.handle)) out.handle = hk(r.handle);
+    if (VIEWS.includes(r.view)) out.view = r.view;
+    if (validPostId(r.post)) out.post = String(r.post);
+    else if (/^m-[a-z0-9]{4,20}$/.test(String(r.post || ''))) out.post = String(r.post);
+    if (SECTIONS.includes(r.section)) out.section = r.section;
+    if (storageKey(r.bm)) out.bm = hk(r.bm);
+    if (r.rule === 'new') out.rule = 'new';
+    return out;
+  }
+
+  /** 地址里 # 后面的部分。n 每次不同，同一个地方点两次也会触发 */
+  const routeHash = (route, n) => new URLSearchParams(Object.assign(cleanRoute(route), n ? { n: String(n) } : {})).toString();
+  const parseRoute = (hashText) => cleanRoute(Object.fromEntries(new URLSearchParams(String(hashText || '').replace(/^#/, ''))));
+
+  const SOURCE_KEYS = ['id', 'kind', 'origins', 'url', 'author', 'authorName', 'authorId', 'title', 'text', 'lang', 'links', 'quotedId', 'publishedAt', 'partial', 'metrics', 'readings', 'samples', 'score', 'group'];
+
+  function cleanReply(raw) {
+    const text = plain(raw) ? clip(raw.text, INBOX.replyLen) : '';
+    return text ? { id: validPostId(raw.id) ? String(raw.id) : '', author: hk(raw.author), text, parentId: validPostId(raw.parentId) ? String(raw.parentId) : null, isAuthor: raw.isAuthor === true, createdAt: time(raw.createdAt) } : null;
+  }
+
+  /** 从 X 页面收来的一条：来源、当时已读到的评论，以及评估面板里选的角度 */
+  function cleanInboxItem(raw, now) {
+    const s = plain(raw) && plain(raw.source) ? raw.source : null;
+    if (!s || !validPostId(s.id) || !plain(s.metrics) || !Array.isArray(s.readings) || !Array.isArray(s.origins)) return null;
+    const source = {};
+    for (const k of SOURCE_KEYS) if (s[k] !== undefined) source[k] = s[k];
+    source.id = String(s.id);
+    source.text = clip(s.text, INBOX.textLen);
+    source.partial = s.partial === true || String(s.text || '').length > INBOX.textLen;
+    source.links = (Array.isArray(s.links) ? s.links : []).filter((x) => typeof x === 'string').slice(0, 20);
+    source.samples = plain(s.samples) ? s.samples : {};
+    const a = plain(raw.seed) && plain(raw.seed.angle) ? raw.seed.angle : null;
+    const seed = a && line(a.title, 120) ? { angle: { title: line(a.title, 120), infoGain: clip(a.infoGain, 400), format: FORMATS[a.format] ? a.format : 'post' }, note: clip(raw.seed.note, 300) } : null;
+    return { source, replies: (Array.isArray(raw.replies) ? raw.replies : []).map(cleanReply).filter(Boolean).slice(0, INBOX.replies), seed, at: time(raw.at) || now };
+  }
+
+  const replyKey = (r) => r.id || `${r.author}|${r.text}`;
+  function mergeReplies(a, b, max) {
+    const seen = new Map();
+    for (const r of a.concat(b)) if (!seen.has(replyKey(r))) seen.set(replyKey(r), r);
+    return [...seen.values()].slice(0, max || INBOX.replies);
+  }
+
+  /** 收件箱：同一条只留一份，最近收的在前；总量超过上限时先丢旧的评论，再丢旧的帖子 */
+  function mergeInbox(prev, items, now) {
+    const byPost = new Map(((plain(prev) && Array.isArray(prev.items) && prev.items) || []).map((x) => cleanInboxItem(x, now)).filter(Boolean).map((x) => [x.source.id, x]));
+    for (const raw of Array.isArray(items) ? items.slice(0, INBOX.items) : []) {
+      const x = cleanInboxItem(Object.assign({}, raw, { at: now }), now);
+      if (!x) continue;
+      const old = byPost.get(x.source.id);
+      byPost.set(x.source.id, old ? { source: mergeSource(old.source, x.source), replies: mergeReplies(x.replies, old.replies), seed: x.seed || old.seed, at: now } : x);
+    }
+    let list = [...byPost.values()].sort((a, b) => b.at - a.at).slice(0, INBOX.items);
+    const size = (x) => JSON.stringify(x).length;
+    let total = list.reduce((n, x) => n + size(x), 0);
+    for (let i = list.length - 1; i > 0 && total > INBOX.chars; i -= 1) {
+      const before = size(list[i]);
+      list[i] = Object.assign({}, list[i], { replies: [] });
+      total -= before - size(list[i]);
+    }
+    while (list.length > 1 && total > INBOX.chars) total -= size(list.pop());
+    list = list.filter(Boolean);
+    return { v: STATE_VERSION, items: list };
+  }
+
+  /** 两处给出的行动限制取更严的：X 页面上看到的，与工作台按本机记录算的 */
+  function stricter(a, b) {
+    const list = [a, b].filter(plain);
+    const rank = { SKIP: 2, VERIFY_FIRST: 1 };
+    return {
+      action: list.map((g) => g.action || '').sort((x, y) => (rank[y] || 0) - (rank[x] || 0) || (y ? 1 : 0) - (x ? 1 : 0))[0] || '',
+      hardBlock: list.some((g) => g.hardBlock === true),
+      handled: list.some((g) => g.handled === 'SKIP') ? 'SKIP' : (list.find((g) => g.handled) || {}).handled || '',
+    };
   }
 
   /* ---------- 链接 ---------- */
@@ -1655,13 +1745,13 @@
     cleared: '这个账号的研究数据已在别处清除，这次改动没有写回。', conflict: '另一个页面刚改过这一项，已换成最新内容，请核对后再改。', newer_version: '数据由更新的扩展版本写入，这里只能查看。', corrupt: '本机的研究数据读不懂，没有改动它；可以在设置里清除后重新开始。',
     limit_events: `最多保存 ${LIMITS.events} 个事件，请先整理旧的。`, limit_rules: `最多保存 ${LIMITS.rules} 条规则，请先整理旧的。`, limit_excerpts: `每个事件最多 ${LIMITS.excerpts} 条摘录。`, limit_claims: `每个事件最多 ${LIMITS.claims} 条主张。`, limit_overrides: '手动拆分与合并的记录太多，请先撤销不需要的。',
     quota: '本机存储空间不足，这次没有保存；原有内容没有变化。', evidence_changed: '证据刚有变化，请重新核对后再确认。', no_evidence: '先关联至少一条证据，才能标为已核对。', not_own_post: '这条帖子不在本机已同步的本人帖子里。', bad_rule: '规则需要写明内容与触发词。',
-    disabled: '「选题机会」已关闭。', unavailable: '连不上扩展后台，没有保存。请在扩展管理页点「重新加载」，再刷新这个页面。', account_changed: '账号已切换，这次改动没有保存。', loop: '两条主张不能互相修订。',
+    disabled: '「选题工作台」已关闭。', unavailable: '连不上扩展后台，没有保存。请在扩展管理页点「重新加载」，再刷新这个页面。', account_changed: '账号已切换，这次改动没有保存。', loop: '两条主张不能互相修订。',
   });
   const errorText = (code) => ERRORS[code] || '没有保存成功，请重试。';
 
   const api = {
-    KEY_PREFIX, RULES_PREFIX, STATE_VERSION, LIMITS, RELATIONS, CLUES, ANSWER_STATES, COMMENT_KINDS, EVIDENCE_KINDS, CLAIM_STATES, GAIN_TYPES, FORMATS, SORTS, DIRECTIONS, RULE_TYPES, ITEM_LABELS, AUTHOR_CHECKS, PENDING_MARK, AI_VERSION, REQUEST_ID_RE,
-    hk, storageKey, rulesKey, flags, canonicalUrl, isDocument, factsOf, compareFacts, featuresOf, sourceFrom, mergeSources, groupSources, growthOf, savesOf, sortEvents,
+    KEY_PREFIX, RULES_PREFIX, INBOX_PREFIX, HANDOFF_KEY, INBOX, SECTIONS, VIEWS, STATE_VERSION, LIMITS, RELATIONS, CLUES, ANSWER_STATES, COMMENT_KINDS, EVIDENCE_KINDS, CLAIM_STATES, GAIN_TYPES, FORMATS, SORTS, DIRECTIONS, RULE_TYPES, ITEM_LABELS, AUTHOR_CHECKS, PENDING_MARK, AI_VERSION, REQUEST_ID_RE,
+    hk, storageKey, rulesKey, inboxKey, cleanRoute, routeHash, parseRoute, mergeInbox, mergeReplies, stricter, flags, canonicalUrl, isDocument, factsOf, compareFacts, featuresOf, sourceFrom, mergeSources, groupSources, growthOf, savesOf, sortEvents,
     commentKind, commentsFrom, parsePastedComments, analyzeComments, claimSig, claimView, claimViews, draftClaims, limitAction, checkIncrement, suggestAngles, buildOutline,
     materialItems, handoffBlock, missingMarks, restoreMarks, unsourced, redact, buildResearchRequest, relayText, requestIdFrom, parseResearchReply, researchCacheKey,
     checklistOf, sequelDirections, revisionWindow, revisionNote, outlierOf, splitWords, cleanRule, matchRules, relatedRules, cleanEvent, stateProblem, normalizeState, normalizeRules, applyOp, applyRuleOp, slim, errorText,

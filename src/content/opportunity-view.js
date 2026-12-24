@@ -1,8 +1,9 @@
 /*
- * 「选题机会」的画面（docs/ARCHITECTURE.md §7.25）：只把 opportunity.js 给的数据拼成 HTML，不读存储、不联网、不改状态。
- * 由 view.js（热点页、对标页、写稿面板）与 growth-view.js（续篇面板）调用；功能关闭时一个字符也不输出。
+ * 选题研究的画面（docs/ARCHITECTURE.md §7.25）：只把 opportunity.js 给的数据拼成 HTML，不读存储、不联网、不改状态。
+ *  - board()：选题工作台（src/workbench/）的四块：顶栏、左边的列表、右边的内容、底部提示；
+ *  - 其余：X 页面上的小入口与写稿面板里的材料，由 view.js 与 growth-view.js 调用；功能关闭时一个字符也不输出。
  *
- * 侧边栏里有输入框获得焦点时不会重绘，所以勾选项用 role=checkbox 的按钮；按钮带 data-opp-key，重绘后 main.js 据此放回焦点。
+ * 勾选项用 role=checkbox 的按钮，不用 input：侧边栏里有输入框获得焦点时不会重绘。按钮带 data-opp-key，重绘后据此放回焦点。
  */
 (function (root) {
   'use strict';
@@ -67,12 +68,12 @@
       return t.includes('、') ? t.split('、').map((x) => EN[x] || x).join(', ') : t;
     };
     const attrs = (d) => Object.keys(d).filter((k) => d[k] !== undefined && d[k] !== '').map((k) => ` data-${k}="${esc(d[k])}"`).join('');
-    /** d：v、k 等 data 参数；o：{ cls, off, title, on（按下）, open（展开）, check（勾选） } */
+    /** d：v、k 等 data 参数；o：{ cls, off, title, on（按下）, open（展开）, check（勾选）, cur（正在看的那一项） } */
     const btn = (act, label, d, o) => {
       const p = d || {};
       const c = o || {};
-      const aria = (c.on === undefined ? '' : ` aria-pressed="${c.on ? 'true' : 'false'}"`) + (c.open === undefined ? '' : ` aria-expanded="${c.open ? 'true' : 'false'}"`) + (c.check === undefined ? '' : ` role="checkbox" aria-checked="${c.check ? 'true' : 'false'}"`);
-      return `<button type="button" class="${c.cls || 'chip-xs'}" data-act="${act}"${attrs(p)} data-opp-key="${esc([act, p.v, p.k].join('|'))}"${aria}${c.title ? ` title="${esc(c.title)}"` : ''}${c.off ? ' disabled' : ''}>${label}</button>`;
+      const aria = (c.on === undefined ? '' : ` aria-pressed="${c.on ? 'true' : 'false'}"`) + (c.open === undefined ? '' : ` aria-expanded="${c.open ? 'true' : 'false'}"`) + (c.check === undefined ? '' : ` role="checkbox" aria-checked="${c.check ? 'true' : 'false'}"`) + (c.cur ? ' aria-current="true"' : '');
+      return `<button type="button" class="${c.cls || 'chip-xs'}${c.cur ? ' on' : ''}" data-act="${act}"${attrs(p)} data-opp-key="${esc([act, p.v, p.k].join('|'))}"${aria}${c.title ? ` title="${esc(c.title)}"` : ''}${c.off ? ' disabled' : ''}>${label}</button>`;
     };
     const check = (act, on, html, d) => btn(act, `<i aria-hidden="true"></i><span>${html}</span>`, d, { cls: 'opp-check', check: on });
     const input = (field, value, label, o) => {
@@ -81,7 +82,7 @@
     };
     const area = (field, value, label, o) => {
       const c = o || {};
-      return `<textarea class="cp-seq-inp set-textarea opp-ta" data-opp-field="${field}" rows="${c.rows || 3}" maxlength="${c.max || 4000}" placeholder="${esc(c.ph || label)}" aria-label="${esc(label)}">${esc(value || '')}</textarea>`;
+      return `<textarea class="cp-seq-inp set-textarea opp-ta" data-opp-field="${field}" rows="${c.rows || 3}" maxlength="${c.max || 4000}" placeholder="${esc(c.ph || label)}" aria-label="${esc(label)}">\n${esc(value || '')}</textarea>`; // 开头补一个换行：HTML 会吃掉第一个换行，不补的话重画一次就少一行
     };
     /** options：[[值, 文字]]；doing 为改完立即执行的动作 */
     const select = (o) => `<select class="cp-seq-inp opp-sel"${o.field ? ` data-opp-field="${o.field}"` : ` data-opp-do="${o.doing}" data-opp-key="${esc([o.doing, 'sel', o.k].join('|'))}"`}${o.k ? ` data-k="${esc(o.k)}"` : ''} aria-label="${esc(o.label)}">${o.options.map(([v, t]) => `<option value="${esc(v)}"${v === o.value ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
@@ -111,22 +112,31 @@
     return fx ? EN_FX[fx] : T(text);
   }
 
-  /* ---------- 入口按钮 ---------- */
+  /* ---------- X 页面上的入口 ---------- */
 
-  const toggle = (on, h) => {
+  const workbenchButton = (h) => {
     const x = helpers(h);
-    return x.btn('opp-toggle', x.L('选题机会', 'Topic ideas'), {}, { cls: `pill-f opp-tab${on ? ' on' : ''}`, on, title: x.L('把已读的热点按同一件事归到一起，看缺什么、你能补什么。只在本机整理，不联网、不调用 AI', 'Groups posts you have already read by event and shows what is missing and what you can add. Runs on this device; no network, no AI') });
+    return x.btn('opp-workbench', `${x.L('选题工作台', 'Workbench')} ↗`, {}, { cls: 'mini-act opp-tab', title: x.L('在新标签页里整理选题：读者在问什么、哪些说法要先核实、你能多写什么。打开它不联网、不调用 AI', 'Opens in a new tab: what readers ask, what to verify and what you can add. Opening it uses no network and no AI') });
   };
 
+  /** 热点行：没收过的点一下收进工作台；收过的再点就去看它 */
   const rowButton = (state, id, h) => {
     const x = helpers(h);
-    return x.btn('opp-add', state.picked ? x.L('已加入', 'Added') : `+ ${x.L('研究', 'Research')}`, { v: id, src: 'radar' }, { off: state.picked, title: x.L('加入研究：只放进选题机会，不影响热点排序与兴趣学习', 'Add to research. Does not change the hot list or what it learns') });
+    const { L } = x;
+    if (state.picked) return x.btn('opp-show', `${L('已收进', 'Added')} ↗`, { v: id, src: 'radar' }, { title: L('已收进选题工作台，点一下去看它', 'In the workbench. Click to open it there') });
+    return x.btn('opp-add', state.missed ? L('没收进，重试', 'Not added, retry') : `+ ${L('研究', 'Research')}`, { v: id, src: 'radar' }, { title: L('收进选题工作台，连同已经读到的评论；不影响热点排序与兴趣学习', 'Add to the workbench with the comments already read. Does not change the hot list or what it learns') });
   };
 
   const benchmarkButton = (handle, h) => {
     const x = helpers(h);
-    return `<div class="opp-bm">${x.btn('opp-bm', x.L('从已读帖子中找选题', 'Find topics in posts already read'), { v: handle }, { cls: 'mini-act' })}</div>`;
+    return `<div class="opp-bm">${x.btn('opp-bm', `${x.L('从已读帖子中找选题', 'Find topics in posts already read')} ↗`, { v: handle }, { cls: 'mini-act' })}</div>`;
   };
+
+  /** 续篇面板：反馈与记录在工作台里整理，这里只留一个去处 */
+  function sequelLink(sv, h) {
+    const x = helpers(h);
+    return `<div class="opp-seq"><div class="opp-acts">${x.btn('opp-seq-open', `${x.L('到选题工作台找续写方向', 'Find a direction in the workbench')} ↗`, {}, { cls: 'rp-link', title: x.L('按读者反馈和你的实践记录找', 'From reader feedback and your own records') })}</div></div>`;
+  }
 
   /* ---------- 列表 ---------- */
 
@@ -168,71 +178,56 @@
   const authorsText = (ev, x) => x.L(`${ev.authors} 位作者${ev.anonymous ? ` · 匿名 ${ev.anonymous}` : ''}`, `${ev.authors} author(s)${ev.anonymous ? ` · ${ev.anonymous} anonymous` : ''}`);
   const conflictCount = (ev) => ev.conflicts.filter((c) => c.kind === 'conflict').length;
 
-  function card(row, sort, x) {
+  function listRow(row, sort, x) {
     const { L, esc } = x;
     const { ev, questions: q } = row;
     const n = conflictCount(ev);
     const metric = { growth: growthText(ev.growth, x) || L('增长：没有读数', 'Growth: no reading'), saves: savesText(ev.saves, x) }[sort] || '';
-    const links = ev.members.slice(0, 3).map((m) => x.link(m.source.url, m.source.author ? `@${m.source.author}` : L('手动材料', 'Pasted'))).join(' ');
-    return `<div class="opp-card">
-      ${x.btn('opp-open', esc(ev.title), { v: ev.representativeId }, { cls: 'opp-title' })}
-      <div class="opp-meta">${row.saved ? x.tag(L('已保存', 'Saved'), 'ok') : ''}${n ? x.tag(L(`${n} 处数字有冲突`, `${n} conflicting figure(s)`), 'warn') : ''}<span>${authorsText(ev, x)} · ${rootsText(ev, x)}</span></div>
-      <div class="opp-meta">${esc(clueText(ev, x))}</div>
-      <div class="opp-meta">${esc(questionText(q, x))}${metric ? `<br>${esc(metric)}` : ''}</div>
-      <div class="opp-meta">${links}${ev.members.length > 3 ? ` +${ev.members.length - 3}` : ''}</div>
-      <div class="opp-next">${L('下一步', 'Next')}${L('：', ': ')}${esc(nextStep(ev, q, x)[0])}</div>
-    </div>`;
+    return x.btn('opp-open', `<b class="wb-t">${esc(ev.title)}</b>
+      <span class="wb-m">${row.saved ? x.tag(L('已保存', 'Saved'), 'ok') : ''}${n ? x.tag(L(`${n} 处数字有冲突`, `${n} conflicting figure(s)`), 'warn') : ''}${authorsText(ev, x)} · ${rootsText(ev, x)}</span>
+      <span class="wb-m">${esc(questionText(q, x))}</span>${metric ? `<span class="wb-m">${esc(metric)}</span>` : ''}
+      <span class="wb-n">${L('下一步', 'Next')}${L('：', ': ')}${esc(nextStep(ev, q, x)[0])}</span>`, { v: ev.representativeId }, { cls: 'wb-row', cur: row.on });
   }
 
-  function savedCard(e, x) {
+  function savedRow(e, anchor, x) {
     const claims = OP().claimViews(e);
-    return `<div class="opp-card">
-      ${x.btn('opp-open', x.esc(e.topic || x.L('未命名事件', 'Untitled')), { v: e.representativeId }, { cls: 'opp-title' })}
-      <div class="opp-meta">${x.tag(x.L('已保存', 'Saved'), 'ok')}<span>${x.L(`${e.members.length} 条来源 · ${claims.length} 条主张 · ${x.fmtAgo(e.updatedAt, x.now)}更新`, `${e.members.length} source(s) · ${claims.length} claim(s) · updated ${x.fmtAgo(e.updatedAt, x.now)}`)}</span></div>
-    </div>`;
+    return x.btn('opp-open', `<b class="wb-t">${x.esc(e.topic || x.L('未命名事件', 'Untitled'))}</b>
+      <span class="wb-m">${x.tag(x.L('已保存', 'Saved'), 'ok')}${x.L(`${e.members.length} 条来源 · ${claims.length} 条主张 · ${x.fmtAgo(e.updatedAt, x.now)}更新`, `${e.members.length} source(s) · ${claims.length} claim(s) · updated ${x.fmtAgo(e.updatedAt, x.now)}`)}</span>`, { v: e.representativeId }, { cls: 'wb-row', cur: e.members.some((m) => m.id === anchor) });
   }
 
-  function importForm(o, x) {
-    const { L } = x;
-    return `<div class="rp-form">
-      <p class="set-hint">${L('粘贴公告、网页摘录或自己的记录；也可以粘贴脱敏后的帖子 JSON。只在本机解析，不联网。', 'Paste a notice, an excerpt or your own notes, or a sanitised post JSON. Parsed on this device; nothing is sent.')}</p>
-      ${x.area('o:import', o.f.import, L('材料正文或 JSON', 'Text or JSON'), { rows: 5, max: 400000 })}
-      <div class="opp-row">${x.input('o:importUrl', o.f.importUrl, L('出处链接（选填）', 'Source link (optional)'), { max: 500 })}${x.input('o:importDate', o.f.importDate, L('发布日期，如 2026-12-20', 'Date, e.g. 2026-12-20'), { max: 30 })}</div>
-      <div class="rp-form-foot">${x.btn('opp-import-open', L('取消', 'Cancel'), {}, { cls: 'mini-act' })}${x.btn('opp-import', L('加入', 'Add'), {}, { cls: 'mini-act solid' })}</div>
-    </div>`;
-  }
+  const group = (title, rows, extra, total) => (rows.length || extra ? `<section class="wb-group"><h2>${title}${rows.length ? `<em>${total || rows.length}</em>` : ''}</h2>${extra || ''}${rows.join('')}</section>` : '');
 
-  function topBar(v, x) {
-    const { L } = x;
-    const { o } = v;
-    const list = o.view === 'list';
-    return `<div class="sub-bar"><div class="pill-filters">${x.btn('opp-toggle', L('‹ 热点榜', '‹ Hot list'), {}, { cls: 'pill-f' })}${list ? '' : x.btn('opp-back', L('全部机会', 'All ideas'), {}, { cls: 'pill-f' })}</div>
-      <div class="opp-tools">${x.btn('opp-import-open', L('导入', 'Import'), {}, { cls: 'mini-act', open: Boolean(o.importOpen) })}${x.btn('opp-rules', L('改稿规则', 'Rules'), {}, { cls: 'mini-act' })}${x.btn('opp-settings', L('设置', 'Settings'), {}, { cls: 'mini-act' })}</div></div>
-      ${o.importOpen ? importForm(o, x) : ''}${o.loadError && o.loadError !== 'unavailable' ? x.note(OP().errorText(o.loadError), 'err') : ''}${o.noteAt === 'page' ? x.note(o.note, o.noteKind) : ''}${o.undo ? `<div class="opp-meta">${x.btn('opp-undo', L('撤销刚才的整理', 'Undo last change'), {}, { cls: 'rp-link' })}</div>` : ''}${o.fx ? `<div class="opp-meta">${L('正在读取公开资料…', 'Reading public data…')} ${x.btn('opp-fx-cancel', L('取消', 'Cancel'), {}, { cls: 'rp-link' })}</div>` : ''}`;
-  }
-
-  function listPage(v, x) {
+  function ideasSide(v, x) {
     const { L, esc } = x;
     const { o, list } = v;
     const sorts = { default: L('默认', 'Default'), growth: L('增长', 'Growth'), saves: L('收藏', 'Saves'), questions: L('问题', 'Questions') };
     const pills = OP().SORTS.map((s) => x.btn('opp-sort', sorts[s], { v: s }, { cls: `pill-f${o.sort === s ? ' on' : ''}`, on: o.sort === s })).join('');
-    const bm = o.bm ? `<div class="opp-meta">${x.tag(`@${o.bm}`)}${L('近 30 天已读到的帖子已放进来', 'Posts read in the last 30 days are included')} ${x.btn('opp-bm-clear', L('移除', 'Remove'), {}, { cls: 'rp-link' })}${v.flags.fx ? ` ${x.btn('opp-bm-fx', o.bmPages[`statuses:${o.bm}`] && o.bmPages[`statuses:${o.bm}`].cursor ? L('再读一页公开帖子', 'Load more posts') : L('补充公开帖子', 'Load public posts'), { v: 'statuses' }, { off: Boolean(o.fx) })} ${x.btn('opp-bm-fx', L('补充公开文章', 'Load public articles'), { v: 'articles' }, { off: Boolean(o.fx) })}` : ''}</div>` : '';
-    const live = o.more ? list.live : list.live.slice(0, 10);
-    const old = list.history.length + list.stored.length + list.removed.length;
-    const status = L(`${list.sources} 条已读材料整理成 ${list.live.length + list.history.length} 件事 · ${list.ranked ? '按智能初筛的范围' : '智能初筛没打开，只用当前热点与手选的'}`, `${list.sources} posts grouped into ${list.live.length + list.history.length} events · ${list.ranked ? 'smart filter range' : 'smart filter is off; using the visible list and your picks'}`);
-    return `<div class="pill-filters opp-sorts">${pills}</div><div class="sub-status">${esc(status)}</div>${bm}
-      ${live.length ? live.map((r) => card(r, o.sort, x)).join('') : `<div class="empty-card">${L('近 24 小时还没有可整理的材料。刷一会儿时间线，在帖子上点「+ 研究」，或用「导入」粘贴材料。', 'Nothing from the last 24 hours yet. Scroll the timeline, use “+ Research” on a post, or paste material with Import.')}</div>`}
-      ${list.live.length > 10 ? x.btn('opp-more', o.more ? L('收起', 'Show fewer') : L(`查看其余 ${list.live.length - 10} 件`, `Show ${list.live.length - 10} more`), {}, { cls: 'rp-fold', open: o.more }) : ''}
-      ${old ? x.btn('opp-history', L(`手动保留与超过 24 小时的（${old}）`, `Kept and older than 24h (${old})`), {}, { cls: 'rp-fold', open: o.history }) : ''}
-      ${old && o.history ? `${list.history.map((r) => card(r, o.sort, x)).join('')}${list.stored.map((e) => savedCard(e, x)).join('')}${list.removed.length ? `<div class="opp-meta">${L('已移出：', 'Removed: ')}</div>${list.removed.slice(0, 20).map((s) => `<div class="opp-line"><span>${esc(x.short(s.text, 40))}</span>${x.btn('opp-restore', L('恢复', 'Restore'), { v: s.id }, { cls: 'rp-link' })}</div>`).join('')}` : ''}` : ''}`;
+    const rows = (l) => l.map((r) => listRow(r, o.sort, x));
+    const page = o.bmPages[`statuses:${o.bm}`];
+    const bm = o.bm ? group(`@${esc(o.bm)} ${L('近 30 天已读到的', 'read in the last 30 days')}`, rows(list.bm), `<div class="opp-acts">${x.btn('opp-bm-clear', L('收起这位作者', 'Remove this author'), {}, { cls: 'rp-link' })}${v.flags.fx ? `${x.btn('opp-bm-fx', page && page.cursor ? L('再读一页公开帖子', 'Load more posts') : L('补充公开帖子', 'Load public posts'), { v: 'statuses' }, { off: Boolean(o.fx) })}${x.btn('opp-bm-fx', L('补充公开文章', 'Load public articles'), { v: 'articles' }, { off: Boolean(o.fx) })}` : ''}</div>`) : '';
+    const live = rows(o.more ? list.live : list.live.slice(0, 10));
+    const more = list.live.length > 10 ? x.btn('opp-more', o.more ? L('收起', 'Show fewer') : L(`查看其余 ${list.live.length - 10} 件`, `Show ${list.live.length - 10} more`), {}, { cls: 'rp-fold', open: o.more }) : '';
+    const old = list.history.length + list.removed.length;
+    const removed = list.removed.length ? `<div class="opp-meta">${L('已移出：', 'Removed: ')}</div>${list.removed.slice(0, 20).map((s) => `<div class="opp-line"><span>${esc(x.short(s.text, 40))}</span>${x.btn('opp-restore', L('恢复', 'Restore'), { v: s.id }, { cls: 'rp-link' })}</div>`).join('')}` : '';
+    const status = L(`${list.sources} 条已读材料整理成 ${list.total} 件事 · ${list.ranked ? '按智能初筛的范围' : '智能初筛没打开，只用当前热点与手选的'}`, `${list.sources} posts grouped into ${list.total} events · ${list.ranked ? 'smart filter range' : 'smart filter is off; using the visible list and your picks'}`);
+    const none = !list.total && !list.stored.length;
+    return `<div class="wb-sorts" role="group" aria-label="${L('排序', 'Sort')}">${pills}</div><div class="sub-status">${esc(status)}${o.undo ? ` ${x.btn('opp-undo', L('撤销刚才的整理', 'Undo last change'), {}, { cls: 'rp-link' })}` : ''}</div>
+      ${none ? `<div class="empty-card">${L('还没有材料。在 X 的「热点」里点「+ 研究」，或用上面的「导入」粘贴资料。', 'Nothing here yet. Use “+ Research” in the hot list on X, or paste material with Import above.')}</div>` : ''}
+      ${bm}${group(L('我收进来的', 'Added by me'), rows(list.mine).concat(list.stored.map((e) => savedRow(e, o.anchor, x))))}
+      ${group(L('近 24 小时热点里的', 'From the last 24 hours'), live, '', list.live.length)}${more}
+      ${old ? x.btn('opp-history', L(`超过 24 小时的与已移出的（${old}）`, `Older than 24h and removed (${old})`), {}, { cls: 'rp-fold', open: o.history }) : ''}${old && o.history ? `${rows(list.history).join('')}${removed}` : ''}`;
+  }
+
+  function importForm(o, x) {
+    const { L } = x;
+    return `<div class="wb-head">${x.btn('opp-back', L('‹ 返回列表', '‹ Back to list'), {}, { cls: 'wb-back' })}<h1>${L('导入资料', 'Import material')}</h1>
+      <p class="opp-meta">${L('粘贴公告、网页摘录或自己的记录；也可以粘贴脱敏后的帖子 JSON。只在本机解析，不联网。', 'Paste a notice, an excerpt or your own notes, or a sanitised post JSON. Parsed on this device; nothing is sent.')}</p></div>
+      <div class="rp-form">${x.area('o:import', o.f.import, L('材料正文或 JSON', 'Text or JSON'), { rows: 10, max: 400000 })}
+      <div class="opp-row">${x.input('o:importUrl', o.f.importUrl, L('出处链接（选填）', 'Source link (optional)'), { max: 500 })}${x.input('o:importDate', o.f.importDate, L('发布日期，如 2026-12-20', 'Date, e.g. 2026-12-20'), { max: 30 })}</div>
+      <div class="rp-form-foot">${x.btn('opp-import-open', L('取消', 'Cancel'), {}, { cls: 'mini-act' })}${x.btn('opp-import', L('加入', 'Add'), {}, { cls: 'mini-act solid' })}</div></div>`;
   }
 
   /* ---------- 详情 ---------- */
-
-  const section = (v, id, title, badge, body, x) => {
-    const open = Boolean(v.o.sec[id]);
-    return `<div class="opp-sec">${x.btn('opp-sec', `<b>${title}</b>${badge ? `<em>${badge}</em>` : ''}`, { v: id }, { cls: 'opp-sec-h', open })}${open ? `<div class="opp-sec-b">${body}</div>` : ''}</div>`;
-  };
 
   function sourceRow(v, m, x) {
     const { L, esc } = x;
@@ -283,17 +278,19 @@
     const reading = w.conv && w.conv.cursor && ev.members.some((m) => m.source.id === w.conv.id) ? w.conv.id : '';
     const head = reading || ev.representativeId;
     const canFx = v.flags.fx && !v.detail.isOwn(ev.members[0].source) && /^\d+$/.test(head);
-    const read = `<div class="opp-acts">${x.btn('opp-read-local', L('用本机已读到的评论', 'Use comments already read'), {})}${canFx ? x.btn('opp-fx', reading ? L('再读一页公开评论', 'Load more comments') : L('补充公开评论', 'Load public comments'), { v: head, k: 'conversation' }, { off: Boolean(v.o.fx) }) : ''}</div>
+    const read = `<div class="opp-acts">${x.btn('opp-read-local', L('取 X 上新读到的评论', 'Get comments newly read on X'), {})}${canFx ? x.btn('opp-fx', reading ? L('再读一页公开评论', 'Load more comments') : L('补充公开评论', 'Load public comments'), { v: head, k: 'conversation' }, { off: Boolean(v.o.fx) }) : ''}</div>
       ${own ? `<div class="opp-meta">${L('含有你自己的帖子：它的评论只用本机已读到的或你粘贴的，不会对外查询。', 'Includes your own post: its comments come only from this device or your paste, never from outside.')}</div>` : ''}
       ${x.area('w:paste', w.f.paste, L('或把评论贴到这里，每行一条', 'Or paste comments here, one per line'), { rows: 3, max: 40000, ph: L('或把评论贴到这里，每行一条；写成「@用户名：内容」可以区分不同的人', 'Or paste comments, one per line; “@name: text” tells people apart') })}
       <div class="opp-acts">${x.btn('opp-read-paste', L('读入粘贴的评论', 'Read pasted comments'), {})}</div>`;
-    if (!a.read) return `<div class="opp-meta">${L('还没有读取评论。', 'Comments have not been read yet.')}</div>${gaps.map((g) => gapItem(g, x)).join('')}${read}`;
+    const first = ev.members.map((m) => m.source).find((s) => s.id === ev.representativeId) || ev.members[0].source;
+    const go = first.url ? `<div class="opp-meta">${x.link(first.url, L('在 X 上打开原帖', 'Open the post on X'))}${L('，看过的评论会自动带到这里。', '. Comments you have seen there are brought in automatically.')}</div>` : '';
+    if (!a.read) return `<div class="opp-meta">${L('还没有读取评论。', 'Comments have not been read yet.')}</div>${gaps.map((g) => gapItem(g, x)).join('')}${read}${go}`;
     const kinds = Object.assign({}, OP().COMMENT_KINDS);
     const list = w.kindsOpen ? a.comments.filter((c) => !c.isAuthor).slice(0, 60).map((c) => `<div class="opp-line"><span>${esc(c.ref)} ${c.author ? `@${esc(c.author)} ` : ''}${esc(x.short(c.text, 60))}</span>${x.select({ doing: 'opp-kind', k: c.ref, value: c.kind, label: L(`${c.ref} 的类别`, `Type of ${c.ref}`), options: x.pairs(kinds) })}</div>`).join('') : '';
     return `<div class="opp-meta">${L(`已读 ${a.sample} 条评论，${a.ignored} 条致谢、广告或表情不计入。`, `${a.sample} comments read; ${a.ignored} thanks, ads or emoji not counted.`)}</div>
       ${gaps.length ? gaps.map((g) => gapItem(g, x)).join('') : `<div class="empty-card">${L('本次已读评论没有发现具体追问', 'No specific questions in the comments read')}</div>`}
       ${a.more ? `<div class="opp-meta">${L(`还有 ${a.more} 个问题没列出，可以在下面改类别来调整。`, `${a.more} more not listed; adjust types below.`)}</div>` : ''}
-      ${x.btn('opp-kinds', L('逐条看评论并改类别', 'Review comments and change types'), {}, { cls: 'rp-fold', open: w.kindsOpen })}${list}${read}`;
+      ${x.btn('opp-kinds', L('逐条看评论并改类别', 'Review comments and change types'), {}, { cls: 'rp-fold', open: w.kindsOpen })}${list}${read}${go}`;
   }
 
   const stageText = (c, x) => (c.stage === 'all' ? x.L('全项目', 'whole project') : c.stage ? x.L(`${c.stage} 期`, `phase ${c.stage}`) : x.L('没写范围', 'no scope given'));
@@ -372,24 +369,31 @@
     return `<div class="opp-item">
       <div class="opp-meta">${x.tag(fmt[x.lang])}${a.mine ? x.tag(L('你的角度', 'Yours'), 'ok') : ''}<b>${esc(x.T(a.title))}</b></div>
       <div class="opp-text">${esc(x.T(a.infoGain))}</div>${a.nextStep ? `<div class="opp-meta">${L('下一步', 'Next')}${L('：', ': ')}${esc(x.T(a.nextStep))}</div>` : ''}
-      <div class="opp-acts">${x.btn('opp-write', a.format === 'article' ? L('用提纲写长文', 'Draft from outline') : L('用这个角度写', 'Write this'), { v: a.id }, { cls: 'chip-xs pri', off: gate.blocked })}${a.format === 'article' ? '' : x.btn('opp-write', L('改写成长文提纲', 'As an article outline'), { v: a.id, k: 'article' }, { off: gate.blocked })}${x.btn('opp-outline', L('看提纲', 'Outline'), { v: a.id }, { open: w.outlineFor === a.id })}${a.mine ? x.btn('opp-angle-del', L('删除', 'Delete'), { v: a.id }) : ''}</div>${outline}
+      <div class="opp-acts">${x.btn('opp-write', a.format === 'article' ? L('用提纲写长文', 'Draft from outline') : L('用这个角度写', 'Write this'), { v: a.id }, { cls: 'chip-xs pri', off: gate.blocked || v.o.sending, title: L('到 X 上打开写稿面板并带上材料；点生成按钮之前不调用 AI', 'Opens the drafting panel on X with the material. No AI until you press generate') })}${a.format === 'article' ? '' : x.btn('opp-write', L('改写成长文提纲', 'As an article outline'), { v: a.id, k: 'article' }, { off: gate.blocked || v.o.sending })}${x.btn('opp-outline', L('看提纲', 'Outline'), { v: a.id }, { open: w.outlineFor === a.id })}${a.mine ? x.btn('opp-angle-del', L('删除', 'Delete'), { v: a.id }) : ''}</div>${outline}
     </div>`;
   }
 
-  function gainBody(v, x) {
+  /** 随打字更新的部分：还缺什么、可以写的角度 */
+  function gainLive(v, x) {
     const { L, esc } = x;
     const { w, increment, angles, verdict, needs, gate } = v.detail;
     const started = w.inc.type || w.inc.added || w.inc.known;
+    return `${started ? (increment.ok ? `<div class="opp-meta">${x.tag(L('增量成立', 'Adds something'), 'ok')}</div>` : `<div class="opp-meta">${L('还缺', 'Still needed')}${L('：', ': ')}${esc(increment.lacks.map(x.T).join(L('；', '; ')))}</div>`) : ''}
+      ${gate.why ? `<div class="cp-note ${gate.blocked ? 'err' : 'opp-warn'}">${esc(x.T(gate.why))}</div>` : ''}
+      ${angles.map((a) => angleItem(v, a, x)).join('')}
+      ${verdict === 'ready' ? '' : `<div class="empty-card">${verdict === 'watch' ? L('继续观察：现在写只是换一种说法。', 'Keep watching: writing now would only reword it.') : L('还缺材料，先不急着写。', 'More material is needed before writing.')} ${L('需要', 'Needed')}${L('：', ': ')}${esc(needs.map(x.T).join(L('；', '; ')))}</div>`}`;
+  }
+
+  function gainBody(v, x) {
+    const { L } = x;
+    const { w } = v.detail;
     return `<div class="opp-q">${L('读者已经知道什么，看完我的内容能多知道什么？', 'What do readers already know, and what more will they know after reading mine?')}</div>
       ${x.area('i:known', w.inc.known, L('读者已经知道', 'Readers already know'), { rows: 2, max: 300 })}
       ${x.area('i:added', w.inc.added, L('看完能多知道', 'They will also learn'), { rows: 2, max: 400 })}
       <div class="opp-pick" role="group" aria-label="${L('增量类型', 'What kind')}">${OP().GAIN_TYPES.map((t) => x.btn('opp-gain', t[x.lang], { v: t.id }, { cls: `chip-xs${w.inc.type === t.id ? ' pri' : ''}`, on: w.inc.type === t.id })).join('')}</div>
-      ${x.area('w:own', w.own, L('我的材料：实测记录、数据、步骤（只留在这个页面）', 'My material: tests, data, steps (stays on this page)'), { rows: 3, max: 4000 })}
-      ${started ? (increment.ok ? `<div class="opp-meta">${x.tag(L('增量成立', 'Adds something'), 'ok')}</div>` : `<div class="opp-meta">${L('还缺', 'Still needed')}${L('：', ': ')}${esc(increment.lacks.map(x.T).join(L('；', '; ')))}</div>`) : ''}
+      ${x.area('w:own', w.own, L('我的材料：实测记录、数据、步骤（不保存，关掉这个页面就没有了）', 'My material: tests, data, steps (not saved; gone when this page closes)'), { rows: 4, max: 4000 })}
       <div class="opp-acts">${x.btn('opp-gain-save', L('保存说明与角度', 'Save note and angles'), {})}</div>
-      ${gate.why ? `<div class="cp-note ${gate.blocked ? 'err' : 'opp-warn'}">${esc(x.T(gate.why))}</div>` : ''}
-      ${angles.map((a) => angleItem(v, a, x)).join('')}
-      ${verdict === 'ready' ? '' : `<div class="empty-card">${verdict === 'watch' ? L('继续观察：现在写只是换一种说法。', 'Keep watching: writing now would only reword it.') : L('还缺材料，先不急着写。', 'More material is needed before writing.')} ${L('需要', 'Needed')}${L('：', ': ')}${esc(needs.map(x.T).join(L('；', '; ')))}</div>`}
+      <div data-opp-live="gain">${gainLive(v, x)}</div>
       <div class="opp-row">${x.input('w:angleTitle', w.f.angleTitle, L('自己写一个角度', 'Write your own angle'), { max: 120, enter: 'opp-angle-add' })}${x.select({ field: 'w:angleFormat', value: w.f.angleFormat || 'post', label: L('体裁', 'Format'), options: x.pairs(OP().FORMATS) })}${x.btn('opp-angle-add', L('加入', 'Add'), {})}</div>`;
   }
 
@@ -442,27 +446,34 @@
   function ownBody(v, x) {
     const { L, esc } = x;
     const { ownPost: p, ownChoices, w } = v.detail;
-    if (p) return `<div class="opp-item"><div class="opp-text">${esc(x.short(p.text, 100) || p.id)}</div><div class="opp-acts"><button type="button" class="chip-xs pri" data-act="seq-open" data-id="${esc(p.id)}">${L('续写这条', 'Follow up')}</button>${x.btn('opp-own-clear', L('解除关联', 'Unlink'), {})}</div></div>`;
+    if (p) return `<div class="opp-item"><div class="opp-text">${esc(x.short(p.text, 100) || p.id)}</div><div class="opp-acts">${x.btn('opp-seq-pick', L('给这条找续写方向', 'Find a follow-up'), { v: p.id }, { cls: 'chip-xs pri' })}${x.btn('opp-own-clear', L('解除关联', 'Unlink'), {})}</div></div>`;
     return `<div class="opp-meta">${L('发布后，把这件事和你自己的帖子连起来，方便以后续写。别人的帖子不能作为续篇的原帖。', 'After publishing, link this to your own post so you can follow up later. Other people’s posts cannot be a follow-up’s original.')}</div>
       ${ownChoices.map((c) => `<div class="opp-line"><span>${esc(x.short(c.text, 44) || c.id)}</span>${x.btn('opp-own-pick', L('是这条', 'This one'), { v: c.id })}</div>`).join('')}
       <div class="opp-row">${x.input('w:ownRef', w.f.ownRef, ownChoices.length ? L('或粘贴自己帖子的链接', 'Or paste a link to your post') : L('粘贴自己帖子的链接', 'Paste a link to your post'), { enter: 'opp-own-find' })}${x.btn('opp-own-find', L('核对', 'Check'), {})}</div>`;
   }
 
-  function detailPage(v, x) {
+  function detailMain(v, x) {
     const { L, esc } = x;
     const { ev, saved, analysis, claims, angles } = v.detail;
     const open = claims.filter((c) => c.unresolved).length;
     const n = conflictCount(ev);
-    return `<div class="opp-head"><div class="opp-title">${esc(ev.title)}</div>
+    const steps = [
+      ['sources', L('来源', 'Sources'), String(ev.members.length), sourcesBody],
+      ['questions', L('读者问题', 'Reader questions'), analysis.read ? String(analysis.groups.length) : '', questionsBody],
+      ['claims', L('主张与证据', 'Claims & evidence'), n ? L(`${n} 处冲突`, `${n} conflict(s)`) : open ? L(`${open} 条待解决`, `${open} open`) : claims.length ? String(claims.length) : '', claimsBody],
+      ['gain', L('我能补充什么', 'What I can add'), angles.length ? String(angles.length) : '', gainBody],
+      ['ai', L('AI 分析（可选）', 'AI analysis (optional)'), '', aiBody],
+      ['own', L('我后来发的帖子', 'My published post'), v.detail.ownPost ? '1' : '', ownBody],
+    ].filter(([id]) => id !== 'ai' || v.flags.ai);
+    const tab = steps.some(([id]) => id === v.o.tab) ? v.o.tab : 'sources';
+    const [next, to] = nextStep(ev, analysis, x);
+    const say = `${L('下一步', 'Next')}${L('：', ': ')}${esc(next)}`;
+    return `<div class="wb-head">${x.btn('opp-back', L('‹ 返回列表', '‹ Back to list'), {}, { cls: 'wb-back' })}<h1>${esc(ev.title)}</h1>
       <div class="opp-meta">${saved ? x.tag(L('已保存', 'Saved'), 'ok') : ''}${authorsText(ev, x)} · ${rootsText(ev, x)} · ${esc(clueText(ev, x))}</div>
       <div class="opp-meta">${esc([growthText(ev.growth, x), savesText(ev.saves, x)].filter(Boolean).join(' · '))}</div>
-      <div class="opp-next">${L('下一步', 'Next')}${L('：', ': ')}${esc(nextStep(ev, analysis, x)[0])}</div></div>
-      ${section(v, 'sources', L('来源', 'Sources'), String(ev.members.length), sourcesBody(v, x), x)}
-      ${section(v, 'questions', L('分析读者问题', 'Reader questions'), analysis.read ? String(analysis.groups.length) : L('未读取', 'not read'), questionsBody(v, x), x)}
-      ${section(v, 'claims', L('主张与证据', 'Claims & evidence'), n ? L(`${n} 处冲突`, `${n} conflict(s)`) : open ? L(`${open} 条待解决`, `${open} open`) : claims.length ? String(claims.length) : '', claimsBody(v, x), x)}
-      ${section(v, 'gain', L('我能补充什么', 'What I can add'), angles.length ? String(angles.length) : '', gainBody(v, x), x)}
-      ${v.flags.ai ? section(v, 'ai', L('AI 分析（可选）', 'AI analysis (optional)'), '', aiBody(v, x), x) : ''}
-      ${section(v, 'own', L('我后来发的帖子', 'My published post'), v.detail.ownPost ? '1' : '', ownBody(v, x), x)}`;
+      <div class="wb-next">${to === tab ? say : x.btn('opp-sec', `${say} →`, { v: to, k: 'next' }, { cls: 'rp-link' })}</div></div>
+      <nav class="wb-steps" aria-label="${L('研究步骤', 'Research steps')}">${steps.map(([id, title, badge]) => x.btn('opp-sec', `${title}${badge ? `<em>${badge}</em>` : ''}`, { v: id }, { cls: 'wb-step', cur: id === tab })).join('')}</nav>
+      <div class="wb-sec" data-wb-sec="${tab}">${steps.find(([id]) => id === tab)[3](v, x)}</div>`;
   }
 
   /* ---------- 改稿规则 ---------- */
@@ -495,18 +506,103 @@
         <div class="opp-meta">${esc([r.lang ? name[r.lang] : '', r.format ? OP().FORMATS[r.format][x.lang] : '', r.topic].filter(Boolean).join(' · ') || L('这个账号的所有草稿', 'All drafts of this account'))}${r.example ? `<br>${esc(r.example)}` : ''}</div>
         <div class="opp-acts">${x.btn('opp-rule-toggle', r.enabled ? L('停用', 'Disable') : L('启用', 'Enable'), { v: r.id, k: r.enabled ? '0' : '1' })}${x.btn('opp-rule-edit', L('修改', 'Edit'), { v: r.id })}${x.btn('opp-rule-del', o.armed === `rule:${r.id}` ? L('再点一次确认删除', 'Click again to delete') : L('删除', 'Delete'), { v: r.id })}</div>
       </div>`).join('');
-    return `<div class="opp-head"><div class="opp-title">${L('改稿规则', 'Writing rules')}</div><div class="opp-meta">${L('只用于这个账号，存在本机，不同步。写稿时最多提示 3 条，由你决定要不要改；不会自动学习。', 'For this account only, stored on this device, not synced. At most 3 reminders while drafting; you decide. Nothing is learned automatically.')}</div></div>
+    return `<div class="wb-head"><h1>${L('改稿规则', 'Writing rules')}</h1><div class="opp-meta">${L('只用于这个账号，存在本机，不同步。在 X 上写稿时最多提示 3 条，由你决定要不要改；不会自动学习。', 'For this account only, stored on this device, not synced. At most 3 reminders while drafting on X; you decide. Nothing is learned automatically.')}</div></div>
       ${o.undoRule ? `<div class="opp-meta">${L('已删除一条规则', 'Rule deleted')} ${x.btn('opp-rule-undo', L('撤销', 'Undo'), {}, { cls: 'rp-link' })}</div>` : ''}
       ${o.rule && o.rule.where === 'page' ? ruleForm(o.rule, x) : `<div class="opp-acts">${x.btn('opp-rule-new', L('记一条改稿规则', 'Add a rule'), {}, { cls: 'chip-xs pri' })}</div>`}
       ${list || `<div class="empty-card">${L('还没有规则。', 'No rules yet.')}</div>`}`;
   }
 
-  /** 热点页切到「选题机会」后的整页 */
-  function page(v, h) {
-    const x = helpers(h);
-    const body = v.loading ? `<div class="empty-card">${x.L('正在读取本机的研究记录…', 'Loading saved research…')}</div>` : v.o.view === 'rules' ? rulesPage(v, x) : v.detail ? detailPage(v, x) : listPage(v, x);
-    return `<div class="opp-page">${topBar(v, x)}${body}</div>`;
+  /* ---------- 续写 ---------- */
+
+  function sequelSide(v, x) {
+    const { L, esc } = x;
+    const on = v.o.seq ? v.o.seq.parentId : '';
+    return `<div class="sub-status">${L('选一条自己发过的帖子。只列出 X 页面已经同步到的。', 'Pick one of your own posts. Only posts already synced from X are listed.')}</div>
+      ${v.posts.length ? v.posts.map((p) => x.btn('opp-seq-pick', `<b class="wb-t">${esc(x.short(p.text, 80))}</b><span class="wb-m">${x.fmtAgo(p.createdAt, x.now)}${p.type === 'reply' ? L(' · 回复', ' · reply') : ''}</span>`, { v: p.id }, { cls: 'wb-row', cur: String(p.id) === on })).join('') : `<div class="empty-card">${L('还没有同步到你的帖子。在 X 上打开一次自己的主页就有了。', 'None of your posts are synced yet. Open your profile on X once.')}</div>`}`;
   }
+
+  function sequelMain(v, x) {
+    const { L, esc } = x;
+    const { o, sequel: sv } = v;
+    const sq = o.seq;
+    const { box } = sv;
+    const G = { case: L('案例', 'Case'), qa: L('回答提问', 'Answer'), fix: L('订正', 'Correction'), data: L('数据', 'Data') };
+    const part = (title, body) => `<section class="wb-part"><h2>${title}</h2>${body}</section>`;
+    const feedback = `${sv.window.recheck ? `<div class="opp-meta">${L('发布不到两小时，可以手动看看已读到的评论。', 'Posted under two hours ago; you can review comments already read.')}</div>` : ''}
+      ${x.area('s:feedback', box.feedback, L('粘贴评论，每行一条', 'Paste comments, one per line'), { rows: 4, max: 40000 })}
+      <div class="opp-acts">${x.btn('opp-seq-local', L('整理评论（含在 X 上读到的）', 'Sort comments (including those read on X)'), {})}</div>
+      ${sv.checklist.slice(0, 6).map((c) => `<div class="opp-line"><span>${x.tag(G[c.value])}${esc(x.T(c.ask))}：${esc(x.short(c.text, 60))}${c.askers > 1 ? `（${L(`${c.askers} 人`, `${c.askers} people`)}）` : ''}</span>${x.btn('opp-seq-use', L('用这个', 'Use'), { v: c.id })}</div>`).join('') || `<div class="opp-meta">${L(`已读 ${sv.read} 条，没有具体反馈。`, `${sv.read} read, no specific feedback.`)}</div>`}`;
+    const records = `${x.area('s:records', box.records, L('日期、做法、结果、失败（不保存）', 'Dates, steps, results, failures (not saved)'), { rows: 4, max: 6000 })}
+      ${sv.records.length ? `<div class="opp-meta">${L('或选几条自己的帖子当材料：', 'Or use some of your posts:')}</div>${sv.records.map((p) => x.check('opp-seq-record', Boolean(box.picked[p.id]), esc(x.short(p.text, 50)), { v: p.id })).join('')}` : ''}
+      <div class="opp-acts">${x.btn('opp-seq-material', L('放进本次素材', 'Add to material'), {})}${x.btn('opp-seq-outline', L('整理成长文提纲', 'Turn into an outline'), {})}</div>
+      ${box.outline ? `${x.area('s:outline', box.outline, L('长文提纲', 'Article outline'), { rows: 10, max: 20000 })}<div class="opp-acts">${x.btn('opp-seq-copy', L('复制 Markdown', 'Copy Markdown'), {})}<a class="chip-xs" download="outline.md" href="${x.md(box.outline)}">${L('导出 Markdown', 'Export Markdown')}</a></div>` : ''}`;
+    const directions = `<div data-opp-live="sequel">${sequelLive(v, x)}</div>
+      ${sv.window.revise ? `<div class="opp-row">${x.input('s:before', box.before, L('原说法', 'Original wording'), { max: 120 })}${x.input('s:after', box.after, L('改成', 'Changed to'), { max: 120 })}${x.btn('opp-seq-v2', L('记为当天订正', 'Record as a correction'), {})}</div>` : ''}`;
+    const picked = sq.value ? `<div class="opp-item"><div class="opp-meta">${x.tag(G[sq.value] || sq.value, 'ok')}<b>${esc(sq.valueNote)}</b></div></div>` : `<div class="opp-meta">${L('还没选补充什么，也可以到 X 上再选。', 'Nothing chosen yet. You can also choose on X.')}</div>`;
+    const go = `${picked}${sq.material ? `<div class="opp-meta">${L(`带上本次素材 ${[...sq.material].length} 字`, `Material: ${[...sq.material].length} characters`)} ${x.btn('opp-seq-unmaterial', L('清空', 'Clear'), {}, { cls: 'rp-link' })}</div>` : ''}
+      <div class="opp-acts">${x.btn('opp-seq-send', `${L('到 X 上写续篇', 'Write the follow-up on X')} ↗`, {}, { cls: 'chip-xs pri', off: Boolean(o.sending) })}</div>`;
+    return `<div class="wb-head">${x.btn('opp-back', L('‹ 返回列表', '‹ Back to list'), {}, { cls: 'wb-back' })}<h1>${L('给这条帖子找续写方向', 'Find a follow-up for this post')}</h1>
+      <div class="opp-text">${esc(x.short(sq.parentText, 400))}</div><div class="opp-meta">${sq.at ? `${x.fmtAgo(sq.at, x.now)} · ` : ''}${x.link(`https://x.com/${o.handle}/status/${sq.parentId}`, L('在 X 上打开', 'Open on X'))}</div></div>
+      ${part(L('读者反馈', 'Reader feedback'), feedback)}${part(L('我的实践记录', 'My records'), records)}${part(L('可以往哪边写', 'Where it could go'), directions)}${part(L('带到 X 写', 'Take it to X'), go)}`;
+  }
+
+  function sequelLive(v, x) {
+    const { L, esc } = x;
+    const sv = v.sequel;
+    return sv.directions.length ? sv.directions.map((d, i) => `<div class="opp-item"><div class="opp-meta">${x.tag(OP().DIRECTIONS[d.id][x.lang])}</div><div class="opp-meta">${L('沿用', 'Keeps')}${L('：', ': ')}${esc(x.T(d.keep).replace(/^沿用/, ''))}</div><div class="opp-meta">${L('新增', 'Adds')}${L('：', ': ')}${esc(x.T(d.gain))}</div><div class="opp-meta">${L('还缺', 'Needs')}${L('：', ': ')}${esc(x.T(d.lack))}</div><div class="opp-acts">${x.btn('opp-seq-dir', L('按这个写', 'Use this'), { v: i })}</div></div>`).join('') : `<div class="opp-meta">${L('还没有新反馈或新材料。只换标题不建议再发一条。', 'No new feedback or material yet. A new title alone is not worth another post.')}</div>`;
+  }
+
+  /* ---------- 工作台整页 ---------- */
+
+  const GUIDE = {
+    ideas: (L) => [L('从左边选一件事开始', 'Pick an event on the left'), [
+      [L('收材料', 'Collect'), L('在 X 的「热点」里点「+ 研究」，或在帖子旁的评估面板点「收进选题工作台」。自己的资料用上面的「导入」。', 'Use “+ Research” in the hot list on X, or “Add to workbench” in the evaluation panel. Use Import above for your own material.')],
+      [L('想清楚', 'Think'), L('看读者还在问什么、哪些数字要先核实、你能多写什么。', 'See what readers still ask, which figures to verify and what you can add.')],
+      [L('回 X 写', 'Write on X'), L('点「用这个角度写」，会打开原帖和写稿面板，材料一起带过去。', '“Write this” opens the original post and the drafting panel with the material attached.')],
+    ]],
+    sequel: (L) => [L('从左边选一条自己的帖子', 'Pick one of your posts on the left'), [
+      [L('看反馈', 'Feedback'), L('把评论贴进来，或用在 X 上读到的，整理出读者还缺什么。', 'Paste comments or use those read on X to see what readers still miss.')],
+      [L('补记录', 'Records'), L('写下你的实践：日期、做法、结果、失败。', 'Note what you did: dates, steps, results, failures.')],
+      [L('回 X 写', 'Write on X'), L('选好方向后到 X 的续篇面板里写。', 'Choose a direction, then write in the follow-up panel on X.')],
+    ]],
+  };
+  function guide(view, x) {
+    const [title, steps] = GUIDE[view](x.L);
+    return `<div class="wb-guide"><h1>${title}</h1><ol>${steps.map(([a, b]) => `<li><b>${a}</b>${b}</li>`).join('')}</ol><p class="opp-meta">${x.L('打开、排序、切换都不联网，也不调用 AI。', 'Opening, sorting and switching use no network and no AI.')}</p></div>`;
+  }
+
+  function topBar(v, x) {
+    const { L, esc } = x;
+    const { o } = v;
+    const tabs = [['ideas', L('选题', 'Topics')], ['sequel', L('续写', 'Follow-ups')], ['rules', L('改稿规则', 'Rules')]];
+    const accounts = v.accounts || [];
+    const who = accounts.length > 1 ? x.select({ doing: 'wb-account', value: o.handle, label: L('账号', 'Account'), options: accounts.map((a) => [a, `@${a}`]) }) : `<span class="wb-who">@${esc(o.handle)}</span>`;
+    return `<div class="wb-brand">${L('选题工作台', 'Topic workbench')}</div>
+      <nav class="wb-tabs" aria-label="${L('工作台', 'Workbench')}">${tabs.map(([id, t]) => x.btn('opp-view', t, { v: id }, { cls: 'wb-tab', cur: o.view === id })).join('')}</nav>
+      <div class="wb-tools">${who}${o.view === 'ideas' ? x.btn('opp-import-open', L('导入', 'Import'), {}, { cls: 'mini-act', open: Boolean(o.importOpen) }) : ''}${x.btn('opp-settings', L('设置', 'Settings'), {}, { cls: 'mini-act' })}</div>`;
+  }
+
+  function toast(v, x) {
+    const { L } = x;
+    const { o } = v;
+    const undo = o.undo && o.noteKind === 'ok' ? x.btn('opp-undo', L('撤销', 'Undo'), { k: 'toast' }, { cls: 'rp-link' }) : '';
+    return `${o.fx ? `<div class="wb-toast">${L('正在读取公开资料…', 'Reading public data…')} ${x.btn('opp-fx-cancel', L('取消', 'Cancel'), {}, { cls: 'rp-link' })}</div>` : ''}${o.note ? `<div class="wb-toast${o.noteKind === 'err' ? ' err' : ''}">${x.note(o.note, o.noteKind)}${undo}${x.btn('opp-note-x', '×', {}, { cls: 'wb-x', title: L('关闭提示', 'Dismiss') })}</div>` : ''}`;
+  }
+
+  /** 工作台的四块；open 表示右边有内容（窄窗口里只显示一边） */
+  function board(v, h) {
+    const x = helpers(h);
+    const { o } = v;
+    const out = { view: o.view, open: o.view === 'rules', top: topBar(v, x), side: '', main: '', toast: toast(v, x) };
+    if (v.loading) return Object.assign(out, { main: `<div class="empty-card">${x.L('正在读取本机的研究记录…', 'Loading saved research…')}</div>` });
+    const broken = o.loadError && o.loadError !== 'unavailable' ? x.note(OP().errorText(o.loadError), 'err') : '';
+    if (o.view === 'rules') return Object.assign(out, { main: broken + rulesPage(v, x) });
+    if (o.view === 'sequel') return Object.assign(out, { open: Boolean(v.sequel), side: sequelSide(v, x), main: broken + (v.sequel ? sequelMain(v, x) : guide('sequel', x)) });
+    return Object.assign(out, { open: Boolean(v.detail || o.importOpen), side: ideasSide(v, x), main: broken + (o.importOpen ? importForm(o, x) : v.detail ? detailMain(v, x) : guide('ideas', x)) });
+  }
+
+  /** 打字时只换这一小块 */
+  const live = (v, h) => { const x = helpers(h); return v.detail ? gainLive(v, x) : v.sequel ? sequelLive(v, x) : ''; };
 
   /* ---------- 写稿面板 ---------- */
 
@@ -521,8 +617,8 @@
     if (cv.coarse) return `<div class="opp-cp" data-opp-research="1"><div class="opp-meta">${x.tag(fmt, 'ok')}<b>${esc(x.T(r.angle.title))}</b></div><div class="opp-meta">${L('粗鄙流不带研究材料与改稿规则，只写进你自己填的思路；没核实的数字仍会标出来。', 'Coarse Satire does not receive the research material or rules, only your own direction. Unverified figures are still marked.')}</div></div>`;
     const items = cv.open ? cv.items.map((i) => x.check('opp-cp-item', i.on, `<b>${esc(x.T(OP().ITEM_LABELS[i.kind]))}</b> ${esc(x.short(i.text, 90))}`, { v: i.id })).join('') : '';
     return `<div class="opp-cp" data-opp-research="1">
-      <div class="opp-meta">${x.tag(fmt, 'ok')}<b>${esc(x.T(r.angle.title))}</b> ${x.btn('opp-cp-back', L('回到研究', 'Back to research'), { v: 'gain' }, { cls: 'rp-link' })}</div>
-      ${cv.gate.why ? `<div class="cp-note ${cv.gate.blocked ? 'err' : 'opp-warn'}">${esc(x.T(cv.gate.why))} ${x.btn('opp-cp-back', L('去核实', 'Verify'), { v: 'claims' }, { cls: 'rp-link' })}</div>` : ''}
+      <div class="opp-meta">${x.tag(fmt, 'ok')}<b>${esc(x.T(r.angle.title))}</b> ${x.btn('opp-cp-back', `${L('回到工作台', 'Back to workbench')} ↗`, { v: 'gain' }, { cls: 'rp-link' })}</div>
+      ${cv.gate.why ? `<div class="cp-note ${cv.gate.blocked ? 'err' : 'opp-warn'}">${esc(x.T(cv.gate.why))} ${x.btn('opp-cp-back', `${L('去核实', 'Verify')} ↗`, { v: 'claims' }, { cls: 'rp-link' })}</div>` : ''}
       ${r.increment.length ? `<div class="opp-meta">${L('这次的补充还缺', 'What you add still lacks')}${L('：', ': ')}${esc(r.increment.map(x.T).join(L('；', '; ')))}</div>` : ''}
       ${x.btn('opp-cp-items', L(`将发送的材料（${on}/${cv.items.length}）`, `Material to send (${on}/${cv.items.length})`), {}, { cls: 'rp-fold', open: cv.open })}
       ${items}${cv.open ? `<div class="opp-meta">${L('除了上面的原帖，只发送勾选的；点生成按钮之后才会调用 AI。原来的写稿设置（分身、战略、语言）照常使用。', 'Besides the post above, only ticked items are sent, and only after you press the generate button. Your usual drafting settings still apply.')}</div>` : ''}
@@ -558,34 +654,14 @@
       <div class="opp-acts">${x.btn('opp-cp-adopt', cv.adopted ? L('已采用', 'Adopted') : L('采用这一稿', 'Adopt this draft'), {}, { cls: `chip-xs${cv.adopted ? '' : ' pri'}`, off: cv.adopted })}${x.btn('opp-cp-copy', r.copied === 'ok' ? L('已复制', 'Copied') : r.copied === 'err' ? L('没能复制，重试', 'Copy failed, retry') : L('复制', 'Copy'), {})}${md}</div>${rule}`;
   }
 
-  /* ---------- 续篇面板 ---------- */
-
-  function sequelWrite(sv, h) {
-    const x = helpers(h);
-    const { L, esc } = x;
-    const { box } = sv;
-    const G = { case: L('案例', 'Case'), qa: L('回答提问', 'Answer'), fix: L('订正', 'Correction'), data: L('数据', 'Data') };
-    if (!box.open) return `<div class="opp-seq">${x.btn('opp-seq-toggle', L('用读者反馈和实践记录找续写方向', 'Find a direction from feedback and your records'), {}, { cls: 'rp-fold', open: false })}</div>`;
-    return `<div class="opp-seq">${x.btn('opp-seq-toggle', L('收起反馈与记录', 'Hide feedback and records'), {}, { cls: 'rp-fold', open: true })}
-      ${x.note(sv.note, sv.noteKind)}${sv.window.recheck ? `<div class="opp-meta">${L('发布不到两小时，可以手动看看本机已读到的评论。', 'Posted under two hours ago; you can review comments already read.')}</div>` : ''}
-      ${x.area('s:feedback', box.feedback, L('粘贴评论，每行一条', 'Paste comments, one per line'), { rows: 3, max: 40000 })}
-      <div class="opp-acts">${x.btn('opp-seq-local', L('整理评论（含本机已读到的）', 'Sort comments (including those already read)'), {})}</div>
-      ${sv.checklist.slice(0, 6).map((c) => `<div class="opp-line"><span>${x.tag(G[c.value])}${esc(x.T(c.ask))}：${esc(x.short(c.text, 60))}${c.askers > 1 ? `（${L(`${c.askers} 人`, `${c.askers} people`)}）` : ''}</span>${x.btn('opp-seq-use', L('用这个', 'Use'), { v: c.id })}</div>`).join('') || `<div class="opp-meta">${L(`已读 ${sv.read} 条，没有具体反馈。也可以直接选补充类型，或只记笔记。`, `${sv.read} read, no specific feedback. You can still choose what to add, or just take notes.`)}</div>`}
-      ${x.area('s:records', box.records, L('我的实践记录：日期、做法、结果、失败（不保存）', 'My records: dates, steps, results, failures (not saved)'), { rows: 3, max: 6000 })}
-      ${sv.records.length ? `<div class="opp-meta">${L('或选几条自己的帖子当材料：', 'Or use some of your posts:')}</div>${sv.records.map((p) => x.check('opp-seq-record', Boolean(box.picked[p.id]), esc(x.short(p.text, 50)), { v: p.id })).join('')}` : ''}
-      ${sv.directions.length ? `<div class="opp-meta">${L('可以往这两个方向写：', 'Possible directions:')}</div>${sv.directions.map((d, i) => `<div class="opp-item"><div class="opp-meta">${x.tag(OP().DIRECTIONS[d.id][x.lang])}</div><div class="opp-meta">${L('沿用', 'Keeps')}${L('：', ': ')}${esc(x.T(d.keep).replace(/^沿用/, ''))}</div><div class="opp-meta">${L('新增', 'Adds')}${L('：', ': ')}${esc(x.T(d.gain))}</div><div class="opp-meta">${L('还缺', 'Needs')}${L('：', ': ')}${esc(x.T(d.lack))}</div><div class="opp-acts">${x.btn('opp-seq-dir', L('按这个写', 'Use this'), { v: i })}</div></div>`).join('')}` : `<div class="opp-meta">${L('还没有新反馈或新材料。只换标题不建议再发一条。', 'No new feedback or material yet. A new title alone is not worth another post.')}</div>`}
-      ${sv.window.revise ? `<div class="opp-row">${x.input('s:before', box.before, L('原说法', 'Original wording'), { max: 120 })}${x.input('s:after', box.after, L('改成', 'Changed to'), { max: 120 })}${x.btn('opp-seq-v2', L('记为当天订正', 'Record as a correction'), {})}</div>` : ''}
-      <div class="opp-acts">${x.btn('opp-seq-material', L('放进本次素材', 'Add to material'), {})}${x.btn('opp-seq-outline', L('整理成长文提纲', 'Turn into an outline'), {})}</div>
-      ${box.outline ? `${x.area('s:outline', box.outline, L('长文提纲', 'Article outline'), { rows: 10, max: 20000 })}<div class="opp-acts">${x.btn('opp-seq-copy', L('复制 Markdown', 'Copy Markdown'), {})}<a class="chip-xs" download="outline.md" href="${x.md(box.outline)}">${L('导出 Markdown', 'Export Markdown')}</a></div>` : ''}
-    </div>`;
-  }
+  /* ---------- 续篇面板（回看） ---------- */
 
   function sequelReview(sv, h) {
     const x = helpers(h);
     return `<div class="opp-seq">${sv.rule || sv.ruled ? x.note(sv.note, sv.noteKind) : ''}${sv.rule ? ruleForm(sv.rule, x) : `<div class="opp-acts">${x.btn('opp-seq-rule', x.L('记一条改稿规则', 'Add a writing rule'), {}, { cls: 'rp-link' })}</div>`}</div>`;
   }
 
-  const api = { toggle, rowButton, benchmarkButton, page, copilotHead, copilotLive, copilotFoot, sequelWrite, sequelReview, translate: (s) => helpers({ L: (zh, en) => en, esc: String, lang: 'en' }).T(s) };
+  const api = { workbenchButton, rowButton, benchmarkButton, board, live, copilotHead, copilotLive, copilotFoot, sequelLink, sequelReview, translate: (s) => helpers({ L: (zh, en) => en, esc: String, lang: 'en' }).T(s) };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { opportunityView: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

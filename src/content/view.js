@@ -2633,7 +2633,8 @@
   }
 
   /**
-   * X Creator OS「选题机会」（opportunity.js 给数据，opportunity-view.js 拼画面）。没加载、没打开时为 null，画面与原来逐字相同。
+   * X Creator OS「选题工作台」在 X 页面上的小入口与写稿面板里的材料（opportunity.js 给数据，opportunity-view.js 拼画面）。
+   * 研究本身在单独的页面里做（src/workbench/）。没加载、没打开时为 null，画面与原来逐字相同。
    * 出错时只影响它自己的部分：ask 返回 null，html 返回空串。
    */
   function oppUi(now) {
@@ -2655,10 +2656,7 @@
 
   function renderRadarTab(m, ui) {
     const opp = oppUi(m.now);
-    const page = opp && opp.ask('pageView');
-    if (page && page.on) {
-      return opp.html('page', page) || `<div class="empty-card warn">${L('选题机会暂时显示不出来，热点榜不受影响。', 'Topic ideas could not be shown. The hot list is not affected.')} <button type="button" class="chip-xs" data-act="opp-toggle">${L('返回热点榜', 'Back to the hot list')}</button></div>`;
-    }
+    const page = opp && opp.ask('session');
     const s = m.settings || {};
     const filter = s.radarFilter || 'all';
     const smart = m.radar && m.radar.smart;
@@ -2686,13 +2684,15 @@
       ['all', L('全部', 'All')],
       ['match', L('高匹配', 'Best Match')],
       ['fast', L('高流速', 'Fastest')],
-    ].map(([k, lb]) => `<button type="button" class="pill-f${filter === k ? ' on' : ''}" data-act="radar-filter" data-v="${k}">${lb}</button>`).join('') + (page ? opp.html('toggle', false) : '');
+    ].map(([k, lb]) => `<button type="button" class="pill-f${filter === k ? ' on' : ''}" data-act="radar-filter" data-v="${k}">${lb}</button>`).join('');
 
+    const status = `<div class="sub-status${limited ? ' warn' : ''}">${esc(syncText)}</div>`;
+    const bench = page ? opp.html('workbenchButton') : ''; // 选题工作台的入口：不是筛选项，放在更新时间那一行
     const toolbar = `<div class="sub-bar">
       <div class="pill-filters">${filters}</div>
       <button type="button" class="mini-act${ui.radarSyncing ? ' busy' : ''}" data-act="radar-sync"${ui.radarSyncing || limited ? ' disabled' : ''}>${ui.radarSyncing ? L('刷新中', 'Syncing') : L('刷新热点', 'Refresh')}</button>
     </div>
-    <div class="sub-status${limited ? ' warn' : ''}">${esc(syncText)}</div>${renderPrefilterBar(m, ui)}`;
+    ${bench ? `<div class="opp-entry">${status}${bench}</div>` : status}${renderPrefilterBar(m, ui)}`;
 
     if (!shown.length) {
       const emptyMsg = filter !== 'all' && allItems.length
@@ -3775,7 +3775,7 @@
     const langView = !isCoarse && cp.outLang && Array.isArray(cp.outLang.options) && cp.outLang.options.length ? cp.outLang : null;
     const langPickNow = langView && langView.pick !== 'auto' ? langView.pick : null;
     const pendingLang = Boolean(cp.generatedTemplateId && !coarseGen && langView && (cp.generatedLangPick || null) !== langPickNow);
-    /* X Creator OS「选题机会」：研究材料、写前检查与采用状态；没打开时 cv 为 null */
+    /* X Creator OS「选题工作台」：研究材料、写前检查与采用状态；没打开时 cv 为 null */
     const opp = oppUi(m.now);
     const cv = opp && opp.ask('copilotView', cp);
     const pendingOpp = Boolean(cv && cv.changed);
@@ -4189,7 +4189,7 @@
         <button type="button" class="cp-mm-item is-off" role="menuitem" data-act="copilot-peek-off"><b>${L('关闭自动弹出', 'Turn off auto-pop')}</b><span>${L('之后仍可随时点推文旁入口', 'Still available on tweets anytime')}</span></button>
       </div>` : ''}
     </div>`;
-    if (cv && !cp.loading) bodyHtml += `<div class="opp-foot" data-opp-foot="1">${opp.html('copilotFoot', cv, cp)}</div>`; // 选题机会：将发送的材料、写作前检查
+    if (cv && !cp.loading) bodyHtml += `<div class="opp-foot" data-opp-foot="1">${opp.html('copilotFoot', cv, cp)}</div>`; // 选题研究：将发送的材料、写作前检查
     const footHtml = isPreGen
       ? `<div class="cp-foot">
           <div class="cp-foot-left">

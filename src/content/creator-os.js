@@ -655,29 +655,6 @@
     return res;
   }
 
-  function aiReadiness(st) {
-    if (st && st.code === 'context_invalidated') return { ready: false, reason: st.error, stale: true };
-    if (!st || !st.ok) return { ready: false, reason: `无法读取 AI 设置：${(st && st.error) || '未知错误'}` };
-    if (!st.aiEnabled) return { ready: false, reason: 'AI 辅助功能已关闭。可在设置页「AI 模型」开启，选择用自己的 API 或手动转交到 ChatGPT。' };
-    if (st.mode === 'manual') return { ready: true, reason: '', mode: 'manual' };
-    if (st.mode === 'chatgpt') {
-      const g = st.chatgpt || {};
-      const plan = { usageUrl: g.usageUrl || '' };
-      if (!g.available) return { ready: false, reason: 'ChatGPT 账号模式不可用，请在设置页改用 API 或手动转交。', mode: 'chatgpt' };
-      if (!g.signedIn) return { ready: false, reason: '尚未用 ChatGPT 账号登录（关闭浏览器或重新加载扩展后需要重新登录；设置页可打开「记住登录」）。请在设置页「AI 模型」点击「Continue with ChatGPT」。', mode: 'chatgpt' };
-      if (!g.planUsage) return { ready: false, reason: '登录时没有授权使用 ChatGPT 订阅额度，请在设置页重新登录并同意授权。', mode: 'chatgpt' };
-      if (g.planBlocked) return { ready: false, reason: '当前 ChatGPT 账号不能在本应用使用订阅额度。可在设置页改用 API 或手动转交。', mode: 'chatgpt' };
-      if (!g.model) return { ready: false, reason: '尚未选择 ChatGPT 模型，请在设置页「AI 模型」选择。', mode: 'chatgpt' };
-      if (!g.permissionGranted) return { ready: false, reason: '尚未授权访问 OpenAI 登录与 API 域名，请在设置页重新点击「Continue with ChatGPT」。', mode: 'chatgpt' };
-      return Object.assign({ ready: true, reason: '', mode: 'chatgpt' }, plan);
-    }
-    if (!st.configured) return { ready: false, reason: '尚未配置 AI 模型（Base URL 与模型名）。' };
-    if (!st.permissionGranted) return { ready: false, reason: '尚未授权访问你配置的 API 域名，请在设置页「AI 模型」点击「保存并授权」。' };
-    const local = /\/\/(localhost|127\.0\.0\.1)(:|$)/.test(String(st.baseOrigin || ''));
-    if (!st.hasKey && !local) return { ready: false, reason: '尚未保存 API Key。' };
-    return { ready: true, reason: '', mode: 'api' };
-  }
-
   function currentFactsFor(tweetId) {
     const target = targetsById.get(tweetId);
     const now = Date.now();
@@ -724,7 +701,7 @@
       outdated: strategy && !ev ? outdatedFor(facts, screen) : null,
       status: s.status,
       error: s.error,
-      ai: aiReadiness(aiStatus),
+      ai: XD.aiReadiness(aiStatus),
       sentFields,
       viral,
       mark: markFor(tweetId),
@@ -794,7 +771,7 @@
     }
     if (inflight.has(key)) return;
     const s = stateFor(tweetId);
-    const ready = aiReadiness(await refreshAiStatus(true));
+    const ready = XD.aiReadiness(await refreshAiStatus(true));
     if (!ready.ready) {
       s.status = 'error';
       s.error = { code: ready.stale ? 'context_invalidated' : 'not_ready', message: ready.reason, details: [] };
@@ -855,7 +832,7 @@
     if (!extensionAlive()) return staleResult();
     if (!enabled()) return { ok: false, code: 'disabled', error: 'X Creator OS 已关闭，写稿、拆解、巡检、风格卡与爆款公式解读无法使用它的 AI 设置。可在扩展设置页打开总开关，或在 XGuru 设置里改用「自定义 API」。' };
     const kind = XD.normalizeKind(opts && opts.xcosKind);
-    const ready = aiReadiness(await refreshAiStatus(true));
+    const ready = XD.aiReadiness(await refreshAiStatus(true));
     if (!ready.ready) return { ok: false, code: ready.stale ? 'context_invalidated' : 'not_ready', error: ready.reason };
     if (ready.mode === 'manual') return { ok: false, code: 'manual_mode', error: XD.sendScopeText({ id: 'xcos', mode: 'manual', aiEnabled: true }, kind) };
     /* opts.xcosExpertise：「专业视角」（写稿、续写的开关；评论区巡检按每条评论自动标注，可为 'mixed'）；false 时不发送身份背景、赛道与目标受众 */
@@ -879,7 +856,7 @@
     const task = req && req.task === 'reply' ? 'reply' : 'original';
     const bad = XC.requestError(req);
     if (bad) return { ok: false, code: 'bad_request', error: bad };
-    const ready = aiReadiness(await refreshAiStatus(true));
+    const ready = XD.aiReadiness(await refreshAiStatus(true));
     if (!ready.ready) return { ok: false, code: ready.stale ? 'context_invalidated' : 'not_ready', error: ready.reason };
     if (ready.mode === 'manual') return { ok: false, code: 'manual_mode', error: XC.sendScopeText({ id: 'xcos', mode: 'manual', aiEnabled: true }, task) };
     // 粗鄙流不带入账号的个人特征（规范 V3.2）：不传账号名称与账号战略
@@ -896,7 +873,7 @@
     return { ok: true, result: Object.assign(parsed.result, { model }), model, channel: res.channel === 'chatgpt' ? 'chatgpt' : 'api' };
   }
 
-  /* ---------- 选题机会（opportunity.js，docs/ARCHITECTURE.md §7.25）：没打开时入口不出现 ---------- */
+  /* ---------- 选题工作台（opportunity.js，docs/ARCHITECTURE.md §7.25）：没打开时入口不出现 ---------- */
 
   function research() {
     const h = host();
@@ -904,17 +881,13 @@
     return x && typeof x.on === 'function' && x.on() ? x : null;
   }
 
-  /** 从评估面板进入选题机会：只把这条的公开事实交过去，不写反馈、不标成已处理 */
+  /** 从评估面板收进选题工作台：只把这条的公开事实与已经读到的评论交过去，不写反馈、不标成已处理。面板留着，回来接着看 */
   function toResearch(tweetId, opts, ok) {
     const x = research();
     const facts = currentFactsFor(tweetId) || (panel && panel.lastFacts);
     if (!x || !facts) return;
     Promise.resolve(x.open(facts, opts || {})).then((done) => {
-      if (done && opts && (opts.section || opts.angle)) {
-        closePanel();
-        return;
-      }
-      setNotice(tweetId, done ? ok : '没有读到这条帖子的内容，没有加入研究', !done);
+      setNotice(tweetId, done ? ok || '已在选题工作台打开（新标签页）' : '没能收进选题工作台，请刷新页面后再试', !done);
       if (panel && panel.tweetId === tweetId) renderPanel();
     }, () => {});
   }
@@ -953,27 +926,6 @@
     return out;
   }
 
-  /** 选题研究的一次分析：不带账号名称、战略与身份背景，提示词由 xcos-opportunity.js 组装并脱敏 */
-  async function researchChat(req) {
-    if (!extensionAlive()) return staleResult();
-    if (!enabled() || !research()) return { ok: false, code: 'disabled', error: '「选题机会」已关闭' };
-    const ready = aiReadiness(await refreshAiStatus(true));
-    if (!ready.ready) return { ok: false, code: 'not_ready', error: ready.reason };
-    if (ready.mode === 'manual') return { ok: false, code: 'manual_mode', error: '当前是手动转交模式，请用「复制提示词，自己去问」。' };
-    const res = await sendMessage({ type: 'xcos:ai-chat', requestId: req.requestId, messages: [{ role: 'system', content: req.system }, { role: 'user', content: req.user }], maxTokens: 2500 });
-    if (!res || !res.ok) return { ok: false, code: (res && res.code) || 'error', error: XD.errorText(res) };
-    return { ok: true, text: String(res.text || ''), model: String(res.model || '') };
-  }
-
-  async function researchStatus() {
-    const st = await refreshAiStatus(true);
-    const r = aiReadiness(st);
-    if (!r.ready) return r;
-    if (r.mode === 'manual') return { ready: false, reason: '手动转交：复制提示词，贴到你自己的聊天工具', mode: 'manual' };
-    const model = r.mode === 'chatgpt' ? (st.chatgpt && st.chatgpt.model) || '' : st.model || '';
-    return { ready: true, reason: '', mode: r.mode, channel: `${r.mode === 'chatgpt' ? 'ChatGPT 订阅额度' : String(st.baseOrigin || 'API')}${model ? ` · ${model}` : ''}` };
-  }
-
   function draftFromAngle(tweetId, idx) {
     const facts = currentFactsFor(tweetId) || (panel && panel.lastFacts);
     const ev2 = facts && strategy ? evaluationFor(facts, screenFor(facts, Date.now())) : null;
@@ -1007,7 +959,7 @@
     const facts = currentFactsFor(tweetId) || (panel && panel.lastFacts);
     if (!facts || !strategy || !data) return;
     const s = stateFor(tweetId);
-    const ready = aiReadiness(aiStatus);
+    const ready = XD.aiReadiness(aiStatus);
     if (!ready.ready || ready.mode !== 'manual') {
       setNotice(tweetId, ready.reason || '当前不是手动转交模式', true);
       renderPanel();
@@ -1323,8 +1275,8 @@
     else if (act === 'opp-angle') angleToResearch(id, Number(btn.dataset.idx));
     else if (act === 'opp-claims') toResearch(id, { section: 'claims' });
     else if (act === 'opp-ask') toResearch(id, { section: 'questions' });
-    else if (act === 'opp-add') toResearch(id, {}, '已加入研究，可在侧边栏「热点 › 选题机会」里整理');
-    else if (act === 'opp-rule') { const x = research(); if (x) { closePanel(); x.rule({}); } }
+    else if (act === 'opp-add') toResearch(id, {}, '已收进选题工作台，连同已经读到的评论。从侧边栏「热点 › 选题工作台」打开');
+    else if (act === 'opp-rule') { const x = research(); if (x) x.rule(); }
     else if (act === 'md-copy') copyMarkdown(id);
     else if (act === 'md-download') {
       const out = panel.markdown;
@@ -1418,7 +1370,7 @@
       const ev = screen.engage ? evaluationFor(facts, screen) : null;
       return ev ? ev.recommendedAction : '';
     },
-    /* 选题机会（opportunity.js）：只读本页内存里已有的东西；researchChat 只在用户点「发送并分析」时调用 */
+    /* 选题工作台（opportunity.js）：只读本页内存里已有的东西 */
     viewSamples: (id) => (enabled() ? viewSamples.get(String(id)) || [] : []),
     factsFor: (id) => (enabled() ? factsCache.get(String(id)) || null : null),
     knownReplies: (id) => (enabled() ? knownReplies(id) : []),
@@ -1427,9 +1379,6 @@
       const t = targetsById.get(String(id));
       return t && t.tweetContainer && t.tweetContainer.isConnected ? t : null;
     },
-    researchStatus,
-    researchChat,
-    researchAbort: (id) => { if (id) sendMessage({ type: 'xcos:ai-abort', requestId: id }); },
     /* 写作输出语言的兜底：没有原推时用当前账号战略的主要语言；X Creator OS 关闭或未配置战略时为空 */
     writingLanguage: () => (enabled() && strategy && strategy.primaryLanguage) || '',
     /* 「专业视角」的默认值，与推文旁的初筛相同（xcos-draft.js expertiseDefault）：src 为写稿面板的原推（自由写作为空）、

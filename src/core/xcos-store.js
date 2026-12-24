@@ -22,7 +22,7 @@
   const DATA_PREFIX = 'xcos:data:';
   const GROWTH_PREFIX = 'xcos:growth:';
   const DRAFT_PREFIX = 'xcos:draft:';
-  /** 「选题机会」的研究记录与改稿规则：只在本机，不进备份、账号包与云端同步 */
+  /** 「选题工作台」的研究记录与改稿规则：只在本机，不进备份、账号包与云端同步 */
   const RESEARCH_PREFIX = 'xcos:opportunity:';
   const RULES_PREFIX = 'xcos:writing-rules:';
   const USAGE_KEY = 'xcos:usage';
@@ -127,7 +127,7 @@
      * 本地备份：战略、各账号数据与续写记录、全局配置，以及上游面板的设置、对标账号与黑名单（xcos-upstream.js）。
      * 不含 API Key 与登录信息；不含自动保存的草稿（只留 7 天）和上游的统计数据（会重新同步）。
      */
-    /** 「选题机会」的开关与自有账号名单只在本机设置，不写进备份 */
+    /** 「选题工作台」的开关与自有账号名单只在本机设置，不写进备份 */
     function configForBackup(cfg) {
       if (!cfg || typeof cfg !== 'object') return cfg || null;
       const out = Object.assign({}, cfg);

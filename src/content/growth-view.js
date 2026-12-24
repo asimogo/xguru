@@ -31,7 +31,7 @@
       esc: typeof x.esc === 'function' ? x.esc : escDefault,
       fmtCount: typeof x.fmtCount === 'function' ? x.fmtCount : fmtCountDefault,
       engineNote: typeof x.engineNote === 'function' ? x.engineNote : () => '',
-      research: typeof x.research === 'function' ? x.research : () => '', // 选题机会（opportunity-view.js）：没打开时为空
+      research: typeof x.research === 'function' ? x.research : () => '', // 选题工作台的入口（opportunity-view.js）：没打开时为空
     };
   }
 
@@ -231,7 +231,7 @@
         <input type="text" class="cp-seq-inp seq-inp" data-seq-field="valueNote" maxlength="${g.MAX_NOTE}" value="${esc(sq.valueNote || '')}" placeholder="${esc(ws.noteOnly ? L('记一句想法，之后再写', 'Jot the idea down for later') : L('一句话说清新增了什么（会保存）', 'One line on what is new (saved)'))}" aria-label="${esc(L('新增内容说明', 'What is new'))}">
       </div>`;
     if (ws.noteOnly) {
-      return `${parentCard(post, sq, x, m)}${kidsHtml}${x.research('sequelWrite')}${question}
+      return `${parentCard(post, sq, x, m)}${kidsHtml}${x.research('sequelLink')}${question}
         <div class="seq-sub">${esc(L('还没有新增价值时只存笔记：不写稿、不调用 AI。想好补什么后再回来。', 'Without something new to add, keep a note only: no draft, no AI. Come back when you have it.'))}</div>
         ${noteHtml(sq, x)}
         <div class="cp-foot-stack"><div class="cp-foot-pri seq-one">
@@ -272,7 +272,7 @@
         ${ai.error ? `<div class="cp-err">${esc(ai.error)}</div>` : ''}
         ${aiCards}
       </div>`;
-    return `${parentCard(post, sq, x, m)}${kidsHtml}${x.research('sequelWrite')}${question}${material}${draft}${aiHtml}
+    return `${parentCard(post, sq, x, m)}${kidsHtml}${x.research('sequelLink')}${question}${material}${draft}${aiHtml}
       <div class="seq-sub" data-seq-needvalue${ws.hasValue ? ' hidden' : ''}>${esc(L('先选这次多给读者什么，才能保存或写稿。', 'Choose what this adds before saving or drafting.'))}</div>
       ${noteHtml(sq, x)}
       <div class="cp-foot-stack">

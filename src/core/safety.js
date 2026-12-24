@@ -151,7 +151,7 @@
     };
   }
 
-  /** 选题机会（docs/ARCHITECTURE.md §7.25）：三个开关分开，默认全关；own 为自己的其他账号，只用来在本机挡住对外查询 */
+  /** 选题工作台（docs/ARCHITECTURE.md §7.25）：三个开关分开，默认全关；own 为自己的其他账号，只用来在本机挡住对外查询 */
   function normalizeOpportunity(raw) {
     const r = raw && typeof raw === 'object' ? raw : {};
     const own = (Array.isArray(r.own) ? r.own : []).map((x) => String(x || '').trim().replace(/^@+/, '').toLowerCase()).filter((x) => /^[a-z0-9_]{1,15}$/.test(x));

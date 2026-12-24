@@ -1,9 +1,11 @@
 /*
- * 「选题机会」的页内控制（docs/ARCHITECTURE.md §7.25）：把 xcos-opportunity.js 的纯函数接到热点页、评估面板、写稿面板与续篇面板。
+ * 选题研究的控制（docs/ARCHITECTURE.md §7.25）：把 xcos-opportunity.js 的纯函数接到画面上。同一份代码用在两处，由 host.place 区分：
+ *  - 选题工作台（'workbench'，src/workbench/）：选题、读者问题、主张与证据、角度、找续写方向、改稿规则；
+ *  - X 页面（main.js 的 XP.opportunityHost）：把帖子收进来、写稿面板里的材料与检查。研究本身不在这里做。
  *
  * 状态放在 ui.opp（按账号，切换账号即丢弃）；帖子正文、评论、粘贴的材料、AI 回复只在内存里，
  * 用户点「保存」后才经后台写入短摘录、主张与角度。画面由 opportunity-view.js 渲染。
- * 与 main.js 只经 host 交互（XP.opportunityHost），与评估面板只经 host.creator。
+ * 两处之间只经后台传：X → 工作台是收件箱与「已经读到的」，工作台 → X 是交给写稿面板的材料；都不写硬盘。
  *
  * 不变量：
  *  - 打开、排序、滚动、切换账号、看缓存都不联网、不调用模型；读取公开评论与 AI 分析各有自己的按钮。
@@ -27,8 +29,9 @@
   const POOL_VISIBLE = 40;
   const BM_POSTS = 40;
   const EXCERPT_CHARS = 1800; // 长文一次选进来的字数
+  const LATE_MS = 25000; // 交给 X 页面后多久没动静就提醒
+  const ASK_MAX = 200; // 一次问 X 页面多少条
   const COARSE_ID = 'coarse_satire'; // 粗鄙流（xcos-coarse.js 的 STYLE_ID）有自己的提示词，不带研究材料与规则
-  const SECTIONS = ['sources', 'questions', 'claims', 'gain', 'ai', 'own'];
   const PAGE_ORIGINS = new Set(['radar', 'page', 'benchmark']); // 在 X 页面上读到过，正文本来就会随草稿保存
   const SEEN_ORIGINS = new Set(['radar', 'page', 'benchmark', 'fx']); // 作者来自读到的数据，不是只有链接
 
@@ -37,6 +40,7 @@
 
   function createController(host) {
     const h = host || {};
+    const wb = h.place === 'workbench';
     const now = () => (h.now ? h.now() : Date.now());
     const makeId = () => (h.newId ? h.newId() : newId());
     const lang = () => (h.lang && h.lang() === 'en' ? 'en' : 'zh');
@@ -52,9 +56,9 @@
 
     function fresh(key) {
       return {
-        handle: key, page: false, view: 'list', sort: 'default', more: false, history: false, state: null, rules: null, loadError: '',
-        picked: new Map(), rev: 0, bm: '', anchor: '', sec: { sources: true, questions: true }, work: new Map(), undo: '', armed: '',
-        note: '', noteKind: '', noteAt: 'page', at: 'page', f: {}, importOpen: false, mergeOpen: false, rule: null, undoRule: null, fx: null, bmPages: {}, memo: null,
+        handle: key, view: 'ideas', sort: 'default', more: false, history: false, state: null, rules: null, loadError: '',
+        picked: new Map(), mine: new Set(), seen: new Map(), seeds: new Map(), added: new Set(), missed: new Set(), rev: 0, bm: '', anchor: '', tab: 'sources', work: new Map(), undo: '', armed: '',
+        note: '', noteKind: '', noteAt: 'page', at: 'page', f: {}, importOpen: false, mergeOpen: false, rule: null, undoRule: null, fx: null, bmPages: {}, memo: null, seq: null, seqs: new Map(), sending: false, waiting: '',
       };
     }
 
@@ -73,16 +77,94 @@
     const same = (o) => Boolean(o) && uiObj().opp === o && o.handle === handleKey();
 
     async function load(o) {
-      let r = null;
-      try { r = h.loadState ? await h.loadState(o.handle) : null; } catch (e) { r = null; }
+      const read = async (fn) => { try { return fn ? await fn(o.handle) : null; } catch (e) { return null; } };
+      const [r, box, ids] = await Promise.all([read(h.loadState), read(wb && h.loadInbox), read(!wb && h.collected)]);
       if (!same(o)) return;
       const raw = r || {};
       o.loadError = r ? OP().stateProblem(raw.events, 'events') || OP().stateProblem(raw.rules, 'rules') : 'unavailable';
       o.state = OP().normalizeState(raw.events, o.handle);
       o.rules = OP().normalizeRules(raw.rules, o.handle);
+      if (wb) receiveInbox(o, box);
+      else o.added = new Set(ids || []);
       o.memo = null;
       render();
+      if (wb) refresh(o); // 不等：睡着的 X 页面可能很久才回
     }
+
+    /* ---------- X 页面 ⇄ 工作台 ---------- */
+
+    /** 收件箱里的帖子：放进材料，标成「我收进来的」 */
+    function receiveInbox(o, box) {
+      for (const x of (box && Array.isArray(box.items) && box.items) || []) {
+        putSource(o, x.source);
+        o.mine.add(x.source.id);
+        absorb(o, [{ id: x.source.id, replies: x.replies }]);
+        const key = `${x.source.id}|${x.at}`;
+        if (x.seed && !o.seeds.has(key)) o.seeds.set(key, { id: x.source.id, seed: x.seed, used: false });
+      }
+    }
+
+    /** 记下 X 页面上「已经读到的」：正文、浏览快照、评论与行动限制 */
+    function absorb(o, items) {
+      for (const x of Array.isArray(items) ? items : []) {
+        if (!x || !x.id) continue;
+        const old = o.seen.get(x.id) || { source: null, replies: [], gate: null };
+        o.seen.set(x.id, { source: x.source || old.source, replies: OP().mergeReplies(x.replies || [], old.replies), gate: x.gate || old.gate });
+      }
+      o.rev += 1;
+    }
+
+    /** 问开着的 X 页面：这些帖子读到了什么。只在本机的页面之间传，不联网 */
+    async function refresh(o, ids) {
+      if (!h.askPages) return false;
+      const want = ids || board(o).events.flatMap((e) => e.memberIds);
+      let list = [];
+      try { list = await h.askPages(o.handle, want.filter((id) => /^\d+$/.test(id)).slice(0, ASK_MAX)); } catch (e) { list = []; }
+      if (!same(o) || !list.length) return false;
+      absorb(o, list);
+      useSeen(o);
+      render();
+      return true;
+    }
+
+    /** X 页面回答工作台：只给同一个账号、只给已经在内存里的 */
+    function answer(handle, ids) {
+      const o = session();
+      if (!o || wb || OP().hk(handle) !== o.handle) return [];
+      return (Array.isArray(ids) ? ids : []).slice(0, ASK_MAX).map((raw) => {
+        const id = String(raw);
+        const facts = creator('factsFor', id);
+        const replies = (creator('knownReplies', id) || []).slice(0, OP().INBOX.replies);
+        return facts || replies.length ? { id, source: facts ? fromSeen(facts, 'page') : null, replies, gate: creator('gateFor', id) || null } : null;
+      }).filter(Boolean);
+    }
+
+    /** 「+ 研究」：把这条和已经读到的评论收进工作台。不写热点、不投票、不标成已处理 */
+    async function collect(o, id, facts, origin, seed) {
+      const t = facts || creator('factsFor', id) || rowsOf(o, (x) => x && String(x.id) === String(id))[0];
+      const s = t ? fromSeen(t, origin || 'page') : null;
+      let r = null;
+      try { r = s && h.sendInbox ? await h.sendInbox(o.handle, [{ source: s, replies: creator('knownReplies', s.id) || [], seed: seed || null }]) : null; } catch (e) { r = null; }
+      if (!same(o)) return false;
+      const ok = Boolean(r && r.ok);
+      if (ok) { o.added = new Set(r.ids); o.missed.delete(String(id)); } else o.missed.add(String(id));
+      return ok;
+    }
+
+    /** 这件事在 X 上已经读到的评论。自己写的不算读者；原帖就是自己发的时候留着，那是作者的回答 */
+    const localReplies = (o, ev) => {
+      const mine = headOf(ev).source.author === o.handle;
+      return ev.memberIds.flatMap((id) => knownReplies(o, id)).filter((c) => mine || OP().hk(c.author) !== o.handle);
+    };
+
+    /** 正在看的这件事：读到过的评论直接用上，不必再点一次。已经读进来的不动，新的接在后面 */
+    function useSeen(o) {
+      const ev = wb && o.view === 'ideas' ? current(o) : null;
+      const list = ev ? localReplies(o, ev) : [];
+      if (list.length) readComments(o, list);
+    }
+
+    const knownReplies = (o, id) => (wb ? (o.seen.get(String(id)) || { replies: [] }).replies : creator('knownReplies', id) || []);
 
     function note(o, text, kind) {
       o.note = text || '';
@@ -159,8 +241,8 @@
       if (o.bm && acct) benchmarkPosts(acct, o.bm, at).forEach((t) => add(fromSeen(t, 'benchmark')));
       for (const s of o.picked.values()) add(s);
       for (const id of new Set(out.map((s) => s.id))) {
-        const facts = creator('factsFor', id);
-        if (facts) add(fromSeen(facts, 'page')); // 页面读到的字段更全，缺的数字保持未知
+        const seen = o.seen.get(id);
+        if (seen && seen.source) add(seen.source); // 页面读到的字段更全，缺的数字保持未知
       }
       return { sources: out, ranked: Boolean(ranked) };
     }
@@ -180,7 +262,7 @@
       if (o.memo && o.memo.sig.every((x, i) => x === sig[i])) return o.memo;
       const p = pool(o, at);
       const g = OP().groupSources(p.sources, o.state ? o.state.overrides : null, at);
-      const memo = { sig, at, ranked: p.ranked, sources: p.sources.length, live: g.events.filter((e) => !e.history), history: g.events.filter((e) => e.history), removed: g.removed, events: g.events };
+      const memo = { sig, at, ranked: p.ranked, sources: new Set(p.sources.map((s) => s.id)).size, live: g.events.filter((e) => !e.history), history: g.events.filter((e) => e.history), removed: g.removed, events: g.events };
       const covered = new Set(g.events.flatMap((e) => e.memberIds));
       memo.stored = o.state ? Object.values(o.state.events).filter((e) => !e.members.some((m) => covered.has(m.id))).sort((a, b) => b.updatedAt - a.updatedAt) : [];
       o.memo = memo;
@@ -249,7 +331,7 @@
         const w = key ? o.work.get(key) : null;
         let a = w && w.raw ? analysisOf(ev, w) : null;
         if (!a) {
-          const local = ev.memberIds.flatMap((id) => creator('knownReplies', id) || []);
+          const local = localReplies(o, ev);
           a = local.length ? analysisOf(ev, { raw: local, thread: [], kind: {}, state: {} }) : { read: false, sample: 0, askers: null, groups: [], top: [] };
         }
         seen.set(ev.id, a);
@@ -258,8 +340,10 @@
     }
 
     /** 原评估与本地规则给出的行动限制；used 为这次用到的主张 */
-    function gateOf(ev, used, postId) {
-      const g = creator('gateFor', postId || ev.representativeId) || {};
+    function gateOf(o, ev, used, postId) {
+      const id = String(postId || ev.representativeId);
+      const m = ev.members && ev.members.find((x) => x.source.id === id);
+      const g = OP().stricter(creator('gateFor', id, m ? m.source : null), (o.seen.get(id) || {}).gate);
       return OP().limitAction(g.action || '', { hardBlock: g.hardBlock, handled: g.handled, unresolved: (used || []).filter((v) => v.unresolved).length });
     }
 
@@ -272,7 +356,7 @@
       const claims = saved ? OP().claimViews(saved) : [];
       const have = new Set(claims.map((v) => claimKey(v.claim)));
       const gaps = analysis.top.concat(w.aiGaps.filter((g) => !analysis.top.some((x) => x.refs.some((r) => g.refs.includes(r)))));
-      const gate = gateOf(ev, claims);
+      const gate = gateOf(o, ev, claims);
       const evidence = claims.filter((v) => v.state === 'confirmed' || v.state === 'supported').length;
       const suggested = OP().suggestAngles(ev, { gaps: analysis.top, own: w.own, action: gate.action === 'VERIFY_FIRST' ? '' : gate.action });
       const mine = w.angles.map((a) => Object.assign({ mine: true }, a));
@@ -299,22 +383,29 @@
       return true;
     }
 
-    /** 「加入研究」：只放进这个账号的内存集合，不写热点、不投票、不标成已处理 */
-    function addPost(o, id, facts, origin) {
-      const t = facts || creator('factsFor', id) || rowsOf(o, (x) => x && String(x.id) === String(id))[0];
-      const s = t ? fromSeen(t, origin || 'page') : null;
-      if (!putSource(o, s)) return note(o, L('没有读到这条帖子的内容，没有加入。', 'This post has not been read yet, so it was not added.'), 'err');
-      return note(o, L('已加入研究。', 'Added to research.'), 'ok');
-    }
-
     function openAt(o, id, section) {
-      o.page = true;
-      o.view = 'detail';
+      o.view = 'ideas';
       o.anchor = String(id);
       o.armed = '';
-      if (!section) return;
-      o.sec = Object.assign({}, o.sec, { [section]: true });
-      o.scrollTo = section; // 从别处点进来：直接滚到那一段（main.js 重绘后读一次）
+      o.importOpen = false;
+      o.mergeOpen = false;
+      o.tab = section || 'sources';
+      applySeed(o, id);
+      useSeen(o);
+    }
+
+    /** 评估面板里选好的角度与增量说明：第一次打开时带进来，之后不再覆盖用户改过的 */
+    function applySeed(o, id) {
+      const ev = current(o);
+      if (!ev) return;
+      for (const x of o.seeds.values()) {
+        if (x.used || x.id !== String(id)) continue;
+        x.used = true;
+        const w = workFor(o, ev);
+        const { angle, note: text } = x.seed;
+        if (text && !w.inc.added) w.inc.added = cut(text, 300);
+        putAngle(w, { title: cut(angle.title, 120), infoGain: cut(text || angle.infoGain, 400), format: angle.format, type: '', gapRefs: [], claimRefs: [], sourceRefs: [x.id], nextStep: '' });
+      }
     }
 
     function importText(o) {
@@ -327,9 +418,10 @@
         const at = Date.parse(o.f.importDate || '');
         const s = OP().sourceFrom({ id: `m-${TM().hashText(r.text)}`, text: r.text.slice(0, EXCERPT_CHARS), authorHandle: '', url: /^https:\/\//.test(url) ? url : '', links: /^https:\/\//.test(url) ? [url] : [], createdAt: Number.isFinite(at) ? at : null, retrievedAt: now(), partial: r.text.length > EXCERPT_CHARS || r.truncated }, 'manual');
         if (!putSource(o, s)) return note(o, L('没有可用的文字。', 'No usable text.'), 'err');
+        o.mine.add(s.id);
         openAt(o, s.id, 'sources');
       } else {
-        r.posts.forEach((t) => putSource(o, fxSource(t, 'manual')));
+        r.posts.forEach((t) => { if (putSource(o, fxSource(t, 'manual'))) o.mine.add(String(t.id)); });
         if (r.main || r.posts[0]) openAt(o, r.main || r.posts[0].id, 'questions');
         if (r.comments.length) readComments(o, r.comments.map(replyOf));
       }
@@ -553,7 +645,7 @@
     function saveIncrement(o) {
       const d = detail(o);
       if (!d) return false;
-      return patch(o, d.ev, () => ({ increment: d.w.inc, angles: d.w.angles, gaps: d.gaps.map((g) => ({ id: g.id, question: g.question, kind: g.kind, askerCount: g.askerCount, sample: d.analysis.sample, state: g.state, missing: g.missing, refs: [] })) })).then((ok) => { if (ok) note(o, L('已保存增量说明、角度与问题，评论原文没有保存。', 'Saved the note, angles and questions. Comment text was not kept.'), 'ok'); return ok; });
+      return patch(o, d.ev, () => ({ increment: d.w.inc, angles: d.w.angles, gaps: d.gaps.map((g) => ({ id: g.id, question: g.question, kind: g.kind, askerCount: g.askerCount, sample: d.analysis.sample, state: g.state, missing: g.missing, refs: [] })) })).then((ok) => { if (ok) d.w.incTouched = false; if (ok) note(o, L('已保存增量说明、角度与问题，评论原文没有保存。', 'Saved the note, angles and questions. Comment text was not kept.'), 'ok'); return ok; });
     }
 
     /* ---------- AI 分析（可选） ---------- */
@@ -573,7 +665,7 @@
       ai.open = !ai.open;
       render();
       if (!ai.open) return true;
-      const r = await creator('researchStatus'); // 只问本机后台的设置，不联网
+      const r = h.aiStatus ? await h.aiStatus() : null; // 只问本机后台的设置，不联网
       if (!same(o)) return false;
       ai.readiness = r || { ready: false, reason: L('AI 设置暂时读不到。', 'AI settings are unavailable.') };
       return true;
@@ -590,7 +682,7 @@
       const req = aiRequest(o, d, requestId);
       Object.assign(ai, { status: 'loading', error: '', requestId, cached: false });
       render();
-      const r = await creator('researchChat', { requestId, system: req.system, user: req.user });
+      const r = h.aiChat ? await h.aiChat({ requestId, system: req.system, user: req.user }) : null;
       if (!same(o) || ai.requestId !== requestId || ai.status !== 'loading') return false;
       ai.status = '';
       if (!flags().ai) return false;
@@ -682,27 +774,92 @@
       return OP().buildOutline({ angle, own: d.w.own, claims: d.claims.filter((v) => v.state !== 'expired'), gaps: d.gaps.filter((g) => !angle.gapRefs || !angle.gapRefs.length || angle.gapRefs.includes(g.id)), sources: d.ev.members.map((m) => m.source).filter((s) => !refs.length || refs.includes(s.id)) });
     }
 
-    /** 用一个角度写：打开现有写稿面板并带上可勾选的材料，不调用 AI，也不自动开始 */
+    const HANDOFF_ERR = {
+      wrong_account: () => L('X 上登录的是别的账号。请先切换到这份研究所属的账号，再点一次。', 'X is signed in with another account. Switch to the account this research belongs to, then try again.'),
+      blocked: () => L('这条帖子已经不能参与（本地规则或你自己的选择），写稿面板没有打开。', 'This post can no longer be used (local rules or your own choice), so the drafting panel was not opened.'),
+      not_synced: () => L('X 页面还没同步到你的这条帖子，打开一次自己的主页后再试。', 'That page has not synced this post of yours yet. Open your profile once and try again.'),
+      disabled: () => L('X 页面上这个功能是关闭的，刷新 X 页面后再试。', 'This feature is off on the X page. Refresh it and try again.'),
+    };
+    const handoffError = (code) => (HANDOFF_ERR[code] ? HANDOFF_ERR[code]() : L('X 页面没有打开写稿面板。请刷新 X 页面，再点一次。', 'The drafting panel did not open. Refresh the X page and try again.'));
+
+    /** 交给 X 页面：材料先放进后台的内存，再打开那条帖子；这里不调用 AI，也不填入 */
+    async function sendToX(o, msg) {
+      if (o.sending) return false;
+      o.sending = true;
+      note(o, L('正在打开 X…', 'Opening X…'));
+      render();
+      let r = null;
+      try { r = h.sendDraft ? await h.sendDraft(Object.assign({ handle: o.handle }, msg)) : null; } catch (e) { r = null; }
+      if (!same(o)) return false;
+      o.sending = false;
+      if (!r || !r.ok) return note(o, r && r.code === 'quota' ? OP().errorText('quota') : handoffError(''), 'err');
+      o.waiting = r.id || '';
+      const early = o.early && o.early.id === r.id ? o.early : null;
+      o.early = null;
+      if (early) { onHandoff(early.rec, early.old); return !early.rec; }
+      if (h.later) h.later(() => handoffLate(r.id), LATE_MS);
+      return note(o, L('已在 X 上打开，写稿面板稍后出现。点生成按钮之后才会调用 AI。', 'Opened on X; the drafting panel will appear shortly. AI runs only after you press the generate button.'), 'ok');
+    }
+
+    /** 后台那份交接的变化：被取走就算成功；X 页面说打不开时显示原因 */
+    function onHandoff(rec, old) {
+      const o = uiObj().opp;
+      const id = (rec || old || {}).id;
+      if (!o || !wb || !id || (rec && !rec.error)) return false;
+      if (o.sending) { o.early = { id, rec, old }; return false; } // X 页面取得比后台回话还快
+      if (id !== o.waiting) return false;
+      o.waiting = '';
+      if (rec) note(o, handoffError(rec.error), 'err');
+      else note(o, L('已在 X 上打开写稿面板。', 'The drafting panel is open on X.'), 'ok');
+      render();
+      return true;
+    }
+
+    /** 过了一会儿还没被取走：多半是 X 没登录或页面没加载完 */
+    function handoffLate(id) {
+      const o = uiObj().opp;
+      if (!o || !id || o.waiting !== id) return false;
+      note(o, L('X 页面还没接到材料：确认已经登录这份研究所属的账号、页面加载完成；还是没有就再点一次。', 'X has not picked up the material yet. Check that you are signed in with this account and the page has loaded, then try again.'), 'err');
+      render();
+      return true;
+    }
+
+    /** 用一个角度写：带上可勾选的材料，到 X 页面打开现有写稿面板 */
     function handoff(o, angleId, format) {
       const d = detail(o);
       const found = d && d.angles.find((a) => a.id === angleId);
       if (!found) return false;
       const angle = format ? Object.assign({}, found, { format }) : found;
       const target = d.ev.members.map((m) => m.source).find((s) => (angle.sourceRefs || []).includes(s.id) && /^\d+$/.test(s.id)) || headOf(d.ev).source;
-      const gate = gateOf(d.ev, [], target.id);
+      const gate = gateOf(o, d.ev, [], target.id);
       if (gate.blocked) return note(o, `${gate.why}${L('，不能从这里写稿。', '. Drafting from here is not available.')}`, 'err');
       const isPost = /^\d+$/.test(target.id);
       const reply = angle.format === 'reply' && isPost;
       const quote = angle.format === 'quote' && isPost;
-      const el = reply || quote ? creator('targetFor', target.id) || null : null;
       const research = {
         handle: o.handle, anchor: o.anchor, sourceId: target.id, onPage: target.origins.some((x) => PAGE_ORIGINS.has(x)), formatIntent: angle.format, angle, adopted: null, checks: {}, offered: OP().materialItems({ angle, increment: d.w.inc.added ? d.w.inc : null, gaps: d.gaps, claims: d.claims, sources: d.ev.members.map((m) => m.source), own: d.w.own }),
-        outline: angle.format === 'article' ? outlineFor(d, angle) : '', noTarget: reply && !el, increment: d.increment.ok ? [] : d.increment.lacks,
+        outline: angle.format === 'article' ? outlineFor(d, angle) : '', noTarget: false, increment: d.increment.ok ? [] : d.increment.lacks,
       };
       const views = target.metrics && target.metrics.views;
       const src = isPost ? XD().sourceFromFacts({ id: target.id, url: target.url, authorHandle: target.author, authorName: target.authorName, text: cut(target.text, 2000), lang: target.lang, views, createdAt: target.publishedAt }, now()) : { sourceType: 'research', authorHandle: '', text: '' };
-      const ok = h.openDraft && h.openDraft({ source: src, research, mode: reply ? 'reply' : 'post', templateId: quote ? 'quote' : '', freeTopic: isPost ? '' : cut(angle.title, 120), target: el });
-      return ok ? note(o, L('已打开写稿面板，点生成按钮之后才会调用 AI。', 'Drafting panel opened. AI runs only after you press the generate button.'), 'ok') : note(o, L('写稿面板没有打开，请刷新页面后重试。', 'The drafting panel did not open. Reload and try again.'), 'err');
+      return sendToX(o, { kind: 'draft', post: isPost ? { id: target.id, author: target.author } : null, payload: { source: src, research, mode: reply ? 'reply' : 'post', templateId: quote ? 'quote' : '', freeTopic: isPost ? '' : cut(angle.title, 120) } });
+    }
+
+    /** X 页面收到工作台交来的材料：行动限制再算一次，等原帖出现，再打开写稿面板。返回空串为成功，否则是原因 */
+    async function receive(kind, p) {
+      const o = session();
+      if (!o || wb || !p) return 'disabled';
+      await o.ready;
+      if (!same(o)) return 'wrong_account';
+      if (kind === 'sequel') return h.openSequel ? h.openSequel(p) : 'failed';
+      const r = p.research;
+      if (!r || r.handle !== o.handle) return 'wrong_account';
+      const needsPost = (r.formatIntent === 'reply' || r.formatIntent === 'quote') && /^\d+$/.test(r.sourceId);
+      const el = needsPost && h.waitTarget ? await h.waitTarget(r.sourceId) : null;
+      if (!same(o)) return 'wrong_account';
+      if (gateOf(o, { representativeId: r.sourceId }, [], r.sourceId).blocked) return 'blocked';
+      const research = Object.assign({}, r, { noTarget: r.formatIntent === 'reply' && !el });
+      return h.openDraft && h.openDraft(Object.assign({}, p, { research, target: el })) ? '' : 'failed';
     }
 
     /** 研究材料的现状：主张可能在别处被核对、改动或删除，每次用到时重新取 */
@@ -735,14 +892,14 @@
       if (!n) return L('研究材料已失效，可以复制文字，不能直接填入。', 'The research material is no longer valid. You can copy the text.');
       const body = String(text || '');
       const used = usedClaims(n, body);
-      const gate = gateOf({ representativeId: n.r.sourceId }, used, n.r.sourceId);
+      const gate = gateOf(n.o, { representativeId: n.r.sourceId }, used, n.r.sourceId);
       if (gate.blocked) return `${gate.why}${L('，不能填入。', '. Filling is not available.')}`;
       if (n.r.formatIntent === 'article') return L('长文提纲请复制或导出 Markdown，不填进短帖编辑框。', 'Copy or export the outline as Markdown. It does not go into the short-post composer.');
-      if (n.r.noTarget) return L('页面上找不到要回复的原帖，只能保留草稿或复制。', 'The post to reply to is not on this page. Keep the draft or copy it.');
+      if (n.r.noTarget && !creator('targetFor', n.r.sourceId)) return L('页面上找不到要回复的原帖，只能保留草稿或复制。', 'The post to reply to is not on this page. Keep the draft or copy it.');
       const missing = OP().missingMarks(body, n.pending);
       if (missing.length) return L(`「${missing[0].statement}」还没核实：先核对，或从稿里去掉。`, `"${missing[0].statement}" is unverified. Check it or take it out.`);
       if (body.includes(OP().PENDING_MARK)) return L('稿里还有【待核实】：核对后删掉标记，或去掉那句。', 'The draft still has 【待核实】 marks. Check them or remove those lines.');
-      if (gate.action === 'VERIFY_FIRST' && !n.views.some((v) => v.state === 'confirmed')) return `${gate.why}${L('。到「主张与证据」核对后再填入。', '. Check it under Claims & evidence first.')}`;
+      if (gate.action === 'VERIFY_FIRST' && !n.views.some((v) => v.state === 'confirmed')) return `${gate.why}${L('。到选题工作台的「主张与证据」核对后再填入。', '. Check it under Claims & evidence in the workbench first.')}`;
       return '';
     }
 
@@ -851,11 +1008,23 @@
     /* ---------- 续篇面板里的读者反馈与实践记录 ---------- */
 
     function sequelOf() {
+      if (wb) { const o = uiObj().opp; return (o && o.seq) || null; }
       const c = uiObj().copilot;
       return c && c.open && c.mode === 'sequel' && c.sequel && c.sequel.handle === handleKey() ? c.sequel : null;
     }
 
-    const seqBox = (sq) => (sq.opp = sq.opp || { open: false, feedback: '', records: '', picked: {}, before: '', after: '', outline: '', local: 0 });
+    const seqBox = (sq) => (sq.opp = sq.opp || { feedback: '', records: '', picked: {}, before: '', after: '', outline: '', local: 0 });
+
+    /** 工作台里选一条自己的帖子来续写 */
+    function pickSequel(o, id) {
+      const p = ownPost(o, id);
+      if (!p) return failed(o, 'not_own_post');
+      o.view = 'sequel';
+      const key = String(id);
+      if (!o.seqs.has(key)) o.seqs.set(key, { handle: o.handle, parentId: key, parentText: String(p.text || ''), at: p.createdAt || 0, value: '', valueNote: '', material: '' });
+      o.seq = o.seqs.get(key); // 换着看几条帖子时，各自写了一半的都留着
+      return note(o, '');
+    }
 
     function sequelView(sq) {
       const o = session();
@@ -873,19 +1042,25 @@
       };
     }
 
-    function sequelAction(o, act, d) {
+    async function sequelAction(o, act, d) {
+      if (act === 'opp-seq-pick') return pickSequel(o, d.v);
       const sq = sequelOf();
       if (!sq) return false;
       const v = sequelView(sq);
       const { box } = v;
-      const use = (value, text) => { sq.value = value; sq.valueNote = cut(text, G().MAX_NOTE); sq.touched = true; return true; };
+      const use = (value, text) => { sq.value = value; sq.valueNote = cut(text, G().MAX_NOTE); sq.touched = true; return note(o, ''); };
       switch (act) {
-        case 'opp-seq-toggle': box.open = !box.open; return true;
+        case 'opp-seq-open': return goTo(Object.assign({ view: 'sequel' }, sq.parentId ? { post: sq.parentId } : {}));
+        case 'opp-seq-unmaterial': sq.material = ''; return true;
+        case 'opp-seq-send': // 到 X 的续篇面板：带上这次给读者的东西与素材，草稿在那里写
+          return sendToX(o, { kind: 'sequel', post: { id: sq.parentId, author: o.handle }, payload: { parentId: sq.parentId, value: sq.value, valueNote: sq.valueNote, material: sq.material } });
         case 'opp-seq-local': {
-          box.known = (creator('knownReplies', sq.parentId) || []).filter((c) => OP().hk(c.author) !== o.handle); // 只看本机读到的，不联网
+          await refresh(o, [sq.parentId]);
+          if (!same(o)) return false;
+          box.known = knownReplies(o, sq.parentId).filter((c) => OP().hk(c.author) !== o.handle); // 只看本机读到的，不联网
           box.local = box.known.length;
           if (!box.local && String(box.feedback || '').trim()) return note(o, '');
-          return note(o, box.local ? L(`本机读到过 ${box.local} 条回复。`, `${box.local} repl(ies) already read on this device.`) : L('本机还没读到这条帖子的回复。打开帖子看一眼，或把评论贴过来。', 'No replies read yet. Open the post, or paste the comments here.'));
+          return note(o, box.local ? L(`本机读到过 ${box.local} 条回复。`, `${box.local} repl(ies) already read on this device.`) : L('还没读到这条帖子的回复。在 X 上打开它看一眼（那个页面先别关），或把评论贴过来。', 'No replies read yet. Open the post on X and keep that tab open, or paste the comments here.'));
         }
         case 'opp-seq-use': { const x = v.checklist.find((c) => c.id === d.v); return x ? use(x.value, x.text) : false; }
         case 'opp-seq-dir': { const x = v.directions[Number(d.v)]; return x ? use(x.value, x.gain) : false; }
@@ -897,7 +1072,7 @@
         case 'opp-seq-material': // 放进续篇原有的「本次素材」：要不要发给 AI 仍由那里的勾选决定
           if (!v.own.trim()) return note(o, L('先贴上你的实践记录，或勾选几条自己的帖子。', 'Paste your records or pick a few of your posts first.'), 'err');
           sq.material = cut([sq.material, v.own].filter(Boolean).join('\n'), G().MAX_MATERIAL);
-          return note(o, L('已放进「本次素材」，不保存；要给 AI 参考请在那里勾选。', 'Added to the material box. Not saved; tick the box there to send it to AI.'), 'ok');
+          return note(o, L('已放进「本次素材」，会一起带到 X；要给 AI 参考请在那里勾选。', 'Added to the material box and carried over to X. Tick the box there to send it to AI.'), 'ok');
         case 'opp-seq-outline':
           if (!v.own.trim()) return note(o, L('先贴上你的实践记录，或勾选几条自己的帖子。', 'Paste your records or pick a few of your posts first.'), 'err');
           box.outline = OP().buildOutline({ angle: { title: cut(String(sq.parentText || sq.parentTextInput || '').split(/[。！？!?\n]/)[0], 60) || L('我的实践记录', 'My practice notes'), infoGain: sq.valueNote || '' }, own: v.own, gaps: v.checklist.slice(0, 5).map((c) => ({ question: c.text, state: 'not_seen' })), sources: ownPosts(o).filter((p) => box.picked[p.id] || String(p.id) === sq.parentId).map((p) => ({ author: o.handle, url: `https://x.com/${o.handle}/status/${p.id}`, publishedAt: p.createdAt })) });
@@ -919,20 +1094,23 @@
       if (name.startsWith('opp-rule-')) return ruleAction(o, name, v, d);
       if (name.startsWith('opp-cp-')) return copilotAction(o, name, v);
       switch (name) {
-        case 'opp-toggle': o.page = !o.page; if (o.page && o.view === 'rules') o.view = 'list'; return note(o, '');
+        case 'opp-workbench': return goTo({});
+        case 'opp-view': if (!OP().VIEWS.includes(v)) return false; o.view = v; o.importOpen = false; if (v !== 'rules') o.rule = null; return note(o, '');
         case 'opp-sort': if (!OP().SORTS.includes(v)) return false; o.sort = v; return true;
         case 'opp-more': o.more = !o.more; return true;
         case 'opp-history': o.history = !o.history; return true;
         case 'opp-open': openAt(o, v); return note(o, '');
-        case 'opp-back': o.view = 'list'; o.anchor = ''; o.mergeOpen = false; return note(o, '');
-        case 'opp-rules': o.view = 'rules'; o.page = true; o.rule = null; return note(o, '');
-        case 'opp-add': return addPost(o, v, null, d.src === 'radar' ? 'radar' : 'page');
-        case 'opp-bm': o.bm = OP().hk(v); o.page = true; o.view = 'list'; o.history = true; if (h.showPanel) await h.showPanel(); return note(o, '');
+        case 'opp-back': if (o.view === 'sequel') o.seq = null; else o.anchor = ''; o.mergeOpen = false; o.importOpen = false; return note(o, '');
+        case 'opp-note-x': return note(o, '');
+        case 'opp-add': return collect(o, v, null, d.src === 'radar' ? 'radar' : 'page');
+        case 'opp-show': return (await collect(o, v, null, 'radar')) ? goTo({ post: v }) : false; // 顺便把新读到的评论也带过去
+        case 'opp-bm': return goTo({ bm: v });
         case 'opp-bm-clear': o.bm = ''; return true;
+        case 'opp-fx-cancel': return cancelFx(o);
         case 'opp-bm-fx': return fxProfile(o, v === 'articles' ? 'articles' : 'statuses');
         case 'opp-import-open': o.importOpen = !o.importOpen; return true;
         case 'opp-import': return importText(o);
-        case 'opp-settings': creator('openOptions'); return true;
+        case 'opp-settings': if (h.openSettings) h.openSettings(); return true;
         case 'opp-undo': {
           const op = o.undo;
           o.undo = '';
@@ -952,7 +1130,7 @@
       if (!x) return note(o, L('这个事件已经不在当前材料里。', 'This event is no longer in the current material.'), 'err');
       const { ev, w, saved } = x;
       switch (name) {
-        case 'opp-sec': if (!SECTIONS.includes(v)) return false; o.sec = Object.assign({}, o.sec, { [v]: !o.sec[v] }); return true;
+        case 'opp-sec': if (!OP().SECTIONS.includes(v)) return false; o.tab = v; return note(o, '');
         case 'opp-event-save': return queued(o, () => ensureSaved(o, ev)).then((s) => (s ? note(o, L('已保存这个事件，正文没有保存。', 'Event saved without the full text.'), 'ok') : false));
         case 'opp-event-del': {
           if (!saved || !arm(o, 'event')) return true;
@@ -960,7 +1138,7 @@
           return r.ok ? note(o, L('已删除保存的研究。', 'Saved research deleted.'), 'ok') : false;
         }
         case 'opp-remove':
-          if (ev.memberIds.length === 1) { o.view = 'list'; o.anchor = ''; } else if (o.anchor === v) o.anchor = ev.memberIds.find((id) => id !== v);
+          if (ev.memberIds.length === 1) o.anchor = ''; else if (o.anchor === v) o.anchor = ev.memberIds.find((id) => id !== v);
           return (await override(o, 'remove', { ids: [v] })) ? note(o, L('已移出研究。', 'Removed from research.'), 'ok') : false;
         case 'opp-split':
           if (ev.memberIds.length < 2) return false;
@@ -975,11 +1153,12 @@
         }
         case 'opp-article': return turnArticle(o, v, d.k);
         case 'opp-fx': return ['status', 'thread', 'conversation'].includes(d.k) ? fxPost(o, d.k, v) : false;
-        case 'opp-fx-cancel': return cancelFx(o);
         case 'opp-read-local': {
-          const list = ev.memberIds.flatMap((id) => creator('knownReplies', id) || []);
+          await refresh(o, ev.memberIds);
+          if (!same(o)) return false;
+          const list = localReplies(o, ev);
           readComments(o, list);
-          if (!w.raw || !w.raw.length) { w.raw = null; return note(o, L('本机还没读到评论。可以打开原帖看一眼，或把评论贴到下面。', 'No comments read yet. Open the post, or paste comments below.')); }
+          if (!w.raw || !w.raw.length) { w.raw = null; return note(o, L('还没读到评论。在 X 上打开原帖看一眼（那个页面先别关），再点一次；也可以把评论贴到下面。', 'No comments read yet. Open the post on X, keep that tab open and try again, or paste comments below.')); }
           return note(o, L(`用本机已读到的 ${list.length} 条评论，没有联网。`, `Using ${list.length} comment(s) already read. Nothing was sent.`), 'ok');
         }
         case 'opp-read-paste': {
@@ -1021,7 +1200,7 @@
         case 'opp-ai-own': w.ownOn = !w.ownOn; return true;
         case 'opp-ai-comment': w.off[v] = chosenComments(x).some((c) => c.ref === v); return true;
         case 'opp-ai-run': return runAi(o);
-        case 'opp-ai-cancel': if (w.ai.status !== 'loading') return false; creator('researchAbort', w.ai.requestId); Object.assign(w.ai, { status: '', requestId: '' }); return true;
+        case 'opp-ai-cancel': if (w.ai.status !== 'loading') return false; if (h.aiAbort) h.aiAbort(w.ai.requestId); Object.assign(w.ai, { status: '', requestId: '' }); return true;
         case 'opp-ai-copy': return relay(o);
         case 'opp-ai-submit': return submitRelay(o);
         case 'opp-ai-take': return adoptAi(o, d.k, Number(v));
@@ -1094,7 +1273,7 @@
           return h.copy(text).then((ok) => { r.copied = ok ? 'ok' : 'err'; return ok; });
         }
         case 'opp-cp-outline-copy': return h.copy(r.outline).then((ok) => { r.copied = ok ? 'ok' : 'err'; return ok; });
-        case 'opp-cp-back': openAt(o, r.anchor, v || 'claims'); cp.open = false; return h.showPanel ? h.showPanel() : true;
+        case 'opp-cp-back': return goTo({ post: r.anchor, section: v || 'claims' });
         default: return false;
       }
     }
@@ -1103,7 +1282,7 @@
       const o = session();
       if (!o) return false;
       o.at = name.startsWith('opp-seq') ? 'sequel' : name.startsWith('opp-cp') && name !== 'opp-cp-back' ? 'copilot' : name.startsWith('opp-rule') && o.rule ? o.rule.where || 'page' : 'page';
-      if (!o.state && name !== 'opp-toggle') await o.ready; // 存储还没读完：先等它，免得把已有记录当成空的
+      if (!o.state && name !== 'opp-workbench') await o.ready; // 存储还没读完：先等它，免得把已有记录当成空的
       o.did = name;
       const ok = await act(o, name, data || {});
       if (same(o)) render();
@@ -1131,7 +1310,7 @@
       const value = String(el.value == null ? '' : el.value);
       if (space === 'o') o.f[key] = value;
       else if (space === 'r' && o.rule) o.rule[key] = value;
-      else if (space === 's' && sequelOf()) seqBox(sequelOf())[key] = value;
+      else if (space === 's' && sequelOf()) { seqBox(sequelOf())[key] = value; if (h.live && key !== 'outline') h.live(); }
       else if (space === 'c') { const cp = uiObj().copilot; if (cp && cp.research) cp.research[key] = value; }
       else if (space === 'w' || space === 'i' || space === 'a') {
         const ev = current(o);
@@ -1141,6 +1320,7 @@
         else if (space === 'a') w.ai[key] = value;
         else if (key === 'own' || key === 'direction' || key === 'outline') w[key] = value;
         else w.f[key] = value;
+        if (h.live && (space === 'i' || key === 'own')) h.live(); // 只更新「还缺什么」与角度那一块
       }
       return true;
     }
@@ -1158,33 +1338,54 @@
 
     /* ---------- 从别处进来 ---------- */
 
-    /** 评估面板：加入研究，或直接打开同一份「主张与证据」。带角度时连同增量说明一起带过去 */
+    /** 打开选题工作台的某一处；已经开着就切过去 */
+    async function goTo(route) {
+      const o = session();
+      if (!o || !h.openWorkbench) return false;
+      const r = await h.openWorkbench(Object.assign({ handle: o.handle }, route));
+      return Boolean(r && r.ok);
+    }
+
+    /** 评估面板：收进工作台；带位置或角度时直接打开那一处 */
     async function openFrom(facts, opts) {
       const o = session();
       const p = opts || {};
       if (!o || !facts || !facts.id) return false;
+      const ok = await collect(o, facts.id, facts, 'page', p.angle ? { angle: p.angle, note: p.note || '' } : null);
+      render();
+      return ok && (p.section || p.angle) ? goTo({ post: String(facts.id), section: p.section || 'gain' }) : ok;
+    }
+
+    const ruleFrom = () => goTo({ view: 'rules', rule: 'new' });
+
+    /** 工作台收到地址里的位置 */
+    async function onRoute(route) {
+      const o = session();
+      if (!o || !wb) return false;
+      await o.ready;
+      if (!same(o)) return false;
+      const r = route || {};
       o.at = 'page';
-      if (!addPost(o, facts.id, facts, 'page')) { render(); return false; }
-      if (p.section || p.angle) {
-        openAt(o, facts.id, p.section || 'gain');
-        const ev = current(o);
-        if (p.angle && ev) {
-          const w = workFor(o, ev);
-          if (p.note && !w.inc.added) w.inc.added = cut(p.note, 300);
-          putAngle(w, { title: cut(p.angle.title, 120), infoGain: cut(p.note || p.angle.infoGain, 400), format: OP().FORMATS[p.angle.format] ? p.angle.format : 'post', type: '', gapRefs: [], claimRefs: [], sourceRefs: [String(facts.id)], nextStep: '' });
-        }
-        if (h.showPanel) await h.showPanel();
+      if (r.bm) Object.assign(o, { bm: r.bm, view: 'ideas', anchor: '' });
+      if (r.view) o.view = r.view;
+      if (r.view === 'rules' && r.rule === 'new') openRule(o, 'page');
+      if (r.view === 'sequel' && r.post) pickSequel(o, r.post);
+      else if (r.post) {
+        if (h.loadInbox) receiveInbox(o, await h.loadInbox(o.handle)); // 刚收进来的可能比通知先到
+        if (!same(o)) return false;
+        openAt(o, r.post, r.section);
+        if (!current(o)) { o.anchor = ''; note(o, L('没有找到这条帖子，请在 X 上重新点一次「+ 研究」。', 'That post was not found. Use “+ Research” on X again.'), 'err'); }
       }
       render();
       return true;
     }
 
-    async function ruleFrom(seed) {
-      const o = session();
-      if (!o) return false;
-      Object.assign(o, { page: true, view: 'rules', at: 'page' });
-      openRule(o, 'page', seed);
-      if (h.showPanel) await h.showPanel();
+    /** 收件箱有变化：新收的放进来；被清空时不动已经在看的 */
+    function onInbox(key, box) {
+      const o = uiObj().opp;
+      if (!o || !wb || !o.state || !box || key !== OP().inboxKey(o.handle)) return false;
+      receiveInbox(o, box);
+      useSeen(o);
       render();
       return true;
     }
@@ -1197,7 +1398,7 @@
       const o = ui.opp;
       if (o) {
         o.fx = null;
-        for (const w of o.work.values()) if (w.ai.status === 'loading') creator('researchAbort', w.ai.requestId);
+        for (const w of o.work.values()) if (w.ai.status === 'loading' && h.aiAbort) h.aiAbort(w.ai.requestId);
       }
       if (handle && h.abortFx) h.abortFx({ handle });
       ui.opp = null;
@@ -1222,7 +1423,7 @@
       }
       if (o && !f.fx) cancelFx(o);
       if (o && !f.ai) for (const w of o.work.values()) {
-        if (w.ai.status === 'loading') creator('researchAbort', w.ai.requestId);
+        if (w.ai.status === 'loading' && h.aiAbort) h.aiAbort(w.ai.requestId);
         w.ai = newAi();
       }
       render();
@@ -1236,7 +1437,7 @@
       const store = key === OP().storageKey(o.handle) ? 'events' : key === OP().rulesKey(o.handle) ? 'rules' : '';
       if (!store) return false;
       if (value === undefined && store === 'events' && o.state && o.state.epoch) {
-        const keep = { rules: o.rules, page: o.page };
+        const keep = { rules: o.rules, view: o.view };
         drop(o.handle);
         uiObj().opp = Object.assign(fresh(o.handle), keep, { state: OP().normalizeState(null, o.handle) });
       } else applyStored(o, store, value);
@@ -1249,32 +1450,47 @@
     function listView(o) {
       const b = board(o);
       const q = questionsOf(o);
-      const wrap = (e) => ({ ev: e, saved: savedFor(o, e), questions: o.sort === 'questions' || e.memberIds.some((id) => o.work.has(id)) ? q(e) : { read: false } });
-      return Object.assign({}, b, { live: OP().sortEvents(b.live, o.sort, q).map(wrap), history: OP().sortEvents(b.history, o.sort, q).map(wrap) });
+      const wrap = (e) => ({ ev: e, saved: savedFor(o, e), on: e.memberIds.includes(o.anchor), questions: o.sort === 'questions' || e.memberIds.some((id) => o.work.has(id) || knownReplies(o, id).length) ? q(e) : { read: false } });
+      const rows = (list) => OP().sortEvents(list, o.sort, q).map(wrap);
+      const fromBm = (e) => Boolean(o.bm) && e.members.some((m) => m.source.author === o.bm);
+      const mine = (e) => !fromBm(e) && (e.memberIds.some((id) => o.mine.has(id)) || Boolean(savedFor(o, e)));
+      const rest = (e) => !fromBm(e) && !mine(e);
+      return Object.assign({}, b, { total: b.events.length, bm: rows(b.events.filter(fromBm)), mine: rows(b.events.filter(mine)), live: rows(b.live.filter(rest)), history: rows(b.history.filter(rest)) });
     }
 
-    /** 热点页的画面数据；没打开时只有开关 */
+    /** 续写页左边：自己最近发的帖子 */
+    const sequelPosts = (o) => ownPosts(o).filter((p) => p && p.id && p.text).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 30);
+
+    /** 工作台的画面数据；功能关闭或还没有账号时为 null */
     function pageView() {
       const o = session();
       if (!o) return null;
-      if (!o.page) return { on: false };
-      const base = { on: true, o, flags: flags(), loading: !o.state, rules: activeRules(o) };
-      if (o.view === 'rules') return base;
-      if (o.view === 'detail') {
+      const base = { o, flags: flags(), loading: !o.state, rules: activeRules(o) };
+      if (!o.state || o.view === 'rules') return base;
+      if (o.view === 'sequel') return Object.assign(base, { posts: sequelPosts(o), sequel: o.seq ? sequelView(o.seq) : null });
+      base.list = listView(o);
+      if (o.anchor && !o.importOpen) {
         const d = detail(o);
         if (d) {
           const canAi = flags().ai && d.w.ai.open;
           return Object.assign(base, { detail: Object.assign(d, { others: o.mergeOpen ? board(o).events.filter((e) => e.id !== d.ev.id).slice(0, 12) : [], preview: canAi ? Object.assign(aiRequest(o, d, '').stats, { chosen: new Set(chosenComments(d).map((c) => c.ref)) }) : null, isOwn: (s) => isOwn(o, s) }) });
         }
-        o.view = 'list';
+        o.anchor = '';
       }
-      return Object.assign(base, { list: listView(o) });
+      return base;
     }
 
-    /** 写稿面板里多出来的部分；没有研究材料、没有规则时为 null，面板与原来一样 */
+    /** 关掉或刷新工作台会丢的：没保存的粘贴材料、自己写的记录与说明 */
+    function unsaved() {
+      const o = uiObj().opp;
+      if (!o) return false;
+      return [...o.work.values()].some((w) => String(w.own || '').trim() || String(w.f.paste || '').trim() || w.incTouched) || [...o.seqs.values()].some((q) => q.opp && [q.opp.feedback, q.opp.records].some((x) => String(x || '').trim()));
+    }
+
     /** 材料清单：写稿前展开，写完收起；自己点过就按点的来 */
     const itemsOpen = (r, cp) => (typeof r.open === 'boolean' ? r.open : !(cp.drafts || []).length);
 
+    /** 写稿面板里多出来的部分；没有研究材料、没有规则时为 null，面板与原来一样 */
     function copilotView(cp) {
       const o = session();
       if (!o || !cp || cp.mode === 'sequel' || cp.mode === 'breakdown') return null;
@@ -1286,7 +1502,7 @@
       if (!n) return out;
       const used = usedClaims(n, text);
       return Object.assign(out, {
-        research: n.r, items: n.items, open: itemsOpen(n.r, cp), pending: n.pending, gate: gateOf({ representativeId: n.r.sourceId }, used, n.r.sourceId), problem: fillProblem(cp, text), loose: text ? OP().unsourced(text, n.items.concat({ on: true, text: (cp.source && cp.source.text) || '' })) : { numbers: [], links: [] },
+        research: n.r, items: n.items, open: itemsOpen(n.r, cp), pending: n.pending, gate: gateOf(o, { representativeId: n.r.sourceId }, used, n.r.sourceId), problem: fillProblem(cp, text), loose: text ? OP().unsourced(text, n.items.concat({ on: true, text: (cp.source && cp.source.text) || '' })) : { numbers: [], links: [] },
         adopted: n.r.adopted !== null && n.r.adopted === (Number(cp.draftIdx) || 0), sync: h.syncOn ? h.syncOn() : false,
       });
     }
@@ -1294,15 +1510,16 @@
     /** 热点行、对标页上的小按钮要不要显示、是否已加入 */
     function rowState(id) {
       const o = session();
-      return o ? { on: true, picked: o.picked.has(String(id)) } : null;
+      return o ? { on: true, picked: o.added.has(String(id)), missed: o.missed.has(String(id)) } : null;
     }
 
     return {
       enabled, flags, session, onAction, onInput, onKey, onHandle, onConfigChange, onStorageChange, openFrom, ruleFrom, pageView, copilotView, sequelView, rowState, fillProblem, guardDrafts, promptBlock, keyParts, adoptedView,
+      answer, receive, onRoute, onInbox, onHandoff, unsaved, refresh: (ids) => { const o = session(); return o && o.state ? refresh(o, ids) : Promise.resolve(false); },
     };
   }
 
-  /* ---------- 浏览器中的接线：host 由 main.js 提供，存储与外部请求走后台 ---------- */
+  /* ---------- 浏览器中的接线：host 由 main.js（X 页面）或 workbench.js（工作台）提供，存储与外部请求走后台 ---------- */
 
   let instance = null;
 
@@ -1318,6 +1535,9 @@
     };
     const sa = () => root.XP && root.XP.safety;
     return {
+      collected: async (handle) => ((await ask({ type: 'xcos:opp-inbox', handle, items: [] }, 'unavailable')) || {}).ids, // 只要编号，内容读不到
+      sendInbox: (handle, items) => ask({ type: 'xcos:opp-inbox', handle, items }, 'unavailable'),
+      openWorkbench: (to) => ask({ type: 'xcos:opp-open', to }, 'unavailable'),
       config: () => (sa() && sa().isLoaded && sa().isLoaded() ? sa().getConfig() : null),
       now: () => Date.now(),
       sendOp: (handle, store, op) => ask({ type: 'xcos:opp-op', handle, store, op }, 'unavailable'),

@@ -1,7 +1,8 @@
 'use strict';
 /*
- * X Creator OS · 选题机会的连线（docs/ARCHITECTURE.md §7.25）：从真实画面里取按钮 → 页内控制器 → 后台消息处理 → 存储，
- * 只有存储、网络与 X 页面是模拟的。人物、园区、数字均为虚构；这里不能代替真实浏览器的检查。
+ * X Creator OS · 选题工作台的连线（docs/ARCHITECTURE.md §7.25）：从真实画面里取按钮 → 控制器 → 后台消息处理 → 存储，
+ * 一台「电脑」上开着一个工作台标签页和一个 X 标签页，两边只经后台与标签页消息来往；只有存储、网络、标签页与 X 页面是模拟的。
+ * 人物、园区、数字均为虚构；这里不能代替真实浏览器的检查。
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -20,6 +21,7 @@ const UP = require('../src/core/xcos-pack.js');
 const XDS = require('../src/core/xcos-drafts.js');
 const Safety = require('../src/core/safety.js');
 const Bg = require('../src/background.js');
+const WB = require('../src/workbench/workbench.js');
 
 const ROOT = path.join(__dirname, '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
@@ -27,8 +29,13 @@ const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)
 const H = 3600000;
 const NOW = Date.UTC(2026, 11, 24, 4);
 const ME = 'my_account';
-const RUNTIME = { id: 'ext-test' };
-const SENDER = { id: 'ext-test', url: 'https://x.com/home' };
+const EXT = 'chrome-extension://ext-test/';
+const RUNTIME = { id: 'ext-test', getURL: (x) => EXT + x };
+const DESK_URL = `${EXT}src/workbench/workbench.html`;
+const X_TAB = 11;
+const DESK_TAB = 12;
+const X_SENDER = { id: 'ext-test', url: 'https://x.com/home', tab: { id: X_TAB, index: 0 } };
+const DESK_SENDER = { id: 'ext-test', url: DESK_URL, tab: { id: DESK_TAB, index: 1 } };
 const EV_KEY = `xcos:opportunity:${ME}`;
 const RULES_KEY = `xcos:writing-rules:${ME}`;
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -56,13 +63,28 @@ function machine(o) {
   const cfg = Object.assign(Safety.normalizeConfig(null), { enabled: true, opportunity: Object.assign({ enabled: true, fx: false, ai: false, own: [] }, c.flags || {}) });
   const data = Object.assign({ lastHandle: ME, 'xcos:config': cfg, [`acct:${ME}`]: { handle: ME, posts: [OWN_POST, OWN_REPLY] } }, c.data || {});
   let quota = false;
-  const fire = (k, newValue) => listeners.forEach((f) => f(k, clone(newValue)));
-  const area = {
-    data,
-    async get(k) { if (k === null || k === undefined) return clone(data); const out = {}; for (const x of [].concat(k)) if (data[x] !== undefined) out[x] = clone(data[x]); return out; },
-    async set(v) { if (quota) throw new Error('QUOTA_BYTES'); for (const [k, x] of Object.entries(v)) { data[k] = clone(x); fire(k, x); } },
-    async remove(k) { for (const x of [].concat(k)) { delete data[x]; fire(x, undefined); } },
+  const makeArea = (box, name) => {
+    const fire = (k, newValue, oldValue) => listeners.forEach((f) => f(k, clone(newValue), name, clone(oldValue)));
+    return {
+      data: box,
+      async get(k) { if (k === null || k === undefined) return clone(box); const out = {}; for (const x of [].concat(k)) if (box[x] !== undefined) out[x] = clone(box[x]); return out; },
+      async set(v) { if (quota) throw new Error('QUOTA_BYTES'); for (const [k, x] of Object.entries(v)) { const old = box[k]; box[k] = clone(x); fire(k, x, old); } },
+      async remove(k) { for (const x of [].concat(k)) { const old = box[x]; delete box[x]; if (old !== undefined) fire(x, undefined, old); } },
+    };
   };
+  const area = makeArea(data, 'local');
+  const mem = {}; // 浏览器内存：关闭浏览器就没有了
+  const session = makeArea(mem, 'session');
+  /* 标签页：一个 X 页面、一个工作台；新开的只记下来 */
+  const tabs = { list: [{ id: X_TAB, url: 'https://x.com/home', windowId: 1 }].concat(c.noDesk ? [] : [{ id: DESK_TAB, url: `${DESK_URL}#n=1`, windowId: 1 }]), opened: [], focused: [], onMessage: new Map() };
+  tabs.api = {
+    // 与真浏览器一样：没有 tabs 权限时，只查得到有站点权限的网页，查不到扩展自己的页面
+    query: async ({ url }) => tabs.list.filter((t) => /^https:/.test(t.url) && [].concat(url).some((u) => (u.endsWith('*') ? t.url.startsWith(u.slice(0, -1)) : t.url.split('#')[0] === u))),
+    create: async (t) => { const made = { id: 100 + tabs.opened.length, url: t.url, windowId: 1 }; tabs.opened.push(made); tabs.list.push(made); return made; },
+    update: async (id, x) => { const t = tabs.list.find((y) => y.id === id); if (x.url && t) t.url = x.url; if (x.active) tabs.focused.push(id); return t; },
+    sendMessage: async (id, msg) => { const f = tabs.onMessage.get(id); if (!f) throw new Error('Receiving end does not exist'); return clone(await f(clone(msg))); },
+  };
+  const runtime = Object.assign({}, RUNTIME, { getContexts: async () => tabs.list.filter((t) => t.url.startsWith('chrome-extension:')).map((t) => ({ contextType: 'TAB', tabId: t.id, windowId: t.windowId, documentUrl: t.url })) });
   let hold = null;
   const fxClient = FX.createClient({ now: () => NOW, fetch: async (url, init) => {
     fxCalls.push({ url, init });
@@ -73,9 +95,9 @@ function machine(o) {
       { type: 'status', id: ID(3002), text: '我自己的回复 OWNREPLY', author: { id: '99', screen_name: ME, name: 'me' }, created_timestamp: NOW / 1000, replying_to: { screen_name: 'park_a', status: id } }] };
     return { status: 200, url, redirected: false, type: 'cors', headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'application/json' : null) }, text: async () => JSON.stringify(body) };
   } });
-  const deps = { storageArea: area, runtime: RUNTIME, now: () => NOW, fxClient, permissions: { contains: async () => c.granted !== false } };
-  const send = (msg) => new Promise((res) => Bg.handleRuntimeMessage(clone(msg), SENDER, res, deps));
-  return { area, data, fxCalls, send, listeners, setQuota: (v) => { quota = v; }, holdNet: () => { let go; hold = new Promise((r) => { go = r; }); return () => { hold = null; go(); }; }, config: () => Safety.normalizeConfig(data['xcos:config']) };
+  const deps = { storageArea: area, sessionArea: session, tabs: tabs.api, runtime, now: () => NOW, fxClient, permissions: { contains: async () => c.granted !== false } };
+  const send = (msg, sender) => new Promise((res) => Bg.handleRuntimeMessage(clone(msg), sender || X_SENDER, (r) => res(clone(r)), deps));
+  return { area, data, mem, session, tabs, fxCalls, send, listeners, setQuota: (v) => { quota = v; }, holdNet: () => { let go; hold = new Promise((r) => { go = r; }); return () => { hold = null; go(); }; }, config: () => Safety.normalizeConfig(data['xcos:config']) };
 }
 
 const decode = (s) => String(s).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -88,38 +110,27 @@ function controls(html) {
   });
 }
 
-/** 一个打开着 x.com 的标签页 */
-function page(m, o) {
-  const c = o || {};
-  const me = c.handle || ME;
+const helpersFor = (st) => ({ L: (zh, en) => (st.lang === 'en' ? en : zh), esc: (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'), fmtAgo: () => '刚刚', fmtCount: String, lang: st.lang, now: NOW });
+
+/** 两个标签页共用的部分：控制器、存储通知、从画面上找按钮来点 */
+function tabOf(m, c, sender, host, draw) {
   const ui = { copilot: null };
-  const acct = Object.assign(S.emptyAccount(me), { posts: clone(c.posts || [OWN_POST, OWN_REPLY]) });
-  if (c.radar !== false) S.mergeRadarData(acct, clone(c.radar || STORY), NOW);
-  const log = { ai: [], calls: [], drafts: [], copied: [], saved: [], renders: 0 };
-  const st = { handle: me, acct, lang: c.lang || 'zh', n: 0 };
-  const creator = Object.assign({
-    blockedHandles: () => c.blocked || [], handledPosts: () => c.handled || null, viewSamples: () => [], factsFor: () => null, knownReplies: () => c.replies || [],
-    gateFor: () => c.gate || { action: '', hardBlock: false, handled: '' }, targetFor: (id) => (c.noTarget ? null : { id }),
-    researchStatus: async () => ({ ready: true, reason: '', channel: '测试模型' }), researchChat: async (req) => { log.ai.push(req); return typeof c.reply === 'function' ? c.reply(req) : { ok: false, error: '没有模型' }; }, researchAbort: (id) => { log.calls.push(['abort', id]); }, openOptions: () => {},
-  }, c.creator || {});
-  const ctl = UI.createController({
-    config: m.config, now: () => (c.clock ? c.clock() : NOW), newId: () => `${c.tab || 't'}${(st.n += 1)}`, rand: () => 0.42,
+  const log = { ai: [], calls: [], drafts: [], sequels: [], copied: [], saved: [], renders: 0 };
+  const st = { handle: c.handle || ME, lang: c.lang || 'zh', n: 0 };
+  const ctl = UI.createController(Object.assign({
+    config: m.config, now: () => (c.clock ? c.clock() : NOW), newId: () => `${c.tab || 't'}${sender.tab.id}-${(st.n += 1)}`, rand: () => 0.42,
     loadState: async (handle) => ({ events: clone(m.data[O.storageKey(handle)]), rules: clone(m.data[O.rulesKey(handle)]) }),
-    sendOp: (handle, store, op) => m.send({ type: 'xcos:opp-op', handle, store, op }),
-    sendFx: (x) => m.send(Object.assign({ type: 'xcos:fx-read' }, x)), abortFx: (x) => { m.send(Object.assign({ type: 'xcos:fx-abort' }, x)); },
+    sendOp: (handle, store, op) => m.send({ type: 'xcos:opp-op', handle, store, op }, sender),
+    sendFx: (x) => m.send(Object.assign({ type: 'xcos:fx-read' }, x), sender), abortFx: (x) => { m.send(Object.assign({ type: 'xcos:fx-abort' }, x), sender); },
+    openWorkbench: (to) => m.send({ type: 'xcos:opp-open', to }, sender),
     getHandle: () => st.handle, getAcct: () => st.acct, getUi: () => ui, render: () => { log.renders += 1; }, lang: () => st.lang,
-    creator: (name, ...a) => { log.calls.push([name]); return creator[name] ? creator[name](...a) : undefined; },
-    copy: async (t) => { log.copied.push(t); return true; }, saveDraft: (cp) => log.saved.push(ctl.adoptedView(cp)), syncOn: () => true, dayOf: (ms) => new Date(ms).toISOString().slice(0, 10), showPanel: async () => {},
-    openDraft: (d) => { log.drafts.push(d); ui.copilot = { open: true, mode: d.mode, source: d.source, templateId: d.templateId || 'contrarian', topic: d.freeTopic || '', idea: '', drafts: [], draftIdx: 0, text: '', draftCache: {}, research: d.research }; return true; },
+    copy: async (t) => { log.copied.push(t); return true; }, dayOf: (ms) => new Date(ms).toISOString().slice(0, 10),
+  }, host({ ui, log, st })));
+  m.listeners.push((k, v, area, old) => {
+    if (area === 'session') { if (sender === DESK_SENDER) { if (k.startsWith(O.INBOX_PREFIX)) ctl.onInbox(k, v); else if (k === O.HANDOFF_KEY) ctl.onHandoff(v, old); } return; }
+    if (k === 'xcos:config') ctl.onConfigChange(); else if (k.startsWith('xcos:')) ctl.onStorageChange(k, v);
   });
-  m.listeners.push((k, v) => { if (k.startsWith('xcos:')) { if (k === 'xcos:config') ctl.onConfigChange(); else ctl.onStorageChange(k, v); } });
-  const h = () => ({ L: (zh, en) => (st.lang === 'en' ? en : zh), esc: (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'), fmtAgo: () => '刚刚', fmtCount: String, lang: st.lang, now: NOW });
-  const views = {
-    page: () => { const v = ctl.pageView(); return v && v.on ? OV.page(v, h()) : v ? OV.toggle(false, h()) : ''; },
-    cp: () => { const v = ctl.copilotView(ui.copilot); return v ? `${OV.copilotHead(v, h())}${OV.copilotFoot(v, ui.copilot, h())}` : ''; },
-    seq: () => { const v = ctl.sequelView(ui.copilot && ui.copilot.sequel); return v ? OV.sequelPart ? OV.sequelPart(v, h()) : '' : ''; },
-  };
-  const html = (w) => views[w || 'page']();
+  const html = (w) => draw(ctl, helpersFor(st), ui, w);
   const find = (act, x, w) => {
     const list = controls(html(w)).filter((b) => b.dataset.act === act && (!x || Object.entries(x).every(([k, v]) => (k === 'text' ? b.text.includes(v) : b.dataset[k] === v))));
     assert.ok(list.length, `画面上没有 ${act} ${JSON.stringify(x || {})}`);
@@ -130,10 +141,78 @@ function page(m, o) {
   return { ctl, ui, log, st, html, find, click, type, has: (act, w) => controls(html(w)).some((b) => b.dataset.act === act), text: (w) => decode(html(w).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')), ready: async () => { const s = ctl.session(); if (s) await s.ready; await tick(); } };
 }
 
-async function openStory(p) {
-  await p.click('opp-toggle');
+const accountOf = (c) => { const a = Object.assign(S.emptyAccount(c.handle || ME), { posts: clone(c.posts || [OWN_POST, OWN_REPLY]) }); if (c.radar !== false) S.mergeRadarData(a, clone(c.radar || STORY), NOW); return a; };
+
+/** X 标签页：侧边栏的小入口、写稿面板、续篇面板 */
+function xTab(m, o) {
+  const c = o || {};
+  const t = tabOf(m, c, X_SENDER, ({ ui, log, st }) => {
+    st.acct = accountOf(c);
+    const creator = Object.assign({
+      blockedHandles: () => c.blocked || [], handledPosts: () => c.handled || null, viewSamples: () => [], factsFor: (id) => (c.seen || []).find((x) => x.id === id) || null, knownReplies: (id) => (c.replies || {})[id] || [],
+      gateFor: () => c.gate || { action: '', hardBlock: false, handled: '' }, targetFor: (id) => (c.noTarget ? null : { id }),
+    }, c.creator || {});
+    return {
+      place: 'x', creator: (name, ...a) => { log.calls.push([name]); return creator[name] ? creator[name](...a) : undefined; },
+      collected: async (handle) => (await m.send({ type: 'xcos:opp-inbox', handle, items: [] })).ids, sendInbox: (handle, items) => m.send({ type: 'xcos:opp-inbox', handle, items }),
+      saveDraft: (cp) => log.saved.push(t.ctl.adoptedView(cp)), syncOn: () => true, waitTarget: async (id) => creator.targetFor(id),
+      openDraft: (d) => { log.drafts.push(d); ui.copilot = { open: true, mode: d.mode, source: d.source, templateId: d.templateId || 'contrarian', topic: d.freeTopic || '', idea: '', drafts: [], draftIdx: 0, text: '', draftCache: {}, research: d.research }; return true; },
+      openSequel: (p) => { log.sequels.push(p); return ''; },
+    };
+  }, (ctl, h, ui) => {
+    const v = ctl.copilotView(ui.copilot);
+    const sv = ui.copilot && ui.copilot.mode === 'sequel' ? ctl.sequelView(ui.copilot.sequel) : null;
+    return `${v ? OV.copilotHead(v, h) + OV.copilotFoot(v, ui.copilot, h) : ''}${sv ? OV.sequelLink(sv, h) + OV.sequelReview(sv, h) : ''}${ctl.session() ? OV.workbenchButton(h) + STORY.map((x) => OV.rowButton(ctl.rowState(x.id), x.id, h)).join('') + OV.benchmarkButton('park_a', h) : ''}`;
+  });
+  m.tabs.onMessage.set(X_TAB, async (msg) => (msg.type === 'xcos:opp-ask' ? t.ctl.answer(msg.handle, msg.ids) : { ok: t.ctl.enabled() }));
+  /** 与 main.js 的 takeFromWorkbench 相同的次序：来取 → 打开面板 → 回报结果 */
+  t.take = async (tabId) => {
+    const from = Object.assign({}, X_SENDER, { tab: { id: tabId || X_TAB } });
+    const r = await m.send({ type: 'xcos:opp-take', handle: t.st.handle }, from);
+    if (!r.ok) return r.code;
+    const why = await t.ctl.receive(r.kind, r.payload);
+    await m.send(Object.assign({ type: 'xcos:opp-take', handle: t.st.handle }, why ? { failed: why } : { done: true }), from);
+    return why;
+  };
+  return t;
+}
+
+/** 工作台标签页 */
+function deskTab(m, o) {
+  const c = o || {};
+  return tabOf(m, c, DESK_SENDER, ({ log, st }) => {
+    st.acct = accountOf(c);
+    const creator = { blockedHandles: () => c.blocked || [], handledPosts: () => c.handled || null, gateFor: () => c.deskGate || { action: '', hardBlock: false, handled: '' } };
+    return {
+      place: 'workbench', creator: (name, ...a) => { log.calls.push([name]); return creator[name] ? creator[name](...a) : undefined; },
+      loadInbox: async (handle) => clone(m.mem[O.inboxKey(handle)]) || null, sendDraft: (x) => m.send(Object.assign({ type: 'xcos:opp-handoff' }, x), DESK_SENDER),
+      askPages: async (handle, ids) => WB.mergeAnswers(await Promise.all(m.tabs.list.filter((t) => t.url.startsWith('https://x.com/')).map((t) => m.tabs.api.sendMessage(t.id, { type: 'xcos:opp-ask', handle, ids }).catch(() => [])))),
+      aiStatus: async () => ({ ready: true, reason: '', channel: '测试模型' }), aiChat: async (req) => { log.ai.push(req); return typeof c.reply === 'function' ? c.reply(req) : { ok: false, error: '没有模型' }; }, aiAbort: (id) => { log.calls.push(['abort', id]); },
+    };
+  }, (ctl, h) => { const v = ctl.pageView(); if (!v) return ''; const b = OV.board(v, h); return b.top + b.side + b.main + b.toast; });
+}
+
+/**
+ * 同一台电脑上的工作台与 X 页面。研究在 desk 里做，写稿在 x 里做；w 为 'cp' 时看 X 页面的画面。
+ * 点「用这个角度写」之后，后台打开的标签页由 x 充当。
+ */
+function page(m, o) {
+  const c = o || {};
+  const x = xTab(m, c);
+  const desk = deskTab(m, c);
+  const on = (w) => (w === 'cp' ? x : desk);
+  return {
+    x, desk, ctl: desk.ctl, cp: x.ctl, ui: x.ui, log: x.log, ai: desk.log.ai, copied: desk.log.copied, st: desk.st,
+    html: (w) => on(w).html(), find: (a, d, w) => on(w).find(a, d), type: (f, v, w) => on(w).type(f, v), has: (a, w) => on(w).has(a), text: (w) => on(w).text(),
+    click: async (a, d, w) => { const r = await on(w).click(a, d); if (a === 'opp-write' && r) await x.take(m.tabs.opened[m.tabs.opened.length - 1].id); return r; },
+    ready: async () => { await x.ready(); await desk.ready(); },
+  };
+}
+
+const rowsOf = (l) => [...l.bm, ...l.mine, ...l.live, ...l.history];
+async function openStory(p, n) {
   await p.ready();
-  await p.click('opp-open', { v: p.ctl.pageView().list.live.find((x) => x.ev.memberIds.includes(ID(1001))).ev.representativeId });
+  await p.click('opp-open', { v: rowsOf(p.ctl.pageView().list).find((x) => x.ev.memberIds.includes(ID(n || 1001))).ev.representativeId });
 }
 
 /* ---------- 一次完整的离线流程 ---------- */
@@ -141,7 +220,7 @@ async function openStory(p) {
 test('T18 没有网络、没有模型：从研究到写稿、续篇、错题本都走得完', async () => {
   const m = machine();
   const p = page(m);
-  assert.match(p.html(), /选题机会/);
+  assert.match(p.html('cp'), /data-act="opp-workbench"/);
   await openStory(p);
 
   // ① 同一事件：公告、转载、实测、修订在一起，海防的同名园区不在
@@ -150,6 +229,7 @@ test('T18 没有网络、没有模型：从研究到写稿、续篇、错题本�
   assert.match(p.text(), /转述/);
 
   // ② 读者问题：粘贴评论，末班车只答了一半
+  await p.click('opp-sec', { v: 'questions' });
   p.type('w:paste', '@reader_a：夜班下班以后还有班车吗？\n@reader_b：夜班下班之后有没有班车？\n@reader_c：厉害👍\n@reader_d：租金包含管理费吗？');
   await p.click('opp-read-paste');
   const { gaps, analysis } = p.ctl.pageView().detail;
@@ -189,32 +269,37 @@ test('T18 没有网络、没有模型：从研究到写稿、续篇、错题本�
   await p.click('opp-sec', { v: 'own' });
   await p.click('opp-own-pick', { v: OWN_POST.id });
   assert.equal(p.ctl.pageView().detail.ownPost.id, OWN_POST.id);
-  p.ui.copilot = { open: true, mode: 'sequel', sequel: { handle: ME, view: 'write', parentId: OWN_POST.id, parentText: OWN_POST.text, value: '', valueNote: '', material: '' } };
-  let v = p.ctl.sequelView(p.ui.copilot.sequel);
-  assert.equal(v.directions.length, 0, '没有新材料不建议再发一条');
-  p.ctl.onInput({ dataset: { oppField: 's:feedback' }, value: '@reader_a：漏了打车费\n@reader_b：能不能补一个案例' });
-  v = p.ctl.sequelView(p.ui.copilot.sequel);
+  await p.click('opp-seq-pick', { v: OWN_POST.id });
+  assert.equal(p.ctl.pageView().sequel.directions.length, 0, '没有新材料不建议再发一条');
+  p.type('s:feedback', '@reader_a：漏了打车费\n@reader_b：能不能补一个案例');
+  const v = p.ctl.pageView().sequel;
   assert.ok(v.checklist.length >= 2);
   assert.equal(v.directions.length, 2);
-  await p.ctl.onAction('opp-seq-use', { v: v.checklist[0].id });
-  assert.ok(['case', 'qa', 'fix', 'data'].includes(p.ui.copilot.sequel.value));
+  await p.click('opp-seq-use', { v: v.checklist[0].id });
+  p.type('s:records', '12-22 又走了一趟，打车 55 元');
+  await p.click('opp-seq-material');
+  await p.click('opp-seq-send');
+  assert.equal(await p.x.take(m.tabs.opened[m.tabs.opened.length - 1].id), '');
+  assert.equal(p.log.sequels[0].parentId, OWN_POST.id);
+  assert.ok(['case', 'qa', 'fix', 'data'].includes(p.log.sequels[0].value));
+  assert.match(p.log.sequels[0].material, /打车 55 元/);
 
   // ⑥ 错题本：确认后才生效，只提示一次
   p.ui.copilot = null;
-  await p.click('opp-rules');
+  await p.click('opp-view', { v: 'rules' });
   await p.click('opp-rule-new');
   p.type('r:text', '出现月租金时注明管理费是否另计');
   p.type('r:trigger', '月租+美元');
   p.type('r:exception', '管理费');
   await p.click('opp-rule-save');
   p.ui.copilot = { open: true, mode: 'post', source: { id: '1', text: '' }, templateId: 'contrarian', topic: '', idea: '', drafts: ['月租 350 美元', '月租 350 美元，已含管理费'], draftIdx: 0, draftCache: {} };
-  assert.equal(p.ctl.copilotView(p.ui.copilot).hits.length, 1);
+  assert.equal(p.cp.copilotView(p.ui.copilot).hits.length, 1);
   p.ui.copilot.draftIdx = 1;
-  assert.equal(p.ctl.copilotView(p.ui.copilot).hits.length, 0);
+  assert.equal(p.cp.copilotView(p.ui.copilot).hits.length, 0);
 
   assert.equal(m.fxCalls.length, 0);
-  assert.equal(p.log.ai.length, 0);
-  assert.ok(!p.log.calls.some(([name]) => /decide|feedback|vote|choose|handle[A-Z]/.test(name)), '研究不写反馈、不标成已处理');
+  assert.equal(p.ai.length, 0);
+  assert.ok(!p.log.calls.concat(p.desk.log.calls).some(([name]) => /decide|feedback|vote|choose|handle[A-Z]/.test(name)), '研究不写反馈、不标成已处理');
 });
 
 /* ---------- 关闭与默认状态 ---------- */
@@ -224,32 +309,34 @@ test('T01 默认关闭：没有入口、不建会话、写稿的提示词与缓�
   const p = page(m);
   assert.equal(p.ctl.session(), null);
   assert.equal(p.ctl.pageView(), null);
+  assert.equal(p.cp.session(), null);
   const cp = { open: true, mode: 'post', source: { id: '1' }, drafts: ['x'], draftIdx: 0 };
-  assert.equal(p.ctl.promptBlock(cp), '');
-  assert.deepEqual(p.ctl.keyParts(cp), {});
-  assert.equal(p.ctl.adoptedView(cp), cp);
-  assert.equal(p.ctl.copilotView(cp), null);
-  assert.equal(p.ctl.fillProblem(cp, 'x'), '');
+  assert.equal(p.cp.promptBlock(cp), '');
+  assert.deepEqual(p.cp.keyParts(cp), {});
+  assert.equal(p.cp.adoptedView(cp), cp);
+  assert.equal(p.cp.copilotView(cp), null);
+  assert.equal(p.cp.fillProblem(cp, 'x'), '');
+  assert.deepEqual(p.cp.answer(ME, [ID(1001)]), [], '关着时不回答工作台');
   assert.equal(p.ui.opp, undefined);
 
   const before = globalThis.XP;
   try {
     for (const tab of ['radar', 'benchmarks', 'me']) {
-      const draw = () => { const model = V.buildModel(p.st.acct, Object.assign({}, S.DEFAULT_SETTINGS, { panelTab: tab }), NOW); return V.render(model, { collapsed: false }); };
+      const draw = () => { const model = V.buildModel(p.x.st.acct, Object.assign({}, S.DEFAULT_SETTINGS, { panelTab: tab }), NOW); return V.render(model, { collapsed: false }); };
       globalThis.XP = undefined;
       const plain = draw();
-      globalThis.XP = { opportunityView: OV, opportunityUi: { get: () => p.ctl } };
+      globalThis.XP = { opportunityView: OV, opportunityUi: { get: () => p.cp } };
       assert.equal(draw(), plain, tab);
       if (tab !== 'radar') continue;
       m.data['xcos:config'].opportunity.enabled = true;
       const on = draw();
-      assert.match(on, /data-act="opp-toggle"/);
+      assert.match(on, /data-act="opp-workbench"/);
       const order = (html) => [...html.matchAll(/data-act="copilot-open"[^>]*data-v="(\d+)"/g)].map((x) => x[1]);
       assert.deepEqual(order(on), order(plain), '打开后原榜的候选与次序也不变');
       m.data['xcos:config'].opportunity.enabled = false;
     }
   } finally { globalThis.XP = before; }
-  assert.equal(m.fxCalls.length + p.log.ai.length, 0);
+  assert.equal(m.fxCalls.length + p.ai.length, 0);
 });
 
 test('回滚：打开着时关闭功能，入口撤下、任务取消、面板收起；已保存的研究与规则还在，重新打开照旧', async () => {
@@ -262,7 +349,7 @@ test('回滚：打开着时关闭功能，入口撤下、任务取消、面板�
   await p.click('opp-ai-open');
   const run = p.click('opp-ai-run');
   await tick();
-  assert.equal(p.log.ai.length, 1);
+  assert.equal(p.ai.length, 1);
   const saved = clone(m.data[EV_KEY]);
   const cfg = m.config();
   cfg.opportunity = { enabled: false, fx: false, ai: false, own: [] };
@@ -271,7 +358,7 @@ test('回滚：打开着时关闭功能，入口撤下、任务取消、面板�
   assert.equal(p.ctl.pageView(), null);
   assert.equal(p.html(), '');
   assert.equal(p.ui.copilot.open, false);
-  assert.ok(p.log.calls.some(([n]) => n === 'abort' || n === 'researchAbort'));
+  assert.ok(p.desk.log.calls.some(([n]) => n === 'abort'));
   answer({ ok: true, text: '{}' });
   assert.equal(await run, false, '迟到的结果不采用');
   assert.deepEqual(m.data[EV_KEY], saved);
@@ -286,7 +373,7 @@ test('打开、排序、展开、返回、切账号都不联网、不调用模�
   const m = machine({ flags: { fx: true, ai: true } });
   const p = page(m);
   await openStory(p);
-  for (const v of ['claims', 'gain', 'ai', 'own']) await p.click('opp-sec', { v });
+  for (const v of ['claims', 'gain', 'own', 'ai']) await p.click('opp-sec', { v });
   await p.click('opp-ai-open');
   assert.match(p.text(), /将发送：来源 \d+\/\d+ 段、评论 0 条/);
   await p.click('opp-back');
@@ -294,20 +381,22 @@ test('打开、排序、展开、返回、切账号都不联网、不调用模�
   p.st.handle = 'second_me';
   p.ctl.onHandle('second_me');
   p.st.handle = ME;
-  assert.equal(p.ctl.pageView().on, false, '切走再回来：重新开始');
-  assert.deepEqual([m.fxCalls.length, p.log.ai.length], [0, 0]);
+  assert.equal(p.ctl.session().anchor, '', '切走再回来：重新开始');
+  assert.deepEqual([m.fxCalls.length, p.ai.length], [0, 0]);
 
   await openStory(p);
+  await p.click('opp-sec', { v: 'questions' });
   await p.click('opp-fx', { k: 'conversation' });
   await tick();
   assert.equal(m.fxCalls.length, 1);
   assert.match(m.fxCalls[0].url, /^https:\/\/api\.fxtwitter\.com\/2\/conversation\/\d+$/);
   assert.ok(p.ctl.pageView().detail.analysis.comments.some((c) => /夜班下班/.test(c.text)));
   assert.ok(!JSON.stringify(p.ctl.pageView().detail.analysis.comments).includes('OWNREPLY'), '本人的回复不进第三方材料');
+  await p.click('opp-sec', { v: 'sources' });
   await p.click('opp-event-save');
   const stored = JSON.stringify(m.data);
   assert.ok(!stored.includes('RAWNET') && !stored.includes('OWNREPLY') && !stored.includes('reader_a'));
-  assert.equal(p.log.ai.length, 0);
+  assert.equal(p.ai.length, 0);
 });
 
 test('Fx 开关没开：画面上没有联网按钮；硬发消息也被后台拒绝', async () => {
@@ -346,22 +435,23 @@ test('T08 四种体裁：回复要有原帖、引用保留原作者、长文带�
     assert.equal(d.source.authorHandle, 'park_a');
     assert.ok(d.source.url.endsWith(d.source.id));
     if (f === 'reply' || f === 'quote') assert.equal(d.target.id, d.source.id, '目标就是这条原帖');
+    assert.equal(m.tabs.opened[m.tabs.opened.length - 1].url, d.source.url, '打开的就是这条原帖');
     if (f === 'article') {
       assert.match(d.research.outline, /^# 末班车与房租/);
       p.ui.copilot.drafts = ['正文'];
-      assert.match(p.ctl.fillProblem(p.ui.copilot, '正文'), /长文提纲请复制或导出/);
+      assert.match(p.cp.fillProblem(p.ui.copilot, '正文'), /长文提纲请复制或导出/);
     }
-    keys.push(JSON.stringify(p.ctl.keyParts(p.ui.copilot)));
+    keys.push(JSON.stringify(p.cp.keyParts(p.ui.copilot)));
   }
   assert.equal(new Set(keys).size, 4);
   assert.ok(keys.every((k) => !/末班车|park_a|my_account/.test(k)), '键里只有哈希，没有文字');
-  assert.equal(p.log.ai.length + m.fxCalls.length, 0);
+  assert.equal(p.ai.length + m.fxCalls.length, 0);
 
   const q = page(machine(), { noTarget: true });
   await openStory(q);
   await withAngle(q, 'reply');
   q.ui.copilot.drafts = ['可以坐车'];
-  assert.match(q.ctl.fillProblem(q.ui.copilot, '可以坐车'), /找不到要回复的原帖/);
+  assert.match(q.cp.fillProblem(q.ui.copilot, '可以坐车'), /找不到要回复的原帖/);
 });
 
 test('T08 材料：默认只勾角度，勾选的才进提示词；改一项材料或规则，缓存键跟着变；粗鄙流不带材料', async () => {
@@ -369,14 +459,14 @@ test('T08 材料：默认只勾角度，勾选的才进提示词；改一项材�
   await openStory(p);
   await withAngle(p, 'post');
   const { copilot } = p.ui;
-  const first = p.ctl.promptBlock(copilot);
+  const first = p.cp.promptBlock(copilot);
   assert.match(first, /末班车与房租 post/);
   assert.ok(!first.includes('实地去了安和工业园'), '没勾选的来源不发送');
-  const k1 = p.ctl.keyParts(copilot).researchRev;
+  const k1 = p.cp.keyParts(copilot).researchRev;
   const item = controls(p.html('cp')).filter((b) => b.dataset.act === 'opp-cp-item').find((b) => /实地去了/.test(b.text));
-  await p.ctl.onAction('opp-cp-item', item.dataset);
-  assert.match(p.ctl.promptBlock(copilot), /实地去了安和工业园/);
-  assert.notEqual(p.ctl.keyParts(copilot).researchRev, k1);
+  await p.cp.onAction('opp-cp-item', item.dataset);
+  assert.match(p.cp.promptBlock(copilot), /实地去了安和工业园/);
+  assert.notEqual(p.cp.keyParts(copilot).researchRev, k1);
   copilot.templateId = 'coarse_satire';
   assert.match(p.text('cp'), /粗鄙流不带研究材料/);
 });
@@ -389,57 +479,61 @@ test('T06 / T07 没核对的数字：换写法丢了标记会补回；删掉依�
   await withAngle(p, 'post');
   const { copilot } = p.ui;
   const claim = p.ctl.pageView().detail.claims[0].claim;
-  copilot.drafts = p.ctl.guardDrafts(copilot, [`这个园区投资额 ${claim.value}，先看末班车`]);
+  copilot.drafts = p.cp.guardDrafts(copilot, [`这个园区投资额 ${claim.value}，先看末班车`]);
   assert.match(copilot.drafts[0], /【待核实】/);
-  assert.match(p.ctl.fillProblem(copilot, copilot.drafts[0]), /还没核实|待核实/);
-  assert.match(p.ctl.fillProblem(copilot, copilot.drafts[0].replace(/【待核实】/g, '')), /还没核实/, '手动删掉标记也不放行');
-  assert.equal(p.ctl.fillProblem(copilot, '先看末班车，再看房租'), '');
+  assert.match(p.cp.fillProblem(copilot, copilot.drafts[0]), /还没核实|待核实/);
+  assert.match(p.cp.fillProblem(copilot, copilot.drafts[0].replace(/【待核实】/g, '')), /还没核实/, '手动删掉标记也不放行');
+  assert.equal(p.cp.fillProblem(copilot, '先看末班车，再看房租'), '');
 
+  await p.click('opp-sec', { v: 'claims' });
   await p.click('opp-ev-open');
   p.type('w:evText', `公告写明一期投资额 ${claim.value}`);
   p.type('w:evUrl', NOTICE);
   await p.click('opp-ev-add');
   await p.click('opp-claim-ok');
-  assert.equal(p.ctl.fillProblem(copilot, `投资额 ${claim.value}`), '');
+  assert.equal(p.cp.fillProblem(copilot, `投资额 ${claim.value}`), '');
   await p.click('opp-ev-del');
   assert.notEqual(p.ctl.pageView().detail.claims[0].state, 'confirmed');
-  assert.match(p.ctl.fillProblem(copilot, `投资额 ${claim.value}`), /还没核实/);
+  assert.match(p.cp.fillProblem(copilot, `投资额 ${claim.value}`), /还没核实/);
 });
 
-test('T09 行动限制：已跳过、硬拦截、先核实的帖子从选题机会进来也绕不过去；看研究不会改动这些记录', async () => {
+test('T09 行动限制：已跳过、硬拦截、先核实的帖子从工作台进来也绕不过去；看研究不会改动这些记录', async () => {
   for (const [gate, opens] of [[{ action: 'PRIORITY_REPLY', hardBlock: true }, false], [{ action: 'SKIP' }, false], [{ action: 'PRIORITY_REPLY', handled: 'SKIP' }, false], [{ action: 'VERIFY_FIRST' }, true]]) {
-    const p = page(machine(), { gate });
+    const m = machine();
+    const p = page(m, { gate, seen: STORY });
     await openStory(p);
     if (!opens) {
       await p.click('opp-sec', { v: 'gain' });
       p.type('w:angleTitle', '末班车与房租');
       await p.click('opp-angle-add');
       const b = p.find('opp-write');
-      assert.equal(b.disabled, true, '按钮停用');
+      assert.equal(b.disabled, true, '按钮停用：X 页面说不行，工作台就不行');
       await p.ctl.onAction('opp-write', b.dataset);
       assert.equal(p.log.drafts.length, 0, `${JSON.stringify(gate)}：绕过按钮也不行`);
       assert.match(p.text(), /不能从这里写稿/);
+      assert.equal(m.tabs.opened.length, 0);
     } else {
       await withAngle(p, 'reply');
       assert.equal(p.log.drafts.length, 1);
       p.ui.copilot.drafts = ['可以坐车'];
-      assert.match(p.ctl.fillProblem(p.ui.copilot, '可以坐车'), /核对后再填入/);
+      assert.match(p.cp.fillProblem(p.ui.copilot, '可以坐车'), /核对后再填入/);
     }
-    assert.ok(p.log.calls.every(([n]) => ['blockedHandles', 'handledPosts', 'viewSamples', 'factsFor', 'gateFor', 'targetFor'].includes(n)), '只读');
+    assert.ok(p.log.calls.every(([n]) => ['blockedHandles', 'handledPosts', 'viewSamples', 'factsFor', 'gateFor', 'targetFor', 'knownReplies'].includes(n)), '只读');
   }
 });
 
 test('T09 手动转交：编号对不上、材料变过都不收；收下的主张一律是待核实', async () => {
   const p = page(machine({ flags: { ai: true } }));
   await openStory(p);
+  await p.click('opp-sec', { v: 'questions' });
   p.type('w:paste', '@reader_a：夜班下班以后还有班车吗？');
   await p.click('opp-read-paste');
   await p.click('opp-sec', { v: 'ai' });
   await p.click('opp-ai-open');
   await p.click('opp-ai-copy');
   const { requestId } = p.ctl.pageView().detail.w.ai;
-  assert.ok(p.log.copied[0].includes(requestId));
-  for (const s of ['park_a', 'reader_a', ME, 'https://']) assert.ok(!p.log.copied[0].includes(s), s);
+  assert.ok(p.copied[0].includes(requestId));
+  for (const s of ['park_a', 'reader_a', ME, 'https://']) assert.ok(!p.copied[0].includes(s), s);
   const body = (id) => `\`\`\`json\n${JSON.stringify({ requestId: id, topic: '班车', sourceGroups: [], gaps: [{ id: 'G1', question: '夜班后有班车吗？', commentRefs: ['C1'], answerState: 'partial', answerRefs: ['S1'], missing: '下班时间' }], claims: [{ id: 'K1', statement: '一期投资额 2 亿元', supportRefs: ['S1'], conflictRefs: [], checkNext: '核对版本' }], angles: [{ title: '先看末班车', infoGain: '对照下班时间与末班车', format: 'post', gapRefs: ['G1'], claimRefs: ['K1'], sourceRefs: ['S1'], nextStep: '补时间' }] })}\n\`\`\``;
   p.type('a:reply', body('other-id'));
   await p.click('opp-ai-submit');
@@ -449,7 +543,7 @@ test('T09 手动转交：编号对不上、材料变过都不收；收下的主�
   assert.ok(p.ctl.pageView().detail.w.ai.result, p.ctl.pageView().detail.w.ai.error);
   await p.click('opp-ai-take', { k: 'angle' });
   assert.deepEqual(p.ctl.pageView().detail.claims.map((c) => c.state), ['pending']);
-  assert.equal(p.log.ai.length, 0, '手动转交不调用模型');
+  assert.equal(p.ai.length, 0, '手动转交不调用模型');
 });
 
 /* ---------- 续篇 ---------- */
@@ -459,42 +553,47 @@ test('T10 只有本人已同步的帖子能当续篇原帖；别人的、没同�
   const p = page(m);
   await openStory(p);
   await p.click('opp-sec', { v: 'own' });
-  assert.ok(!controls(p.html()).some((b) => b.dataset.act === 'seq-open'), '第三方帖子没有续写按钮');
+  assert.ok(!p.has('opp-seq-pick'), '第三方帖子没有续写按钮');
   for (const ref of [`https://x.com/park_a/status/${ID(1001)}`, `https://x.com/${ME}/status/${ID(9999)}`]) {
     p.type('w:ownRef', ref);
     await p.click('opp-own-find');
     assert.equal(p.ctl.pageView().detail.ownPost, null, ref);
   }
+  await p.click('opp-sec', { v: 'sources' });
   await p.click('opp-event-save');
   const saved = Object.values(m.data[EV_KEY].events)[0];
   const r = await m.send({ type: 'xcos:opp-op', handle: ME, store: 'events', op: { type: 'patch', opId: 'forged', id: saved.id, baseRev: saved.rev, epoch: m.data[EV_KEY].epoch, patch: { ownPostId: ID(1001) } } });
   assert.equal(Object.values(m.data[EV_KEY].events)[0].ownPostId || '', '', JSON.stringify(r.code));
+  await p.click('opp-sec', { v: 'own' });
   p.type('w:ownRef', `https://x.com/${ME}/status/${OWN_REPLY.id}`);
   await p.click('opp-own-find');
   assert.equal(p.ctl.pageView().detail.ownPost.id, OWN_REPLY.id, '没有浏览量的普通回复也可以手选');
-  assert.ok(controls(p.html()).some((b) => b.dataset.act === 'seq-open' && b.dataset.id === OWN_REPLY.id));
+  await p.click('opp-seq-pick', { v: OWN_REPLY.id });
+  assert.equal(p.ctl.session().seq.parentId, OWN_REPLY.id);
+  assert.equal(await p.ctl.onAction('opp-seq-pick', { v: ID(1001) }), false, '别人的帖子不能拿来续写');
   assert.equal(m.fxCalls.length, 0, '本人的帖子不对外查询');
 });
 
 test('T10 订正窗口：两小时内可以复查、当天可以记订正，过后不再出现；没有可靠读数时不给倍数', async () => {
   let at = NOW;
   const p = page(machine(), { clock: () => at });
-  await p.click('opp-toggle');
   await p.ready();
-  const sq = { handle: ME, view: 'write', parentId: OWN_POST.id, parentText: OWN_POST.text, value: '', valueNote: '' };
-  p.ui.copilot = { open: true, mode: 'sequel', sequel: sq };
-  assert.deepEqual(p.ctl.sequelView(sq).window, { recheck: true, revise: true });
-  await p.ctl.onAction('opp-seq-v2', {});
+  await p.click('opp-view', { v: 'sequel' });
+  await p.click('opp-seq-pick', { v: OWN_POST.id });
+  const win = () => p.ctl.pageView().sequel.window;
+  const sq = p.ctl.session().seq;
+  assert.deepEqual(win(), { recheck: true, revise: true });
+  await p.click('opp-seq-v2');
   assert.equal(sq.value, '', '没写清原说法不记');
-  p.ctl.onInput({ dataset: { oppField: 's:before' }, value: '便宜 40 美元' });
-  p.ctl.onInput({ dataset: { oppField: 's:after' }, value: '便宜 30 美元' });
-  await p.ctl.onAction('opp-seq-v2', {});
+  p.type('s:before', '便宜 40 美元');
+  p.type('s:after', '便宜 30 美元');
+  await p.click('opp-seq-v2');
   assert.equal(sq.value, 'fix');
   assert.match(sq.valueNote, /便宜 40 美元.*便宜 30 美元/);
   at = NOW + 4 * H;
-  assert.deepEqual(p.ctl.sequelView(sq).window, { recheck: false, revise: true });
+  assert.deepEqual(win(), { recheck: false, revise: true });
   at = NOW + 40 * H;
-  assert.deepEqual(p.ctl.sequelView(sq).window, { recheck: false, revise: false });
+  assert.deepEqual(win(), { recheck: false, revise: false });
   assert.doesNotMatch(read('src/content/opportunity-view.js'), /anomaly|五倍/);
 });
 
@@ -503,9 +602,8 @@ test('T10 订正窗口：两小时内可以复查、当天可以记订正，过�
 test('T12 规则：换语言、换账号、停用、本次忽略、删除都立即失效，撤销删除才回来；不产生选帖反馈', async () => {
   const m = machine();
   const p = page(m);
-  await p.click('opp-toggle');
   await p.ready();
-  await p.click('opp-rules');
+  await p.click('opp-view', { v: 'rules' });
   await p.click('opp-rule-new');
   p.type('r:text', '写到 350 时注明管理费是否另计');
   p.type('r:trigger', '350');
@@ -513,17 +611,17 @@ test('T12 规则：换语言、换账号、停用、本次忽略、删除都立�
   await p.click('opp-rule-save');
   const cp = { open: true, mode: 'post', source: { id: '1', text: '' }, templateId: 'contrarian', topic: '', idea: '', drafts: ['月租 350 美元'], draftIdx: 0, draftCache: {} };
   p.ui.copilot = cp;
-  const hits = () => p.ctl.copilotView(cp).hits.length;
+  const hits = () => p.cp.copilotView(cp).hits.length;
   assert.equal(hits(), 1);
-  assert.equal(p.ctl.promptBlock(cp), '', '没选中就不进提示词');
+  assert.equal(p.cp.promptBlock(cp), '', '没选中就不进提示词');
   await p.click('opp-cp-rule-use', null, 'cp');
-  assert.match(p.ctl.promptBlock(cp), /管理费是否另计/);
-  assert.ok(p.ctl.keyParts(cp).rulesRev);
+  assert.match(p.cp.promptBlock(cp), /管理费是否另计/);
+  assert.ok(p.cp.keyParts(cp).rulesRev);
   cp.drafts = ['The monthly rent is 350 dollars, ten minutes from the gate.'];
   assert.equal(hits(), 0, '英文稿不提示');
   cp.drafts = ['月租 350 美元'];
   await p.click('opp-rule-toggle', { k: '0' });
-  assert.deepEqual([hits(), p.ctl.promptBlock(cp), Object.keys(p.ctl.keyParts(cp)).length], [0, '', 0], '停用后，已经选中的也不再带');
+  assert.deepEqual([hits(), p.cp.promptBlock(cp), Object.keys(p.cp.keyParts(cp)).length], [0, '', 0], '停用后，已经选中的也不再带');
   await p.click('opp-rule-toggle', { k: '1' });
   await p.click('opp-cp-rule-skip', null, 'cp');
   assert.equal(hits(), 0, '本次忽略');
@@ -536,20 +634,19 @@ test('T12 规则：换语言、换账号、停用、本次忽略、删除都立�
   assert.equal(Object.keys(m.data[RULES_KEY].rules).length, 0);
   await p.click('opp-rule-undo');
   assert.equal(hits(), 1);
-  p.st.handle = 'praying_me';
-  p.ctl.onHandle('praying_me');
+  p.x.st.handle = 'praying_me';
+  p.cp.onHandle('praying_me');
   p.ui.copilot = Object.assign({}, cp, { open: true });
   await p.ready();
-  assert.equal(p.ctl.copilotView(p.ui.copilot).hits.length, 0, '别的账号不继承');
+  assert.equal(p.cp.copilotView(p.ui.copilot).hits.length, 0, '别的账号不继承');
   assert.deepEqual(Object.keys(m.data).filter((k) => /learn|vote|xcos:data/.test(k)), []);
 });
 
 test('T12 近似与矛盾的规则：先问再合并；改稿只记差异的那一句，点了才存成例子', async () => {
   const m = machine();
   const p = page(m);
-  await p.click('opp-toggle');
   await p.ready();
-  await p.click('opp-rules');
+  await p.click('opp-view', { v: 'rules' });
   const add = async (text, trigger) => { await p.click('opp-rule-new'); p.type('r:text', text); p.type('r:trigger', trigger); await p.click('opp-rule-save'); };
   await add('出现月租金时注明管理费是否另计', '月租+美元');
   await add('写到月租金时注明管理费是否另计', '月租+美元');
@@ -570,50 +667,49 @@ test('T12 近似与矛盾的规则：先问再合并；改稿只记差异的那�
   assert.ok(!stored.includes('整稿的其他内容') && !stored.includes('reader_a'));
 });
 
-test('续篇回看页：记一条规则，保存后有提示；英文界面里续写方向没有漏翻的句子', async () => {
+test('续篇面板（X）：只留一个去处和「记一条改稿规则」；英文界面里续写方向没有漏翻的句子', async () => {
   const m = machine();
   const p = page(m);
-  await p.click('opp-toggle');
   await p.ready();
   const sq = { handle: ME, view: 'review', parentId: OWN_POST.id, parentText: OWN_POST.text };
   p.ui.copilot = { open: true, mode: 'sequel', sequel: sq };
-  const draw = (name) => OV[name](p.ctl.sequelView(sq), { L: (zh, en) => (p.st.lang === 'en' ? en : zh), esc: String, fmtAgo: () => '', fmtCount: String, lang: p.st.lang, now: NOW });
-  assert.ok(!draw('sequelReview').includes('已保存规则'));
-  await p.ctl.onAction('opp-seq-rule', {});
-  for (const [f, v] of [['r:text', '续篇先交代上一条漏了什么'], ['r:trigger', '续篇']]) p.ctl.onInput({ dataset: { oppField: f }, value: v });
-  await p.ctl.onAction('opp-rule-save', {});
-  assert.match(draw('sequelReview'), /已保存规则/);
-  assert.match(draw('sequelReview'), /data-act="opp-seq-rule"/);
+  assert.ok(!p.html('cp').includes('已保存规则'));
+  await p.click('opp-seq-rule', null, 'cp');
+  p.type('r:text', '续篇先交代上一条漏了什么', 'cp');
+  p.type('r:trigger', '续篇', 'cp');
+  await p.click('opp-rule-save', null, 'cp');
+  assert.match(p.html('cp'), /已保存规则/);
+  assert.match(p.html('cp'), /data-act="opp-seq-rule"/);
   assert.equal(Object.keys(m.data[RULES_KEY].rules).length, 1);
+  await p.click('opp-seq-open', null, 'cp');
+  assert.deepEqual(O.parseRoute(m.tabs.list.find((t) => t.id === DESK_TAB).url.split('#')[1]), { handle: ME, view: 'sequel', post: OWN_POST.id });
 
-  await p.ctl.onAction('opp-seq-toggle', {});
   p.st.lang = 'en';
-  p.ctl.onInput({ dataset: { oppField: 's:feedback' }, value: '@r1: what does it cost per month?\n@r2: could you add a real example?' });
-  const v = p.ctl.sequelView(sq);
-  assert.deepEqual(v.directions.map((d) => d.id), ['answer', 'form']);
-  assert.doesNotMatch(draw('sequelWrite').replace(/「[^」]*」|"[^"]*"/g, ''), /按|补一个|你经历过的|回答/);
+  await p.ctl.onRoute({ view: 'sequel', post: OWN_POST.id });
+  p.type('s:feedback', '@r1: what does it cost per month?\n@r2: could you add a real example?');
+  assert.deepEqual(p.ctl.pageView().sequel.directions.map((d) => d.id), ['answer', 'form']);
+  const main = [OWN_POST.text, OWN_REPLY.text, '刚刚'].reduce((x, own) => x.split(own).join(''), OV.board(p.ctl.pageView(), helpersFor(p.st)).main);
+  assert.doesNotMatch(main, /[\u4e00-\u9fff]/, '除了自己帖子的原文，没有中文');
 });
 
 /* ---------- 并发、切换、清除、配额 ---------- */
 
 test('T16 两个标签页：先后保存都留下；另一页清除之后，这一页的材料一起丢掉，写不回去', async () => {
   const m = machine();
-  const a = page(m, { tab: 'a' });
-  const b = page(m, { tab: 'b' });
+  const a = deskTab(m, { tab: 'a' });
+  const b = deskTab(m, { tab: 'b' });
   await openStory(a);
-  await b.click('opp-toggle');
   await b.ready();
-  await b.click('opp-rules');
-  const viet = a.ctl.pageView().detail.ev.id;
+  await b.click('opp-view', { v: 'rules' });
   await Promise.all([a.click('opp-event-save'), (async () => { await b.click('opp-rule-new'); b.type('r:text', '写清楚范围'); b.type('r:trigger', '投资额'); await b.click('opp-rule-save'); })()]);
   assert.equal(Object.keys(m.data[EV_KEY].events).length, 1);
   assert.equal(Object.keys(m.data[RULES_KEY].rules).length, 1);
-  await b.click('opp-back');
-  await b.click('opp-open', { v: b.ctl.pageView().list.live.concat(b.ctl.pageView().list.history).find((x) => x.ev.memberIds.includes(ID(1006))).ev.representativeId });
+  await b.click('opp-view', { v: 'ideas' });
+  await openStory(b, 1006);
   await b.click('opp-event-save');
   assert.equal(Object.keys(m.data[EV_KEY].events).length, 2, '后保存的不覆盖先保存的');
-  assert.ok(viet);
 
+  await a.click('opp-sec', { v: 'questions' });
   a.type('w:paste', '@reader_a：夜班下班以后还有班车吗？');
   await a.click('opp-read-paste');
   await XS.createStore(m.area).clear({ scope: 'research' });
@@ -628,6 +724,7 @@ test('T16 请求途中切账号、撤权、清除：结果不写回，也不串�
     const m = machine({ flags: { fx: true } });
     const p = page(m);
     await openStory(p);
+    await p.click('opp-sec', { v: 'questions' });
     const go = m.holdNet();
     const run = p.click('opp-fx', { k: 'conversation' });
     await tick(); await tick();
@@ -666,6 +763,7 @@ test('T17 草稿：没点采用不存；采用后只有那一稿，材料、评�
   const m = machine();
   const p = page(m);
   await openStory(p);
+  await p.click('opp-sec', { v: 'questions' });
   p.type('w:paste', `@reader_a：夜班下班以后还有班车吗？${MARK}`);
   await p.click('opp-read-paste');
   await p.click('opp-sec', { v: 'gain' });
@@ -673,7 +771,7 @@ test('T17 草稿：没点采用不存；采用后只有那一稿，材料、评�
   await withAngle(p, 'post');
   const { copilot } = p.ui;
   Object.assign(copilot, { drafts: [`候选一 ${MARK}`, '采用的正文'], angles: [`角度 ${MARK}`], reason: MARK, idea: MARK, draftIdx: 0, text: `候选一 ${MARK}`, draftCache: { k: { drafts: [MARK] } }, generatedTemplateId: 'contrarian' });
-  assert.equal(p.ctl.adoptedView(copilot), null, '没有采用就没有可存的草稿');
+  assert.equal(p.cp.adoptedView(copilot), null, '没有采用就没有可存的草稿');
   copilot.draftIdx = 1;
   await p.click('opp-cp-adopt', null, 'cp');
   const kept = p.log.saved[0];
@@ -683,8 +781,9 @@ test('T17 草稿：没点采用不存；采用后只有那一稿，材料、评�
   const entry = XDS.buildEntry(Object.assign({}, kept, { draftCache: { cur: { drafts: kept.drafts } } }), 'cur', { id: 'd1', now: NOW });
   assert.ok(!JSON.stringify(entry || {}).includes(MARK));
 
+  await p.click('opp-sec', { v: 'sources' });
   await p.click('opp-event-save');
-  await p.click('opp-rules');
+  await p.click('opp-view', { v: 'rules' });
   await p.click('opp-rule-new');
   p.type('r:text', `私有规则 ${MARK}`);
   p.type('r:trigger', '月租');
@@ -700,7 +799,6 @@ test('T17 草稿：没点采用不存；采用后只有那一稿，材料、评�
 test('只从外部接口得来的原文不随草稿保存；用户在页面上读过的照旧', async () => {
   const m = machine();
   const p = page(m, { radar: [] });
-  await p.click('opp-toggle');
   await p.ready();
   await p.click('opp-import-open');
   p.type('o:import', JSON.stringify({ code: 200, status: { type: 'status', id: ID(4001), url: `https://x.com/park_a/status/${ID(4001)}`, text: '外部正文 EXTERNAL，一期投资额 2 亿元', author: { id: '77', screen_name: 'park_a', name: 'A' }, created_timestamp: (NOW - H) / 1000 } }));
@@ -714,6 +812,231 @@ test('只从外部接口得来的原文不随草稿保存；用户在页面上�
   assert.equal(m.fxCalls.length, 0);
 });
 
+/* ---------- 工作台 ⇄ X 页面 ---------- */
+
+const REPLIES = { [ID(1001)]: [
+  { id: ID(5001), author: 'reader_a', text: '夜班下班以后还有班车吗？', parentId: ID(1001), isAuthor: false, createdAt: NOW - H },
+  { id: ID(5002), author: 'reader_b', text: '租金包含管理费吗？', parentId: ID(1001), isAuthor: false, createdAt: NOW - H },
+] };
+const deskUrl = (m) => O.parseRoute(m.tabs.list.find((t) => t.id === DESK_TAB).url.split('#')[1]);
+
+test('「+ 研究」：点一下连同已读评论收进工作台，只在浏览器内存里；不联网、不调用模型、不写硬盘，也不动热点与决策记录', async () => {
+  const m = machine();
+  const before = JSON.stringify(m.data);
+  const p = page(m, { replies: REPLIES });
+  await p.ready();
+  assert.equal(p.ctl.pageView().list.mine.length, 0);
+  await p.click('opp-add', { v: ID(1001) }, 'cp');
+  assert.equal(JSON.stringify(m.data), before, '硬盘上什么都没变');
+  assert.deepEqual(m.tabs.focused, [], '不切走页面');
+  assert.match(p.find('opp-show', { v: ID(1001) }, 'cp').text, /已收进/);
+  assert.ok(controls(p.html('cp')).some((b) => b.dataset.act === 'opp-add' && b.dataset.v === ID(1004)), '别的行不受影响');
+  const mine = p.ctl.pageView().list.mine;
+  assert.equal(mine.length, 1);
+  assert.match(p.text(), /我收进来的 1/);
+  assert.equal(mine[0].questions.groups.length, 2, '列表上直接看得到问了几件事');
+
+  await p.click('opp-show', { v: ID(1001) }, 'cp');
+  assert.deepEqual(deskUrl(m), { handle: ME, post: ID(1001) });
+  assert.deepEqual(m.tabs.focused, [DESK_TAB], '工作台已经开着就切过去，不再开新的');
+  assert.equal(m.tabs.opened.length, 0);
+  await p.ctl.onRoute(deskUrl(m));
+  await p.click('opp-sec', { v: 'questions' });
+  assert.equal(p.ctl.pageView().detail.analysis.sample, 2, '收进来的评论打开就用上，不必再点一次');
+  assert.equal(m.fxCalls.length + p.ai.length, 0);
+  assert.ok(!p.log.calls.some(([n]) => /decide|feedback|vote|choose/.test(n)));
+
+  const late = deskTab(m, {});
+  await late.ready();
+  assert.equal(late.ctl.pageView().list.mine.length, 1, '之后才打开的工作台也收得到');
+  assert.equal(xTab(m, { handle: 'second_me' }).ctl.answer(ME, [ID(1001)]).length, 0, '别的账号的页面不回答');
+});
+
+test('评论打开就用上：列表与详情口径一致，自己写的不算读者；看的过程中新读到的接在后面，改过的类别不乱', async () => {
+  const mine = { id: ID(5009), author: ME, text: '我也想问，末班车是几点？', parentId: ID(1001), isAuthor: false, createdAt: NOW - H };
+  const replies = { [ID(1001)]: REPLIES[ID(1001)].concat(mine) };
+  const m = machine();
+  const p = page(m, { replies });
+  await p.ready();
+  await p.click('opp-add', { v: ID(1001) }, 'cp');
+  const row = p.ctl.pageView().list.mine[0].questions;
+  const all = p.ctl.pageView().list;
+  assert.equal(all.sources, new Set(all.mine.concat(all.live, all.history, all.bm).flatMap((x) => x.ev.memberIds)).size, '同一条帖子从几个地方读到只数一次');
+  assert.deepEqual([row.sample, row.askers], [2, 2]);
+  await p.ctl.onRoute({ handle: ME, post: ID(1001), section: 'questions' });
+  const seen = () => p.ctl.pageView().detail.analysis;
+  assert.deepEqual([seen().sample, seen().askers], [2, 2]);
+  assert.ok(!p.text().includes('末班车是几点'));
+  const first = seen().groups.map((g) => [g.refs.join(), g.question]);
+
+  replies[ID(1001)] = [{ id: ID(5003), author: 'reader_c', text: '停车位够不够？', parentId: ID(1001), isAuthor: false, createdAt: NOW }].concat(replies[ID(1001)]);
+  await p.ctl.refresh();
+  assert.equal(seen().sample, 3);
+  for (const [ref, q] of first) assert.equal(seen().groups.find((g) => g.refs.join() === ref).question, q, '原来的编号不变');
+  assert.equal(m.fxCalls.length + p.ai.length, 0);
+});
+
+test('评估面板带着角度过来：工作台里就有这个角度和说明；之后改过的不会被覆盖', async () => {
+  const m = machine();
+  const p = page(m, { seen: STORY });
+  await p.ready();
+  assert.equal(await p.cp.openFrom(STORY[0], { angle: { title: '夜班怎么回市区', infoGain: '对照末班车', format: 'reply' }, note: '我去站台看过' }), true);
+  await p.ctl.onRoute(deskUrl(m));
+  const d = () => p.ctl.pageView().detail;
+  assert.equal(p.ctl.session().tab, 'gain');
+  assert.equal(d().w.inc.added, '我去站台看过');
+  assert.ok(d().angles.some((a) => a.title === '夜班怎么回市区' && a.format === 'reply' && a.mine));
+  p.type('i:added', '改过的说明');
+  await p.click('opp-angle-del');
+  await p.ctl.onRoute(deskUrl(m));
+  assert.equal(d().w.inc.added, '改过的说明');
+  assert.ok(!d().angles.some((a) => a.title === '夜班怎么回市区'), '删掉的不会自己回来');
+});
+
+test('工作台没开着时新开一个标签页；地址里认不出的部分丢掉', async () => {
+  const m = machine({ noDesk: true });
+  const p = xTab(m, {});
+  await p.ready();
+  await p.click('opp-bm');
+  assert.equal(m.tabs.opened.length, 1);
+  assert.ok(m.tabs.opened[0].url.startsWith(`${DESK_URL}#`));
+  assert.deepEqual(O.parseRoute(m.tabs.opened[0].url.split('#')[1]), { handle: ME, bm: 'park_a' });
+  assert.deepEqual(O.parseRoute('#handle=a/../b&post=12x&view=evil&section=<b>&rule=old&bm=%00'), {});
+});
+
+test('交接：只有指定的标签页、同一个账号取得到；取走就删；别的页面与内容脚本拿不到，也不能伪造', async () => {
+  const m = machine();
+  const p = page(m, {});
+  await openStory(p);
+  await p.click('opp-sec', { v: 'gain' });
+  p.type('w:own', '我的材料 OWNMAT');
+  p.type('w:angleTitle', '先看末班车');
+  await p.click('opp-angle-add');
+  const a = p.ctl.pageView().detail.angles.find((x) => x.mine);
+  await p.desk.click('opp-write', { v: a.id });
+  const opened = m.tabs.opened[0];
+  assert.match(opened.url, /^https:\/\/x\.com\/park_a\/status\/\d+$/);
+  assert.ok(!opened.url.includes('OWNMAT') && !JSON.stringify(m.data).includes('OWNMAT'), '材料不进网址，也不写硬盘');
+  assert.equal(await p.x.take(X_TAB), 'none', '不是给这个标签页的');
+  assert.equal(p.log.drafts.length, 0);
+  assert.equal((await m.send({ type: 'xcos:opp-handoff', handle: ME, kind: 'draft', payload: {} })).code, 'untrusted_sender', 'X 页面不能放材料');
+  assert.equal((await m.send({ type: 'xcos:opp-forget' })).code, 'untrusted_sender');
+  for (const url of ['https://evil.example/', 'https://x.com.evil.example/']) assert.equal((await m.send({ type: 'xcos:opp-inbox', handle: ME, items: [] }, { id: 'ext-test', url })).code, 'untrusted_sender', url);
+  assert.equal(await p.x.take(opened.id), '');
+  assert.equal(p.log.drafts[0].research.angle.title, '先看末班车');
+  assert.equal(m.mem[O.HANDOFF_KEY], undefined);
+  assert.match(p.text(), /已在 X 上打开写稿面板/);
+  assert.equal(await p.x.take(opened.id), 'none', '不会再打开第二次');
+  assert.equal(p.ai.length, 0);
+});
+
+test('交接：原帖的页面已经开着就直接用它；X 上是别的账号、那条已不能参与时，回到工作台说明原因', async () => {
+  const go = async (o, make) => {
+    const m = machine();
+    const p = page(m, o);
+    await openStory(p);
+    if (make) make(m, p);
+    await p.click('opp-sec', { v: 'gain' });
+    p.type('w:angleFormat', 'reply');
+    p.type('w:angleTitle', '先看末班车');
+    await p.click('opp-angle-add');
+    await p.desk.click('opp-write', { v: p.ctl.pageView().detail.angles.find((x) => x.mine).id });
+    return { m, p };
+  };
+  const { m, p } = await go({}, (x, q) => { x.tabs.list[0].url = q.ctl.pageView().detail.ev.members.find((y) => y.source.id === q.ctl.session().anchor).source.url; });
+  assert.equal(m.tabs.opened.length, 0);
+  assert.ok(m.tabs.focused.includes(X_TAB));
+  assert.equal(await p.x.take(X_TAB), '');
+  assert.equal(p.log.drafts[0].mode, 'reply');
+
+  const w = await go({}, (_, q) => { q.x.st.handle = 'second_me'; });
+  assert.equal(await w.p.x.take(w.m.tabs.opened[0].id), 'wrong_account');
+  assert.match(w.p.text(), /X 上登录的是别的账号/);
+  assert.equal(w.m.tabs.focused.pop(), DESK_TAB, '切回工作台');
+  assert.equal(w.p.log.drafts.length, 0);
+  assert.ok(!JSON.stringify(w.m.mem).includes('先看末班车'), '材料已经丢掉');
+
+  let gate = { action: '' };
+  const b = await go({ creator: { gateFor: () => gate } });
+  gate = { action: '', handled: 'SKIP' };
+  assert.equal(await b.p.x.take(b.m.tabs.opened[0].id), 'blocked', '打开之前又点了跳过');
+  assert.match(b.p.text(), /已经不能参与/);
+  assert.equal(b.p.log.drafts.length, 0);
+});
+
+test('关闭功能、清除研究：内存里收着的和没取走的一起丢掉；关着时收不进、打不开', async () => {
+  const m = machine();
+  const p = page(m, { replies: REPLIES });
+  await p.ready();
+  await p.click('opp-add', { v: ID(1001) }, 'cp');
+  assert.ok(m.mem[O.inboxKey(ME)]);
+  assert.equal((await m.send({ type: 'xcos:opp-forget' }, DESK_SENDER)).ok, true);
+  assert.deepEqual(Object.keys(m.mem), []);
+  await m.area.set({ 'xcos:config': Object.assign(m.config(), { opportunity: { enabled: false, fx: false, ai: false, own: [] } }) });
+  assert.equal((await m.send({ type: 'xcos:opp-inbox', handle: ME, items: [{ source: O.sourceFrom(STORY[0], 'page'), replies: [] }] })).code, 'disabled');
+  assert.equal((await m.send({ type: 'xcos:opp-handoff', handle: ME, kind: 'draft', payload: {} }, DESK_SENDER)).code, 'disabled');
+  assert.deepEqual(Object.keys(m.mem), []);
+  assert.equal(p.html(), '');
+  assert.equal(p.html('cp'), '');
+});
+
+test('收件箱：同一条只留一份、评论合并；条数与总量有上限；认不出的不收', () => {
+  const src = (n) => O.sourceFrom(tw(n, 'park_a', `第 ${n} 条`, 1), 'page');
+  let box = O.mergeInbox(null, [{ source: src(1001), replies: [{ id: '1', author: 'a', text: 'x' }] }], NOW);
+  box = O.mergeInbox(box, [{ source: src(1001), replies: [{ id: '1', author: 'a', text: 'x' }, { id: '2', author: 'b', text: 'y' }] }], NOW + 1);
+  assert.equal(box.items.length, 1);
+  assert.equal(box.items[0].replies.length, 2);
+  for (const bad of [null, {}, { source: { id: 'abc' } }, { source: { id: '1', text: 'x' } }]) assert.equal(O.mergeInbox(null, [bad], NOW).items.length, 0);
+  let many = null;
+  for (let i = 0; i < 60; i += 1) many = O.mergeInbox(many, [{ source: src(3000 + i), replies: Array.from({ length: 200 }, (_, k) => ({ id: String(i * 1000 + k + 1), author: 'r', text: '长'.repeat(2000) })) }], NOW + i);
+  assert.ok(many.items.length <= O.INBOX.items);
+  assert.equal(many.items[0].source.id, ID(3059), '最近收的在前');
+  assert.ok(JSON.stringify(many).length <= O.INBOX.chars + 1000, String(JSON.stringify(many).length));
+});
+
+test('工作台自己算的行动限制与 X 页面同口径；两边不一致时取更严的', () => {
+  const source = O.sourceFrom(STORY[0], 'page');
+  const strategy = { id: 's', version: 1, blockedHandles: ['park_a'], coreTracks: [], extendedTracks: [], excludedDomains: [], contentLanguages: [], evaluation: {} };
+  const base = { id: source.id, source, data: null, strategy: null, handle: ME, engage: false, now: NOW };
+  assert.deepEqual(WB.localGate(base), { action: '', hardBlock: false, handled: '' });
+  assert.equal(WB.localGate(Object.assign({}, base, { strategy })).hardBlock, true, '黑名单作者');
+  assert.equal(WB.localGate(Object.assign({}, base, { data: { handled: { [source.id]: { choice: 'SKIP' } }, evaluations: {} } })).handled, 'SKIP');
+  const ok = { action: 'REPLY', hardBlock: false, handled: '' };
+  assert.equal(O.stricter(ok, { action: 'VERIFY_FIRST' }).action, 'VERIFY_FIRST');
+  assert.equal(O.stricter({ action: 'SKIP' }, ok).action, 'SKIP');
+  assert.equal(O.stricter(ok, null).action, 'REPLY');
+  const both = WB.mergeAnswers([[{ id: '1', source: null, replies: [{ id: '9', text: 'a' }], gate: { action: 'SKIP' } }], [{ id: '1', source, replies: [{ id: '9', text: 'a' }, { id: '8', text: 'b' }], gate: ok }]]);
+  assert.equal(both.length, 1);
+  assert.deepEqual([both[0].gate.action, both[0].replies.length, both[0].source.id], ['SKIP', 2, source.id]);
+});
+
+test('工作台的 AI：没配置、手动转交时不发送；能用时只发一次，不带账号信息', async () => {
+  const sent = [];
+  const ask = (st) => async (msg) => { sent.push(msg); return msg.type === 'xcos:ai-status' ? st : { ok: true, text: '{}', model: 'm' }; };
+  const req = { requestId: 'r1', system: 's', user: 'u' };
+  assert.equal((await WB.aiChat(ask({ ok: true, aiEnabled: false }), req)).code, 'not_ready');
+  assert.equal((await WB.aiChat(ask({ ok: true, aiEnabled: true, mode: 'manual' }), req)).code, 'manual_mode');
+  assert.equal(sent.filter((x) => x.type === 'xcos:ai-chat').length, 0);
+  const ready = { ok: true, aiEnabled: true, mode: 'api', configured: true, permissionGranted: true, hasKey: true, baseOrigin: 'https://api.example', model: 'm1' };
+  assert.equal(WB.aiState(ready).channel, 'https://api.example · m1');
+  assert.equal((await WB.aiChat(ask(ready), req)).ok, true);
+  assert.deepEqual(sent.filter((x) => x.type === 'xcos:ai-chat'), [{ type: 'xcos:ai-chat', requestId: 'r1', messages: [{ role: 'system', content: 's' }, { role: 'user', content: 'u' }], maxTokens: 2500 }]);
+});
+
+test('没保存的材料会提醒；换着看几条自己的帖子时，各自写了一半的都留着', async () => {
+  const p = page(machine(), {});
+  await p.ready();
+  assert.equal(p.ctl.unsaved(), false);
+  await p.click('opp-view', { v: 'sequel' });
+  await p.click('opp-seq-pick', { v: OWN_POST.id });
+  p.type('s:records', '写了一半');
+  await p.click('opp-seq-pick', { v: OWN_REPLY.id });
+  assert.equal(p.ctl.pageView().sequel.box.records, '');
+  await p.click('opp-seq-pick', { v: OWN_POST.id });
+  assert.equal(p.ctl.pageView().sequel.box.records, '写了一半');
+  assert.equal(p.ctl.unsaved(), true);
+});
+
 /* ---------- 接线 ---------- */
 
 test('接线：清单与检查脚本带上新文件且次序正确；画面上的每个动作都有处理；设置页的权限只在点开关时申请', () => {
@@ -723,16 +1046,27 @@ test('接线：清单与检查脚本带上新文件且次序正确；画面上�
     assert.ok(at(f) > 0, f);
     assert.ok(read('package.json').includes(f), f);
   }
+  assert.ok(!js.some((f) => f.includes('workbench')), '工作台不注入 X 页面');
+  const page0 = read('src/workbench/workbench.html');
+  const loaded = [...page0.matchAll(/<script src="\.\.\/([^"]+)"/g)].map((x) => `src/${x[1]}`);
+  for (const f of loaded) assert.ok(fs.existsSync(path.join(ROOT, f)), f);
+  const order = loaded.filter((f) => js.includes(f));
+  assert.deepEqual(order, js.filter((f) => order.includes(f)), '共用模块的加载次序与 X 页面相同');
+  assert.doesNotMatch(page0, /<script>|onclick=|https?:/, '没有内联脚本，也不加载外部资源');
+  assert.ok(read('package.json').includes('src/workbench/workbench.js'));
   assert.ok(at('src/core/prefilter.js') < at('src/core/xcos-opportunity.js') && at('src/core/text-match.js') < at('src/core/xcos-opportunity.js') && at('src/content/opportunity.js') < at('src/content/main.js'));
 
   const view = read('src/content/opportunity-view.js');
   const ctl = read('src/content/opportunity.js');
+  const desk = read('src/workbench/workbench.js');
+  assert.equal(desk.match(/xcos:ai-chat/g).length, 1, '工作台里调用 AI 的地方只有「分析这组选题」');
+  assert.doesNotMatch(desk, /fetch\(|XMLHttpRequest|setInterval/);
   const acts = new Set([...view.matchAll(/(?:btn|check|select|input)\('(opp-[a-z0-9-]+)'/g), ...view.matchAll(/(?:act|enter|do): '(opp-[a-z0-9-]+)'/g)].map((x) => x[1]));
   assert.ok(acts.size > 50, String(acts.size));
-  for (const a of acts) assert.ok(ctl.includes(`case '${a}'`), `${a} 没有处理`);
+  for (const a of acts) assert.ok(ctl.includes(`case '${a}'`) || ctl.includes(`act === '${a}'`), `${a} 没有处理`);
 
   const opt = read('src/options/options.js');
   assert.match(opt, /chrome\.permissions\.request\(\{ origins: \[FX_PERMISSION\] \}\)/);
   assert.equal(FX.PERMISSION, 'https://api.fxtwitter.com/*');
-  for (const f of ['src/content/opportunity.js', 'src/content/opportunity-view.js', 'src/background.js']) assert.doesNotMatch(read(f), /permissions\.request\(/, f);
+  for (const f of ['src/content/opportunity.js', 'src/content/opportunity-view.js', 'src/workbench/workbench.js', 'src/background.js']) assert.doesNotMatch(read(f), /permissions\.request\(/, f);
 });

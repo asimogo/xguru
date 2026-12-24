@@ -1064,7 +1064,7 @@
     });
   }
 
-  /* ---------- X Creator OS · 选题机会（docs/ARCHITECTURE.md §7.25）：研究记录按账号串行写入，公开资料只在后台请求 ---------- */
+  /* ---------- X Creator OS · 选题研究（docs/ARCHITECTURE.md §7.25）：研究记录按账号串行写入，公开资料只在后台请求 ---------- */
 
   function loadOpportunityModules() {
     if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
@@ -1110,6 +1110,138 @@
         }
       }
       return { ok: res.ok, code: res.code || '', changed: !!res.changed, state: res.state };
+    });
+  }
+
+  /* ---------- 选题工作台与 X 页面之间：收进来的帖子、交给写稿面板的材料只放浏览器内存（storage.session），关闭浏览器即清除 ---------- */
+
+  const WORKBENCH_PATH = 'src/workbench/workbench.html';
+  const HANDOFF_MS = 3 * 60000;
+  const X_PAGES = ['https://x.com/*', 'https://twitter.com/*'];
+  const tabsOf = (d) => d.tabs || (typeof chrome !== 'undefined' && chrome.tabs) || null;
+  const nowOf = (d) => (typeof d.now === 'function' ? d.now() : Date.now());
+
+  /** 收进选题：{ handle, items }；items 为空时只返回已经收了哪些 */
+  async function handleInbox(msg, d) {
+    const area = localAreaOf(d);
+    const mem = sessionAreaOf(d);
+    if (!Opp || !area || !mem) return { ok: false, code: 'unavailable' };
+    const key = Opp.inboxKey(msg.handle);
+    if (!key) return { ok: false, code: 'bad_handle' };
+    return growthQueued(key, async () => {
+      if (!Opp.flags(await readSafetyConfig(area)).on) return { ok: false, code: 'disabled' };
+      const cur = await readKey(mem, key);
+      const ids = (v) => ((v && v.items) || []).map((x) => x.source.id);
+      if (!Array.isArray(msg.items) || !msg.items.length) return { ok: true, ids: ids(cur) };
+      const next = Opp.mergeInbox(cur, msg.items, nowOf(d));
+      try { await mem.set({ [key]: next }); } catch (e) { return { ok: false, code: 'quota' }; }
+      return { ok: true, ids: ids(next) };
+    });
+  }
+
+  /** 丢掉内存里收着的材料：不指定账号时全部丢掉，连同还没被取走的交接 */
+  async function dropInbox(handle, d) {
+    const mem = sessionAreaOf(d || {});
+    if (!Opp || !mem) return;
+    const keys = handle ? [Opp.inboxKey(handle)].filter(Boolean) : Object.keys((await mem.get(null)) || {}).filter((k) => k.startsWith(Opp.INBOX_PREFIX));
+    for (const k of keys) await growthQueued(k, () => mem.remove(k));
+    await growthQueued(Opp.HANDOFF_KEY, async () => {
+      const rec = await readKey(mem, Opp.HANDOFF_KEY);
+      if (rec && (!handle || rec.handle === Opp.hk(handle))) await mem.remove(Opp.HANDOFF_KEY);
+    });
+  }
+
+  async function focusTab(tab, tabs) {
+    await tabs.update(tab.id, { active: true });
+    if (tab.windowId !== undefined && typeof chrome !== 'undefined' && chrome.windows && chrome.windows.update) await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  }
+
+  /** 新标签页开在来源页旁边 */
+  const besideOf = (sender) => (sender && sender.tab && Number.isInteger(sender.tab.index) ? { index: sender.tab.index + 1, openerTabId: sender.tab.id } : {});
+
+  /**
+   * 已经开着的那个工作台标签页。没有 tabs 权限时 tabs.query 看不到扩展自己的页面，所以从扩展的页面列表里找；
+   * 浏览器太旧、没有这个接口时返回 null，照样能新开一个。
+   */
+  async function workbenchTab(rt, base) {
+    if (typeof rt.getContexts !== 'function') return null;
+    const list = await Promise.resolve(rt.getContexts({ contextTypes: ['TAB'] })).catch(() => []);
+    const hit = (list || []).find((c) => c && c.tabId >= 0 && String(c.documentUrl || '').split('#')[0] === base);
+    return hit ? { id: hit.tabId, windowId: hit.windowId } : null;
+  }
+
+  /** 打开选题工作台：已经开着就切过去，只改地址里 # 后面的部分，页面不重新加载 */
+  async function openWorkbench(msg, sender, d) {
+    const tabs = tabsOf(d);
+    const rt = d.runtime || chrome.runtime;
+    if (!Opp || !tabs) return { ok: false, code: 'unavailable' };
+    const base = rt.getURL(WORKBENCH_PATH);
+    const url = `${base}#${Opp.routeHash(msg.to, nowOf(d).toString(36))}`;
+    const open = await workbenchTab(rt, base);
+    if (open) {
+      await tabs.update(open.id, { url });
+      await focusTab(open, tabs);
+    } else await tabs.create(Object.assign({ url, active: true }, besideOf(sender)));
+    return { ok: true };
+  }
+
+  /**
+   * 工作台 → X：先放好材料，再打开那条帖子的页面；已经开着这条帖子的页面就直接用它，不动用户其他的 X 页面。
+   * 这里不发帖、不填入；页面取走材料后只打开写稿面板。
+   */
+  async function handleHandoff(msg, sender, d) {
+    const area = localAreaOf(d);
+    const mem = sessionAreaOf(d);
+    const tabs = tabsOf(d);
+    if (!Opp || !area || !mem || !tabs) return { ok: false, code: 'unavailable' };
+    if (!Opp.storageKey(msg.handle)) return { ok: false, code: 'bad_handle' };
+    if (!Opp.flags(await readSafetyConfig(area)).on) return { ok: false, code: 'disabled' };
+    const p = msg.post && typeof msg.post === 'object' ? msg.post : {};
+    const id = /^\d{1,25}$/.test(String(p.id || '')) ? String(p.id) : '';
+    const author = /^[A-Za-z0-9_]{1,15}$/.test(String(p.author || '')) ? p.author : '';
+    const at = nowOf(d);
+    const rec = { id: `h${at.toString(36)}${Math.random().toString(36).slice(2, 8)}`, handle: Opp.hk(msg.handle), at, kind: msg.kind === 'sequel' ? 'sequel' : 'draft', payload: msg.payload, from: (sender && sender.tab && sender.tab.id) || 0, tabId: null };
+    const put = () => growthQueued(Opp.HANDOFF_KEY, () => mem.set({ [Opp.HANDOFF_KEY]: rec }));
+    try { await put(); } catch (e) { return { ok: false, code: 'quota' }; }
+    const same = new RegExp(`/status/${id}(?:[/?#]|$)`);
+    const hit = id ? (await Promise.resolve(tabs.query({ url: X_PAGES })).catch(() => [])).find((t) => same.test(String(t.url || ''))) : null;
+    if (hit) {
+      rec.tabId = hit.id;
+      await put();
+      const ready = await Promise.resolve(tabs.sendMessage(hit.id, { type: 'xcos:opp-ready' })).then((r) => Boolean(r && r.ok), () => false);
+      if (ready) { await focusTab(hit, tabs); return { ok: true, id: rec.id }; }
+    }
+    const tab = await tabs.create(Object.assign({ url: id ? `https://x.com/${author || 'i/web'}/status/${id}` : X_HOME_URL, active: true }, besideOf(sender)));
+    rec.tabId = tab.id;
+    await put();
+    return { ok: true, id: rec.id };
+  }
+
+  /** X 页面来取：只有指定的那个标签页、登录的是同一个账号才给；写稿面板打开后（done）删掉。打不开时告诉工作台原因，并切回去 */
+  async function handleTake(msg, sender, d) {
+    const mem = sessionAreaOf(d);
+    const area = localAreaOf(d);
+    const tabs = tabsOf(d);
+    const tabId = sender && sender.tab && sender.tab.id;
+    if (!Opp || !mem || !area || !tabId) return { ok: false, code: 'none' };
+    return growthQueued(Opp.HANDOFF_KEY, async () => {
+      const rec = await readKey(mem, Opp.HANDOFF_KEY);
+      if (!rec || (rec.tabId !== null && rec.tabId !== tabId)) return { ok: false, code: 'none' };
+      if (nowOf(d) - rec.at > HANDOFF_MS || !Opp.flags(await readSafetyConfig(area)).on) {
+        await mem.remove(Opp.HANDOFF_KEY);
+        return { ok: false, code: 'none' };
+      }
+      if (rec.tabId === null) return { ok: false, code: 'wait' };
+      const back = async (error) => {
+        await mem.set({ [Opp.HANDOFF_KEY]: { id: rec.id, handle: rec.handle, at: rec.at, tabId, from: rec.from, error } });
+        if (rec.from && tabs) await focusTab({ id: rec.from }, tabs).catch(() => {});
+        return { ok: false, code: error };
+      };
+      if (msg.failed) return back(/^[a-z_]{1,30}$/.test(String(msg.failed)) ? msg.failed : 'failed');
+      if (rec.error) return { ok: false, code: 'none' };
+      if (Opp.hk(msg.handle) !== rec.handle) return back('wrong_account');
+      if (msg.done) await mem.remove(Opp.HANDOFF_KEY);
+      return { ok: true, id: rec.id, kind: rec.kind, payload: msg.done ? null : rec.payload };
     });
   }
 
@@ -1206,8 +1338,10 @@
         if (area !== 'local') return;
         const cfg = changes['xcos:config'];
         const fxOf = (v) => JSON.stringify((v && v.enabled !== false && v.opportunity) || null);
-        if (cfg && fxOf(cfg.oldValue) !== fxOf(cfg.newValue)) return dropFx();
-        if (Object.entries(changes).some(([k, v]) => (k.startsWith('acct:') || k.startsWith(Opp.KEY_PREFIX)) && v.newValue === undefined)) dropFx();
+        const gone = Object.entries(changes).filter(([k, v]) => (k.startsWith('acct:') || k.startsWith(Opp.KEY_PREFIX)) && v.newValue === undefined).map(([k]) => k);
+        for (const k of gone) dropInbox(k.split(':').pop()).catch(() => {}); // 清除账号或研究时，内存里收着的一起丢掉
+        if (cfg && !Opp.flags(cfg.newValue).on) dropInbox().catch(() => {});
+        if (gone.length || (cfg && fxOf(cfg.oldValue) !== fxOf(cfg.newValue))) dropFx();
       });
     }
   }
@@ -1326,6 +1460,19 @@
         return false;
       }
       (msg.type === 'xcos:fx-read' ? handleFx(msg, d) : handleOppOp(msg, d)).then(sendResponse, () => sendResponse({ ok: false, code: 'error' }));
+      return true;
+    }
+    if (msg.type === 'xcos:opp-inbox' || msg.type === 'xcos:opp-open' || msg.type === 'xcos:opp-take' || msg.type === 'xcos:opp-handoff' || msg.type === 'xcos:opp-forget') {
+      const rt = d.runtime || (typeof chrome !== 'undefined' && chrome.runtime);
+      // 交接材料、清空收件箱只接受扩展自己的页面；X 页面只能收帖子、打开工作台、取走给它的那一份
+      const own = isExtensionPageSender(sender, rt);
+      const allowed = msg.type === 'xcos:opp-handoff' || msg.type === 'xcos:opp-forget' ? own : isTrustedXcosSender(sender, rt);
+      if (!allowed) {
+        sendResponse({ ok: false, code: 'untrusted_sender', error: '拒绝来自未知来源的请求' });
+        return false;
+      }
+      const jobs = { 'xcos:opp-inbox': () => handleInbox(msg, d), 'xcos:opp-open': () => openWorkbench(msg, sender, d), 'xcos:opp-take': () => handleTake(msg, sender, d), 'xcos:opp-handoff': () => handleHandoff(msg, sender, d), 'xcos:opp-forget': () => dropInbox('', d).then(() => ({ ok: true })) };
+      jobs[msg.type]().then(sendResponse, () => sendResponse({ ok: false, code: 'error' }));
       return true;
     }
     if (msg.type === 'xcos:sync-kick' || msg.type === 'xcos:sync') {

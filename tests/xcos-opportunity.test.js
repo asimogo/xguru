@@ -1,5 +1,5 @@
 'use strict';
-/* X Creator OS · 选题机会的本地研究逻辑（docs/ARCHITECTURE.md §7.25）。人物、园区、数字均为虚构。 */
+/* X Creator OS · 选题工作台的本地研究逻辑（docs/ARCHITECTURE.md §7.25）。人物、园区、数字均为虚构。 */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 

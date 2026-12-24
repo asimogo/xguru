@@ -461,7 +461,7 @@ test('接线：新模块在使用者之前加载；没有新增权限、请求�
   assert.match(read('package.json'), /node --check src\/core\/bait\.js/);
   assert.doesNotMatch(read('src/core/bait.js') + read('src/core/prefilter.js'), /fetch\(|XMLHttpRequest|setInterval|setTimeout|chrome\.|sendMessage|Math\.random/);
   const x = read('src/content/creator-os.js');
-  assert.equal(x.match(/xcos:ai-chat/g).length, 4, '调用 AI 的地方：评估、写稿、粗鄙流，以及选题机会里点「分析这组选题」');
+  assert.equal(x.match(/xcos:ai-chat/g).length, 3, '调用 AI 的地方：评估、写稿、粗鄙流（选题研究的在工作台页面里）');
   assert.equal(x.match(/\banalyze\(id, (?:false|true)\)/g).length, 2, '只有两个按钮会评估');
   assert.equal(DL.isHandled(DL.clearHandled({ handled: { 1: { choice: 'REPLY' } } }, '1'), '1'), null);
 });

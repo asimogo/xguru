@@ -58,11 +58,11 @@
         return acct && same(handle) && same(acct.handle) && PF.engageOn(acct) ? acct : null;
       },
       refreshPanel: () => renderSoon(),
-      /* 选题机会（opportunity.js）：评估面板里的入口；没打开时 on() 为 false，按钮不出现 */
+      /* 选题工作台（opportunity.js）：评估面板里的入口；没打开时 on() 为 false，按钮不出现 */
       research: {
         on: () => Boolean(oppCall('enabled')),
         open: (facts, o) => oppCall('openFrom', facts, o),
-        rule: (seed) => oppCall('ruleFrom', seed),
+        rule: () => oppCall('ruleFrom'),
       },
     },
   });
@@ -111,9 +111,10 @@
     }
   }
 
-  /* X Creator OS · 选题机会（opportunity.js，docs/ARCHITECTURE.md §7.25）：研究只在内存与后台的单独键里；
-     交给写稿面板的材料挂在 ui.copilot.research，不进素材、思路与草稿记录 */
+  /* X Creator OS · 选题工作台（opportunity.js，docs/ARCHITECTURE.md §7.25）：研究在单独的页面里做，这里只把帖子收过去、
+     接回写稿的材料。材料挂在 ui.copilot.research，不进素材、思路与草稿记录 */
   window.XP.opportunityHost = {
+    place: 'x',
     getHandle: () => handle,
     getAcct: () => acct,
     getUi: () => ui,
@@ -124,14 +125,53 @@
     saveDraft: (cp) => saveDraftNow(cp),
     syncOn: () => Boolean(ui.cloud),
     dayOf: (ms) => (TZ && typeof TZ.dayKey === 'function' ? TZ.dayKey(ms, currentTz()) : new Date(ms).toDateString()),
-    showPanel: async () => {
-      ui.collapsed = false;
-      ui.showSettings = false;
-      settings = await S.saveSettings({ collapsed: false, panelTab: 'radar' });
-      renderSoon();
-    },
     openDraft: (o) => openResearchDraft(o),
+    /* 从工作台打开的页面：原帖可能还没画出来，等它出现再打开面板；等不到就照旧打开，由「填入」说明原因 */
+    waitTarget: async (id) => { for (let i = 0; i < 40; i += 1) { const t = xcosCall('targetFor', id); if (t) return t; await new Promise((r) => setTimeout(r, 250)); } return null; },
+    openSequel: (p) => {
+      if (!sequelCall('open', p.parentId)) return 'failed';
+      const sq = ui.copilot && ui.copilot.sequel;
+      if (!sq || sq.parentId !== String(p.parentId)) return 'not_synced';
+      ui.copilot.fromWorkbench = true; // 帖子页上没有侧边栏，这个面板要自己显示
+      // touched：带了新材料时不再接回上次的旧草稿
+      if (p.value || p.valueNote || p.material) Object.assign(sq, { value: p.value || '', valueNote: p.valueNote || '', material: p.material || '', touched: true });
+      renderCopilotUi();
+      return '';
+    },
   };
+
+  /* 工作台交来的材料：后台只给指定的那个标签页。账号还没认出、资料还没读完时先等 */
+  let oppTaking = false;
+  async function takeFromWorkbench() {
+    if (oppTaking) return;
+    oppTaking = true;
+    const ask = (m) => chrome.runtime.sendMessage(Object.assign({ type: 'xcos:opp-take', handle }, m)).catch(() => null);
+    try {
+      for (let i = 0; i < 40; i += 1) {
+        const login = detectHandle();
+        // 刚打开的页面先用上次的账号，等认出登录的是谁再取；一直认不出就按现在的账号
+        const known = login ? login.toLowerCase() === String(handle || '').toLowerCase() : i > 16;
+        if (known && handle && acct && settings && oppCall('enabled')) {
+          const r = await ask({});
+          if (r && r.ok) {
+            const why = await oppCall('receive', r.kind, r.payload);
+            await ask(why === '' ? { done: true } : { failed: why || 'failed' });
+            return;
+          }
+          if (!r || r.code !== 'wait') return;
+        }
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    } finally { oppTaking = false; }
+  }
+  if (chrome.runtime && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+      if (!msg || !sender || sender.id !== chrome.runtime.id || (sender.tab && !String(sender.url || '').startsWith(chrome.runtime.getURL('')))) return false;
+      if (msg.type === 'xcos:opp-ready') { reply({ ok: Boolean(oppCall('enabled')) }); takeFromWorkbench(); }
+      else if (msg.type === 'xcos:opp-ask') reply(oppCall('answer', msg.handle, msg.ids) || []); // 只交已经在内存里的，不为此读取任何东西
+      return false;
+    });
+  }
 
   function oppCall(name, ...args) {
     const mod = window.XP && window.XP.opportunityUi;
@@ -149,7 +189,7 @@
     }
   }
 
-  /** 选题机会交过来的写稿：与普通入口用同一个面板，材料单独挂上。不补抓上下文，不接回旧草稿，也不自动开始 */
+  /** 选题工作台交过来的写稿：与普通入口用同一个面板，材料单独挂上。不补抓上下文，不接回旧草稿，也不自动开始 */
   function openResearchDraft(o) {
     if (!o || !o.research || !C) return false;
     if (o.source && o.source.id) {
@@ -182,10 +222,8 @@
     return k && Object.keys(k).length ? k : null;
   }
 
-  /** 重绘之后把键盘焦点放回同一个按钮；按钮没了依次找：撤销、返回列表、刚才打开的那张卡片、这一页的第一个按钮 */
+  /** 重绘之后把键盘焦点放回同一个按钮；按钮没了就放到写稿面板里研究材料的第一个按钮 */
   let oppFocus = '';
-  let oppListTop = 0;
-  let oppListKey = '';
   function keepOppFocus(scope) {
     const el = scope && scope.activeElement;
     const key = (el && el.dataset && el.dataset.oppKey) || oppFocus;
@@ -193,8 +231,7 @@
     if (!key) return () => {};
     return () => {
       if (scope.activeElement) return;
-      const at = (k) => (k ? [...scope.querySelectorAll('[data-opp-key]')].find((x) => x.dataset.oppKey === k) : null);
-      const next = at(key) || scope.querySelector('.opp-page [data-act="opp-undo"]') || scope.querySelector('.opp-page [data-act="opp-back"]') || at(oppListKey) || scope.querySelector('.opp-page [data-opp-key], .opp-cp [data-opp-key]');
+      const next = [...scope.querySelectorAll('[data-opp-key]')].find((x) => x.dataset.oppKey === key) || scope.querySelector('.opp-cp [data-opp-key]');
       if (next) next.focus({ preventScroll: true });
     };
   }
@@ -2214,7 +2251,7 @@
     }
     const owner = cp && (cp.savedHandle || handle);
     if (!owner || cp.draftClosed || !draftsOn()) return;
-    /* 选题机会交来的稿：没点「采用」之前不写入草稿（草稿可能同步到自己的服务器）；采用后也只写那一稿 */
+    /* 选题工作台交来的稿：没点「采用」之前不写入草稿（草稿可能同步到自己的服务器）；采用后也只写那一稿 */
     const body = cp.research ? oppCall('adoptedView', cp) || null : cp;
     if (!body) return;
     const now = Date.now();
@@ -3169,7 +3206,7 @@
     /* 「专业视角」开关：没有开关（上游引擎、未配置战略）时为 null，照旧 */
     const expView = copilotExpertise(cp);
     cp.generatedExpertise = expView ? expView.on : null;
-    /* 选题机会：勾选的材料与选中的改稿规则接在提示词里；都没有时提示词与原来相同 */
+    /* 选题工作台：勾选的材料与选中的改稿规则接在提示词里；都没有时提示词与原来相同 */
     cp.generatedOpp = oppKeyParts(cp);
     /* 面板「语言」一行：选了语言时以选定为准，默认跟随原推 */
     cp.generatedLangPick = copilotLangPick(cp);
@@ -3604,16 +3641,16 @@
     return P.isAllowedPanelRoute(location.pathname, handle);
   }
 
+  /** 不靠侧边栏、在帖子页上也显示的写稿面板：从时间线上点开的，或从选题工作台跳过来的 */
+  function copilotStandsAlone() {
+    const cp = ui.copilot;
+    return Boolean(cp && ((cp.source && cp.source.sourceType === 'timeline') || cp.fromWorkbench));
+  }
+
   function hidePanelUi(keepTimelineCopilot) {
     hideTip();
     hideSpotlight();
-    const keepPortal = Boolean(
-      keepTimelineCopilot &&
-      ui.copilot &&
-      ui.copilot.open &&
-      ui.copilot.source &&
-      ui.copilot.source.sourceType === 'timeline'
-    );
+    const keepPortal = Boolean(keepTimelineCopilot && ui.copilot && ui.copilot.open && copilotStandsAlone());
     if (keepPortal) renderCopilotPortal();
     else hideCopilotPortal();
     closeExposureModal();
@@ -4171,11 +4208,6 @@
     if (isFloatingHost()) applyPos();
     const newContent = wrap.querySelector('.content');
     if (newContent && keepTop) newContent.scrollTop = keepTop;
-    const oppSec = newContent && ui.opp && ui.opp.scrollTo && newContent.querySelector(`.opp-sec-h[data-v="${ui.opp.scrollTo}"]`);
-    if (oppSec) {
-      ui.opp.scrollTo = '';
-      newContent.scrollTop += oppSec.getBoundingClientRect().top - newContent.getBoundingClientRect().top;
-    }
     if (window.scrollY !== pageY) window.scrollTo(window.scrollX, pageY);
     refocus();
     if (ui.exposureModal) renderExposureModal(model);
@@ -4233,7 +4265,7 @@
     return true;
   }
 
-  /** 选题机会的输入框：改内存，不重绘；下拉框与回车会失去焦点，记下来重绘后放回去 */
+  /** 选题研究的输入框：改内存，不重绘；下拉框与回车会失去焦点，记下来重绘后放回去 */
   function onOppInput(t) {
     if (!t || !t.dataset || !(t.dataset.oppField || t.dataset.oppDo)) return false;
     if (t.dataset.oppDo) oppFocus = t.dataset.oppKey || '';
@@ -4553,14 +4585,13 @@
   }
 
   function renderCopilotPortal(model) {
-    const isTimeline = Boolean(ui.copilot && ui.copilot.source && ui.copilot.source.sourceType === 'timeline');
     const showCopilot = Boolean(
       ui.copilot &&
       ui.copilot.open &&
       !ui.showSettings &&
       !ui.onboardModal &&
       !ui.celebrateModal &&
-      ((isPanelAllowed() && !ui.collapsed) || isTimeline)
+      ((isPanelAllowed() && !ui.collapsed) || copilotStandsAlone())
     );
     const showRgPeek = Boolean(
       !showCopilot &&
@@ -5779,15 +5810,9 @@
       return;
     }
     if (act && act.startsWith('opp-')) {
-      // 选题机会：由 opportunity.js 处理并自行重绘；换页时从头显示，返回列表时回到原来的位置
+      // 选题工作台的入口与写稿面板里的材料：由 opportunity.js 处理并自行重绘
       ev.preventDefault();
-      const box = () => shadow && shadow.querySelector('.content');
-      const top = box() ? box().scrollTop : 0;
       await oppCall('onAction', act, Object.assign({}, b.dataset));
-      if (['opp-open', 'opp-toggle', 'opp-back', 'opp-rules'].includes(act) && box()) {
-        if (act === 'opp-open') { oppListTop = top; oppListKey = b.dataset.oppKey || ''; }
-        box().scrollTop = act === 'opp-back' ? oppListTop : 0;
-      }
       return;
     }
     if (act === 'collapse' || act === 'expand') {
@@ -7462,6 +7487,8 @@
     }
     renderSoon();
   });
+
+  takeFromWorkbench(); // 这个标签页可能就是从选题工作台打开的
 
   /* 时间相关文字（"N 分钟前"）每分钟刷新；每 30 秒检查一次自动同步 */
   setInterval(renderSoon, 60000);

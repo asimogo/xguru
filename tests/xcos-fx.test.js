@@ -1,5 +1,5 @@
 'use strict';
-/* X Creator OS · 选题机会：FxTwitter 公开资料适配器与出站边界（docs/ARCHITECTURE.md §7.25）。全部用替身 fetch，不访问网络。 */
+/* X Creator OS · 选题工作台：FxTwitter 公开资料适配器与出站边界（docs/ARCHITECTURE.md §7.25）。全部用替身 fetch，不访问网络。 */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

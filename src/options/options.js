@@ -1385,7 +1385,7 @@
 
   /* ---------- 数据与隐私 ---------- */
 
-  /* ---------- 选题机会（docs/ARCHITECTURE.md §7.25） ---------- */
+  /* ---------- 选题工作台（docs/ARCHITECTURE.md §7.25） ---------- */
 
   async function refreshFxGranted() {
     try {
@@ -1417,9 +1417,9 @@
     };
 
     async function onMain(checked) {
-      if (checked) return save({ enabled: true }, '已开启选题机会：到 X 页面的「热点」里打开');
+      if (checked) return save({ enabled: true }, '已开启选题工作台：点「打开选题工作台」，或在 X 页面的「热点」里打开');
       // 关掉总入口时，联网与 AI 两个开关一起关，下次要重新打开
-      await save({ enabled: false, fx: false, ai: false }, '已关闭选题机会');
+      await save({ enabled: false, fx: false, ai: false }, '已关闭选题工作台');
       return dropFxPermission().then(render);
     }
 
@@ -1455,20 +1455,22 @@
       const what = scope === 'rules' ? '所有账号的改稿规则' : '所有账号的选题研究（收集的帖子、评论、主张与证据、角度和手动整理）';
       if (!window.confirm(`清除${what}？\n\n只清这一项，其他数据不动。不可撤销。`)) return;
       const removed = await store.clear({ scope });
+      if (scope === 'research') await sendMessage({ type: 'xcos:opp-forget' }); // 只在浏览器内存里收着的也一起丢掉
       setStatus(removed.length ? `已清除 ${removed.length} 个账号的数据` : '没有可清除的数据');
     }
 
     const fxOn = Boolean(o.enabled && o.fx);
     return h('section', { class: 'card', id: 'opportunity' }, [
-      h('h2', { text: '选题机会' }),
-      h('p', { class: 'hint', text: '在「热点」里多一个「选题机会」视图：把说同一件事的帖子合在一起，整理读者还在问什么、哪些说法要先核实、你能多写什么，再交给原来的写稿面板。三个开关分开，默认全关；后两个不开也能用。' }),
-      row('在「热点」里显示「选题机会」', '只用已经读到的帖子、你点「加入研究」的帖子和你粘贴的内容，全部在本机处理。打开、滚动、排序和切换账号都不会联网，也不会调用 AI。关闭后入口消失，原来的热点榜与写稿不受影响。需要上面的总开关打开。',
+      h('h2', { text: '选题工作台' }),
+      h('p', { class: 'hint', text: '一个单独的页面：把说同一件事的帖子合在一起，整理读者还在问什么、哪些说法要先核实、你能多写什么，再回到 X 的写稿面板去写。三个开关分开，默认全关；后两个不开也能用。' }),
+      o.enabled && cfg.enabled !== false ? h('div', { class: 'btns' }, [h('button', { type: 'button', class: 'btn pri', text: '打开选题工作台', onclick: () => sendMessage({ type: 'xcos:opp-open', to: {} }) })]) : null,
+      row('打开选题工作台', '开启后，X 的「热点」里多一个「选题工作台」按钮，每条热点多一个「+ 研究」：点一下就把这条和已经读到的评论收进去，不打断刷帖。只用已经读到的帖子、你收进来的帖子和你粘贴的内容，全部在本机处理。打开、滚动、排序和切换账号都不会联网，也不会调用 AI。关闭后入口消失，原来的热点榜与写稿不受影响。需要上面的总开关打开。',
         toggle(o.enabled, onMain)),
-      row('用 FxTwitter 补充公开资料', '开启后，在「选题机会」里点「补充」时才查询：一条公开帖子、它的作者串、评论，或某位作者最近的帖子与长文。只查别人的公开内容，请求里不带你的账号、登录信息、Cookie、战略或草稿；自己的帖子不能查。',
+      row('用 FxTwitter 补充公开资料', '开启后，在选题工作台里点「补充」时才查询：一条公开帖子、它的作者串、评论，或某位作者最近的帖子与长文。只查别人的公开内容，请求里不带你的账号、登录信息、Cookie、战略或草稿；自己的帖子不能查。',
         toggle(fxOn, onFx, !o.enabled)),
       fxOn && !state.fxGranted ? h('div', { class: 'notice' }, ['浏览器里已经没有 api.fxtwitter.com 的授权，点「补充」不会发出请求。 ', h('button', { type: 'button', class: 'btn', text: '重新授权', onclick: () => onFx(true) })]) : null,
       h('div', { class: 'notice', text: 'FxTwitter 是第三方服务（api.fxtwitter.com），不是 X 官方。它仍然能看到你的 IP 地址、查询时间，以及你查了哪条帖子或哪位作者。关闭开关、收回授权、切换账号或清除数据时，正在进行和排队的查询会一起取消。' }),
-      row('用 AI 分析选题', '开启后，「选题机会」里出现「分析这组选题」。发送前会列出要发的内容、评论条数、用哪个模型和预计调用几次，点确认才发。不开也可以把内容复制到自己常用的 AI，再把结果贴回来。',
+      row('用 AI 分析选题', '开启后，选题工作台里出现「分析这组选题」。发送前会列出要发的内容、评论条数、用哪个模型和预计调用几次，点确认才发；也可以在那里复制提示词，自己去问常用的 AI，再把结果贴回来。',
         toggle(o.enabled && o.ai, (checked) => save({ ai: checked }, checked ? '已开启：只在你点击时分析' : '已关闭 AI 分析'), !o.enabled)),
       h('div', { class: 'grid' }, [
         field('自己的其他账号', own, { wide: true, hint: '填了之后，这些账号的帖子也不会被拿去查询。本插件已经知道的自有账号不用填。名单只留在本机，不进备份，也不同步。' }),
@@ -1478,7 +1480,7 @@
         h('button', { type: 'button', class: 'btn danger', text: '清除选题研究', onclick: () => onClearPart('research') }),
         h('button', { type: 'button', class: 'btn danger', text: '清除改稿规则', onclick: () => onClearPart('rules') }),
       ]),
-      h('p', { class: 'hint', text: '选题研究与改稿规则只存在本机，不进备份、账号包和云端同步。只有你在写稿面板点「采用这一稿」之后，那一稿的文字才按原来的草稿规则保存；已连接云端同步时会一起同步。' }),
+      h('p', { class: 'hint', text: '选题研究与改稿规则只存在本机，不进备份、账号包和云端同步。刚收进来、还没点保存的帖子与评论只在浏览器内存里，关闭浏览器就清除。只有你在写稿面板点「采用这一稿」之后，那一稿的文字才按原来的草稿规则保存；已连接云端同步时会一起同步。' }),
     ]);
   }
 
@@ -1756,6 +1758,7 @@
     }
     const hash = String(location.hash || '').replace(/^#/, '');
     if (SECTIONS.some((s) => s.id === hash)) state.section = hash;
+    else if (hash === 'opportunity') state.section = 'privacy'; // 选题工作台的卡片在这一栏
     state.config = await Safety.load();
     Safety.onChange((cfg) => { state.config = cfg; });
     watchChatgptState();
@@ -1767,6 +1770,7 @@
     await refreshFxGranted();
     state.setupHint = await detectSetupHint();
     render();
+    if (hash === 'opportunity') document.getElementById('opportunity').scrollIntoView();
   }
 
   boot().catch((e) => setStatus(`加载失败：${(e && e.message) || e}`, true));
