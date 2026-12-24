@@ -178,6 +178,12 @@
     return list.find((t) => t.id === id) || list[0];
   }
 
+  /** 选题工作台带来的稿怎么发（回复原帖、引用原帖、发新帖）：与写法分开，换写法不改它。其他入口为空，仍由写法与入口决定 */
+  const SEND_AS = Object.freeze(['reply', 'quote', 'post']);
+  function sendAsOf(cp) {
+    return cp && cp.mode === 'post' && SEND_AS.includes(cp.sendAs) ? cp.sendAs : '';
+  }
+
   /** 从用户自己的 acct.posts（近 90 天）提取风格样本与特征 */
   function extractDna(myPosts, now) {
     const ts = Number.isFinite(now) ? now : Date.now();
@@ -326,8 +332,8 @@
   }
 
   /**
-   * X Creator OS：每条正文后面另附一句 `ADD:`，填入后显示在编辑框旁的提醒里，由创作者自己敲（xcos-fill.js）。
-   * 与正文同一次请求写好，不另外调用 AI；能不能显示由 xcos-fill.js 的 usableAdd 再核对一遍。
+   * X Creator OS：每条正文后面另附一句 `ADD:` 与它该接在哪句后面 `AFTER:`；填入后光标停在那里，这句显示在编辑框旁的提醒里，由创作者自己敲（xcos-fill.js）。
+   * 与正文同一次请求写好，不另外调用 AI；能不能显示、位置对不对得上，由 xcos-fill.js 再核对一遍。
    */
   function buildAddLines(ctx) {
     const c = ctx || {};
@@ -336,23 +342,27 @@
       const what = isReply ? 'reply' : 'draft';
       const about = isReply ? 'the comment and its original post' : (c.isFreeWrite ? "the creator's topic" : 'the source post');
       return [
-        '[One optional line the creator may type by hand at the end of each ' + what + ']',
-        `1. Right after each code block add one line \`ADD: <one sentence>\`. Keep it out of the code block, and do not say it in the ${what} itself.`,
-        `2. It must follow on from how this ${what} ends and engage with something specific in ${about}: a judgement, a condition, a counter-example, or a question only someone who read it would ask. Never restate the ${what}.`,
-        `3. Same language and tone as the ${what}, short enough to type in a few seconds: 4-18 words, or 8-30 characters in Chinese or Japanese.`,
-        `4. Never present it as the creator's own experience, client or project. No numbers, names or cases that are not already in the material or the ${what}. No filler such as "What do you think?" or "Great point". No hashtags, links or @mentions.`,
-        '5. If there is nothing useful to add, leave the line out.',
+        '[One optional line the creator may type by hand into each ' + what + ']',
+        `1. Right after each code block add two lines: \`ADD: <one sentence>\` and \`AFTER: <the sentence in the ${what} it comes right after>\`. Keep both out of the code block, and do not say the ADD sentence in the ${what} itself.`,
+        `2. First find the spot where one more sentence helps most, such as right after a judgement, a distinction or an example. It does not have to be the end: if the ${what} already closes with a conclusion or a question, do not put anything after that. Do not split a list.`,
+        `3. Write the sentence for that spot. It must connect with the sentence before it and the one after it, so the ${what} reads smoothly with it and is still complete without it. It must engage with something specific in ${about}: a judgement, a condition, a counter-example, or a question only someone who read it would ask. Never restate the ${what}.`,
+        `4. AFTER is one full sentence copied word for word from this ${what}: no quotation marks, no ellipsis, not a line of hashtags or links.`,
+        `5. Same language and tone as the ${what}, short enough to type in a few seconds: 4-18 words, or 8-30 characters in Chinese or Japanese.`,
+        `6. Never present it as the creator's own experience, client or project. No numbers, names or cases that are not already in the material or the ${what}. No filler such as "What do you think?" or "Great point". No hashtags, links or @mentions.`,
+        '7. If there is nothing useful to add, leave both lines out.',
       ];
     }
     const what = isReply ? '回复' : '草稿';
     const about = isReply ? '要回复的评论与原帖' : (c.isFreeWrite ? '创作选题' : '参考原推');
     return [
-      `【每条${what}另附一句可以补上的话（创作者自己敲在正文末尾，用不用由 ta 决定）】`,
-      `1. 每条的代码块后面紧跟一行 \`ADD: <一句话>\`；不要写进代码块，正文里也不要先说出这句。`,
-      `2. 这句要接得上这条${what}的结尾，并且针对${about}里的具体内容：补一个判断、一个适用条件、一个反例，或者一个读过它才问得出的问题。不要把正文换个说法再说一遍。`,
-      `3. 与正文用同一种语言和口吻，短到几秒就能敲完：中文 8–30 字，其他语言 4–18 个词。`,
-      `4. 不要写成创作者的亲身经历、客户或项目；不要出现素材与正文里没有的数字、人名和案例；不要写「你怎么看」「学到了」这类空话；不加标签、链接和 @。`,
-      '5. 想不出有用的一句，就不写这一行。',
+      `【每条${what}另附一句可以补上的话（创作者自己敲进正文，用不用由 ta 决定）】`,
+      `1. 每条的代码块后面紧跟两行：\`ADD: <一句话>\` 和 \`AFTER: <正文里排在它前面的那句>\`；都不要写进代码块，正文里也不要先说出 ADD 这句。`,
+      '2. 先找正文里最值得补一句的位置，比如刚下了判断、刚摆出区别、刚举完例子的地方。不必在末尾：正文结尾已经收住，或者是提问、总结，就不要接在它后面。不要插进清单的两项之间。',
+      `3. 再为这个位置写这句：和前一句、后一句都接得上，加进去整条读着通顺，不加也完整。要针对${about}里的具体内容：补一个判断、一个适用条件、一个反例，或者一个读过它才问得出的问题。不要把正文换个说法再说一遍。`,
+      `4. AFTER 是这条${what}里完整的一句，逐字照抄：不加引号，不用省略号，不选只有标签或链接的那一行。`,
+      `5. 与正文用同一种语言和口吻，短到几秒就能敲完：中文 8–30 字，其他语言 4–18 个词。`,
+      `6. 不要写成创作者的亲身经历、客户或项目；不要出现素材与正文里没有的数字、人名和案例；不要写「你怎么看」「学到了」这类空话；不加标签、链接和 @。`,
+      '7. 想不出有用的一句，这两行都不写。',
     ];
   }
 
@@ -716,16 +726,20 @@
   }
 
   const ADD_RE = /^[ \t>*#-]*ADD\s*[:：][ \t*]*(.+)$/;
+  const AFTER_RE = /^[ \t>*#-]*AFTER\s*[:：][ \t*]*(.+)$/;
+  const isNoteLine = (line) => ADD_RE.test(line) || AFTER_RE.test(line);
   const ANGLE_LINE_RE = /^(?:[-*#>\s]*)(?:ANGLE|角度|方向)\s*[:：]/i;
 
-  /** 两个代码块之间的文字：方向标签之前的 `ADD:` 属于上一条，之后的属于下一条（模型有时写在代码块前面） */
+  /** 两个代码块之间的文字：方向标签之前的 `ADD:` 与 `AFTER:` 属于上一条，之后的属于下一条（模型有时写在代码块前面） */
   function splitAdds(between) {
-    const out = { prev: '', next: '' };
+    const out = { prev: { add: '', after: '' }, next: { add: '', after: '' } };
     let side = 'prev';
     for (const line of String(between || '').split('\n')) {
       if (ANGLE_LINE_RE.test(line)) side = 'next';
-      const m = line.match(ADD_RE);
-      if (m && !out[side]) out[side] = m[1].trim().slice(0, 300);
+      for (const [key, re] of [['add', ADD_RE], ['after', AFTER_RE]]) {
+        const m = line.match(re);
+        if (m && !out[side][key]) out[side][key] = m[1].trim().slice(0, 300);
+      }
     }
     return out;
   }
@@ -744,7 +758,8 @@
    * 解析流式或完整 AI 返回，提取 WHY 理由、方向标签与草稿列表。
    * X Creator OS 推荐（提示词带 FIT / PICK 时）另返回 fits（每条的适用说明）、pick（推荐的下标，没有为 -1）与 pickReason；
    * PICK 的序号按模型输出的第几条换算成去重、过滤后的下标，对不上就不推荐。
-   * opts.adds 为真时（提示词要了 ADD）另返回 adds：每条可以补上的一句，没有为空；不传时解析与返回都和原来相同。
+   * opts.adds 为真时（提示词要了 ADD）另返回 adds：每条可以补上的一句，没有为空；写了 AFTER 时还有 afters：各自该接在哪句后面。
+   * 不传时解析与返回都和原来相同。
    */
   function parseDraftResponse(rawText, opts) {
     const wantAdds = Boolean(opts && opts.adds);
@@ -759,23 +774,29 @@
     const angles = [];
     const fits = [];
     const nos = [];
-    const adds = [];
+    const notes = []; // 每条的 { add, after }
     const seen = new Set();
     let no = 0;
     let last = -1; // 上一个代码块留下的那条的下标；被去重或过滤掉时为 -1，它的 ADD 也不要
-    const setAdd = (i, val) => { if (wantAdds && i >= 0 && val && !adds[i]) adds[i] = val; };
+    const setAdd = (i, note) => {
+      if (!wantAdds || i < 0 || !note) return;
+      const cur = notes[i] || { add: '', after: '' };
+      notes[i] = { add: cur.add || note.add, after: cur.after || note.after };
+    };
     const pushDraft = (val, angle, fit) => {
       no += 1;
       last = -1;
       let clean = String(val || '').replace(/^\s*WHY[:：].*\n?/i, '').trim();
-      let inner = '';
+      let inner = null;
       if (wantAdds) {
-        // 误写进正文最后一行的 ADD：拿出来，不能跟着正文填进去
-        const cut = clean.lastIndexOf('\n');
-        const m = cut > 0 ? clean.slice(cut + 1).match(ADD_RE) : null;
-        if (m) {
-          inner = m[1].trim().slice(0, 300);
-          clean = clean.slice(0, cut).trim();
+        // 误写进正文最后的 ADD（与 AFTER）：拿出来，不能跟着正文填进去
+        const rows = clean.split('\n');
+        let n = rows.length;
+        while (n > 1 && (!rows[n - 1].trim() || isNoteLine(rows[n - 1]))) n -= 1;
+        const note = splitAdds(rows.slice(n).join('\n')).prev;
+        if (note.add) {
+          inner = note;
+          clean = rows.slice(0, n).join('\n').trim();
         }
       }
       if (clean.length < 8 || clean.length > MAX_DRAFT_LEN || seen.has(clean)) return;
@@ -796,7 +817,7 @@
       const near = splitAdds(prefix);
       if (lastEnd) setAdd(last, near.prev);
       pushDraft(m[1], extractAngleLabel(prefix), extractFitNote(prefix));
-      setAdd(last, near.next || (lastEnd ? '' : near.prev));
+      setAdd(last, near.next.add || lastEnd ? near.next : near.prev);
       lastEnd = blockRe.lastIndex;
     }
     if (lastEnd) setAdd(last, splitAdds(text.slice(lastEnd).split('```')[0]).prev);
@@ -827,11 +848,11 @@
           const fitLine = section.match(/^[ \t]*(?:[-*#>]+[ \t]*)?(?:FIT|适合|適合)\s*[:：]\s*(.+)(?:\n|$)/i);
           const fit = fitLine ? fitLine[1].trim().replace(/^[*`"“「【]+|[*`"”」】]+$/g, '').trim().slice(0, 120) : '';
           let rest = (fitLine ? section.slice(fitLine[0].length) : section).replace(/^[ \t>*#-]*FIT\s*[:：].*$/gim, '');
-          const add = wantAdds ? splitAdds(rest).prev : '';
-          if (add) rest = rest.split('\n').filter((line) => !ADD_RE.test(line)).join('\n');
+          const note = wantAdds ? splitAdds(rest).prev : null;
+          if (note && note.add) rest = rest.split('\n').filter((line) => !isNoteLine(line)).join('\n');
           const angle = lb[1].trim().replace(/^[*`"“「【]+|[*`"”」】]+$/g, '').trim().slice(0, 24);
           pushDraft(rest, angle, fit);
-          setAdd(last, add);
+          setAdd(last, note);
         });
       } else {
         const plain = body.replace(/^[ \t>*#-]*FIT\s*[:：].*$/gim, '').trim();
@@ -839,6 +860,8 @@
       }
     }
 
+    const adds = drafts.slice(0, 3).map((_, i) => (notes[i] ? notes[i].add : ''));
+    const afters = adds.map((add, i) => (add ? notes[i].after : ''));
     const picked = extractPick(text);
     const pick = picked.no ? nos.slice(0, 3).indexOf(picked.no) : -1;
     return Object.assign({
@@ -848,7 +871,7 @@
       fits: fits.slice(0, 3),
       pick,
       pickReason: pick >= 0 ? picked.reason : '',
-    }, wantAdds ? { adds: drafts.slice(0, 3).map((_, i) => adds[i] || '') } : null);
+    }, wantAdds ? { adds } : null, wantAdds && afters.some(Boolean) ? { afters } : null);
   }
 
   function todayKey(now, tz) {
@@ -2398,6 +2421,8 @@
     resolveThreadContext,
     extractThreadContextFromTargets,
     getTemplatesForMode,
+    SEND_AS,
+    sendAsOf,
     getTemplate,
     extractDna,
     buildVoiceContextLines,

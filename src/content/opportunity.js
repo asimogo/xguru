@@ -68,7 +68,7 @@
         handle: key, view: 'ideas', sort: 'default', more: false, history: false, state: null, rules: null, loadError: '',
         picked: new Map(), mine: new Set(), seen: new Map(), seeds: new Map(), added: new Set(), missed: new Set(), rev: 0, bm: '', anchor: '', tab: 'sources', work: new Map(), undo: '', armed: '',
         note: '', noteKind: '', noteAt: 'page', at: 'page', f: {}, importOpen: false, mergeOpen: false, rule: null, undoRule: null, fx: null, bmPages: {}, memo: null, seq: null, seqs: new Map(), seqQuery: '', sending: false, waiting: '',
-        brief: null, briefUsage: null, briefing: false, briefLost: 0, briefOpen: '', briefSent: '', say: {}, pick: {},
+        brief: null, briefUsage: null, briefing: false, briefLost: 0, briefOpen: '', briefSent: '', say: {}, pick: {}, send: {},
       };
     }
 
@@ -440,7 +440,7 @@
         x.used = true;
         const w = workFor(o, ev);
         const { angle, note: text } = x.seed;
-        if (text && !w.inc.added) w.inc.added = cut(text, 300);
+        if (text && !w.inc.added) w.inc.added = cut(text, OP().LIMITS.gainLen);
         putAngle(w, { title: cut(angle.title, 120), infoGain: cut(text || angle.infoGain, 400), format: angle.format, type: '', gapRefs: [], claimRefs: [], sourceRefs: [x.id], nextStep: '' });
       }
     }
@@ -875,15 +875,15 @@
       const gate = gateOf(o, d.ev, [], target.id);
       if (gate.blocked) return note(o, `${gate.why}${L('，不能从这里写稿。', '. Drafting from here is not available.')}`, 'err');
       const isPost = /^\d+$/.test(target.id);
-      const reply = angle.format === 'reply' && isPost;
-      const quote = angle.format === 'quote' && isPost;
+      const sendAs = isPost && OP().SENDS[angle.format] ? angle.format : ''; // 长文提纲与手动材料没有「怎么发」
+      const from = briefItem(o, d.ev.memberIds);
       const research = {
         handle: o.handle, anchor: o.anchor, sourceId: target.id, onPage: target.origins.some((x) => PAGE_ORIGINS.has(x)), formatIntent: angle.format, angle, adopted: null, checks: {}, offered: OP().materialItems({ angle, increment: d.w.inc.added ? d.w.inc : null, gaps: d.gaps, claims: d.claims, sources: d.ev.members.map((m) => m.source), own: d.w.own }),
-        outline: angle.format === 'article' ? outlineFor(d, angle) : '', noTarget: false, increment: d.increment.ok ? [] : d.increment.lacks,
+        outline: angle.format === 'article' ? outlineFor(d, angle) : '', noTarget: false, increment: d.increment.ok ? [] : d.increment.lacks, how: (sendAs && from && from.how) || null,
       };
       const views = target.metrics && target.metrics.views;
       const src = isPost ? XD().sourceFromFacts({ id: target.id, url: target.url, authorHandle: target.author, authorName: target.authorName, text: cut(target.text, 2000), lang: target.lang, views, createdAt: target.publishedAt }, now()) : { sourceType: 'research', authorHandle: '', text: '' };
-      return sendToX(o, { kind: 'draft', post: isPost ? { id: target.id, author: target.author } : null, payload: { source: src, research, mode: reply ? 'reply' : 'post', templateId: quote ? 'quote' : '', freeTopic: isPost ? '' : cut(angle.title, 120), refill: isPost && target.origins.every((x) => x === 'saved') } }, (briefItem(o, d.ev.memberIds) || {}).id);
+      return sendToX(o, { kind: 'draft', post: isPost ? { id: target.id, author: target.author } : null, payload: { source: src, research, mode: 'post', sendAs, templateId: sendAs === 'quote' ? 'quote' : '', freeTopic: isPost ? '' : cut(angle.title, 120), refill: isPost && target.origins.every((x) => x === 'saved') } }, (from || {}).id);
     }
 
     /** X 页面收到工作台交来的材料：行动限制再算一次，等原帖出现，再打开写稿面板。返回空串为成功，否则是原因 */
@@ -895,12 +895,12 @@
       if (kind === 'sequel') return h.openSequel ? h.openSequel(p) : 'failed';
       const r = p.research;
       if (!r || r.handle !== o.handle) return 'wrong_account';
-      const needsPost = (r.formatIntent === 'reply' || r.formatIntent === 'quote') && /^\d+$/.test(r.sourceId);
+      const needsPost = p.sendAs === 'reply' || p.sendAs === 'quote';
       const el = (needsPost || p.refill) && h.waitTarget ? await h.waitTarget(r.sourceId) : null;
       if (!same(o)) return 'wrong_account';
       if (gateOf(o, { representativeId: r.sourceId }, [], r.sourceId).blocked) return 'blocked';
       const full = p.refill ? refill(p) : p;
-      const research = Object.assign({}, full.research, { noTarget: r.formatIntent === 'reply' && !el });
+      const research = Object.assign({}, full.research, { noTarget: !(el || creator('targetFor', r.sourceId)) }); // 打开后可能改成回复，先记下原帖在不在
       return h.openDraft && h.openDraft(Object.assign({}, full, { research, target: needsPost ? el : null })) ? '' : 'failed';
     }
 
@@ -947,7 +947,7 @@
       const gate = gateOf(n.o, { representativeId: n.r.sourceId }, used, n.r.sourceId);
       if (gate.blocked) return `${gate.why}${L('，不能填入。', '. Filling is not available.')}`;
       if (n.r.formatIntent === 'article') return L('长文提纲请复制或导出 Markdown，不填进短帖编辑框。', 'Copy or export the outline as Markdown. It does not go into the short-post composer.');
-      if (n.r.noTarget && !creator('targetFor', n.r.sourceId)) return L('页面上找不到要回复的原帖，只能保留草稿或复制。', 'The post to reply to is not on this page. Keep the draft or copy it.');
+      if (cp.sendAs === 'reply' && n.r.noTarget && !creator('targetFor', n.r.sourceId)) return L('页面上找不到要回复的原帖。打开原帖再填，或把「怎么发」改成引用、发新帖，也可以先复制。', 'The post to reply to is not on this page. Open it first, switch to Quote or New post, or copy the draft.');
       const missing = OP().missingMarks(body, n.pending);
       if (missing.length) return L(`「${missing[0].statement}」还没核实：先核对，或从稿里去掉。`, `"${missing[0].statement}" is unverified. Check it or take it out.`);
       if (body.includes(OP().PENDING_MARK)) return L('稿里还有【待核实】：核对后删掉标记，或去掉那句。', 'The draft still has 【待核实】 marks. Check them or remove those lines.');
@@ -965,8 +965,11 @@
 
     const activeRules = (o) => (o && o.rules ? Object.values(o.rules.rules) : []);
 
+    /** 带着研究材料的稿怎么发：面板上改过的为准；长文提纲与手动材料没有这一项，看交过来时的体裁 */
+    const sendOf = (cp) => cp.sendAs || cp.research.formatIntent;
+
     function formatOf(cp) {
-      if (cp.research) return cp.research.formatIntent;
+      if (cp.sendAs || cp.research) return sendOf(cp);
       if (cp.mode === 'reply' || (cp.source && cp.source.isReply)) return 'reply';
       return (cp.generatedTemplateId || cp.templateId) === 'quote' ? 'quote' : 'post';
     }
@@ -989,8 +992,10 @@
       if (!enabled() || !cp) return '';
       const rules = chosenRules(cp).map((r) => ({ id: `rule:${r.id}`, kind: 'rule', text: `${r.text}${r.exception ? `（例外：${r.exception}）` : ''}`, on: true }));
       const n = researchNow(cp);
-      if (n) return OP().handoffBlock(n.items.concat(rules), n.r.formatIntent);
-      return rules.length ? `【写作规则】以下是作者自己定的规则，只约束写法；缺少依据时写「${OP().PENDING_MARK}」，不要替作者补事实。\n${rules.map((r) => `- ${r.text}`).join('\n')}` : '';
+      const block = n ? OP().handoffBlock(n.items.concat(rules), sendOf(cp)) : '';
+      if (block) return block;
+      const how = OP().sendLine(cp.sendAs); // 接回来的草稿没有研究材料，或材料全去掉了：怎么发还在
+      return [how ? `【${how}】` : '', rules.length ? `【写作规则】以下是作者自己定的规则，只约束写法；缺少依据时写「${OP().PENDING_MARK}」，不要替作者补事实。\n${rules.map((r) => `- ${r.text}`).join('\n')}` : ''].filter(Boolean).join('\n\n');
     }
 
     /** 草稿缓存键要加的部分：体裁、研究材料与规则的版本（只有哈希，不含文字）；都没有时为空，键与原来一样 */
@@ -999,7 +1004,7 @@
       const out = {};
       const n = researchNow(cp);
       if (n) {
-        out.formatIntent = n.r.formatIntent;
+        out.formatIntent = sendOf(cp);
         out.researchRev = TM().hashText(n.items.filter((x) => x.on).map((x) => x.text).join('\n'));
       }
       const rules = chosenRules(cp);
@@ -1107,9 +1112,12 @@
       return true;
     }
 
+    /** 怎么发：自己点过的为准，其次是 AI 的建议；都没有时回复原帖 */
+    const sendPick = (o, item) => o.send[item.id] || (item.how ? item.how.as : 'reply');
+
     /** 去 X 写：补的那一句当作「看完能多知道什么」，要核实的数字登记成待核实，之后与别的选题走同一条路 */
     async function writeBrief(o, item) {
-      const say = cut(String(o.say[item.id] || '').trim(), BR().MAX_SAY);
+      const say = cut(String(o.say[item.id] || '').trim(), OP().LIMITS.gainLen);
       if ((say.match(/[\p{L}\p{N}]/gu) || []).length < 4) return note(o, L('先补上这一句。这是只有你知道的部分，AI 不会替你写。', 'Add your line first. Only you know it, so AI will not write it for you.'), 'err');
       o.anchor = item.id;
       const ev = current(o);
@@ -1121,7 +1129,7 @@
         const id = `ai-${TM().hashText(g.question)}`;
         if (!w.aiGaps.some((x) => x.id === id)) w.aiGaps.push({ id, kind: 'question', question: g.question, refs: [], members: [], askerCount: g.askers || null, anonymous: 0, scene: [], answers: [], state: 'not_seen', missing: '', next: L('AI 整理的问题，回答前自己核对。', 'Suggested by AI. Check before answering.'), ai: true });
       }
-      const angle = putAngle(w, { title: a.title, infoGain: a.gain, format: a.format, type: item.type, gapRefs: [], claimRefs: [], sourceRefs: [item.id], nextStep: '' });
+      const angle = putAngle(w, { title: a.title, infoGain: a.gain, format: sendPick(o, item), type: item.type, gapRefs: [], claimRefs: [], sourceRefs: [item.id], nextStep: '' });
       if (item.verify.length) {
         const ex = [];
         const claims = item.verify.map((v) => {
@@ -1144,6 +1152,7 @@
         case 'opp-brief-run': return runBrief(o);
         case 'opp-brief-open': o.briefOpen = o.briefOpen === v ? '-' : v; return note(o, '');
         case 'opp-brief-angle': o.pick[v] = Number(d.k) || 0; return true;
+        case 'opp-brief-send': if (OP().SENDS[d.k]) o.send[v] = d.k; return true;
         case 'opp-brief-write': return writeBrief(o, item);
         case 'opp-brief-detail': openAt(o, v, 'questions'); return note(o, '');
         case 'opp-brief-skip': {
@@ -1714,7 +1723,7 @@
       const text = String((Array.isArray(cp.drafts) ? cp.drafts[Number(cp.draftIdx) || 0] : '') || '');
       const hits = ruleHits(cp);
       const rule = o.rule && o.rule.where === 'copilot' ? o.rule : null;
-      const out = { hits, chosen: chosenRules(cp).map((r) => r.id), rule, note: o.noteAt === 'copilot' ? o.note : '', noteKind: o.noteKind, hasDraft: Boolean(text.trim()), changed: Boolean(cp.generatedTemplateId) && cp.generatedTemplateId !== COARSE_ID && JSON.stringify(cp.generatedOpp || {}) !== JSON.stringify(keyParts(cp)), coarse: cp.templateId === COARSE_ID, research: null };
+      const out = { hits, chosen: chosenRules(cp).map((r) => r.id), rule, note: o.noteAt === 'copilot' ? o.note : '', noteKind: o.noteKind, hasDraft: Boolean(text.trim()), changed: Boolean(cp.generatedTemplateId) && cp.generatedTemplateId !== COARSE_ID && JSON.stringify(cp.generatedOpp || {}) !== JSON.stringify(keyParts(cp)), coarse: cp.templateId === COARSE_ID, sends: Boolean(cp.sendAs), resend: Boolean(cp.sendAs && cp.generatedOpp && cp.generatedOpp.formatIntent && cp.generatedOpp.formatIntent !== cp.sendAs), research: null };
       if (!n) return out;
       const used = usedClaims(n, text);
       return Object.assign(out, {

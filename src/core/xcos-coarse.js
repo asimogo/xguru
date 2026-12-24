@@ -237,8 +237,9 @@
     ' "selectedAngle": "本稿所用的角度（分析角度模式下填推荐的角度标题）",',
     ' "draft": "可直接发布的正文（只在最佳单稿模式）",',
     ' "angles": [{"title": "角度", "rationale": "简要理由"}]（只在分析角度模式）,',
-    ' "variants": [{"text": "正文", "intensity": 1 到 5 的整数, "angle": "角度", "fit": "一句话：这版适合什么情况用", "add": "同下面的 add"}]（只在多版本模式）,',
+    ' "variants": [{"text": "正文", "intensity": 1 到 5 的整数, "angle": "角度", "fit": "一句话：这版适合什么情况用", "add": "同下面的 add", "addAfter": "同下面的 addAfter"}]（只在多版本模式）,',
     ' "add": "正文之外另附的一句，见【可以补上的话】；没有就给空字符串（最佳单稿模式）",',
+    ' "addAfter": "add 接在正文哪一句后面：照抄那一句；没有 add 就给空字符串（最佳单稿模式）",',
     ' "recommendedVariant": 最建议用的那版的序号，从 1 开始的整数（只在多版本模式）,',
     ' "recommendReason": "一句话推荐理由（只在多版本模式；不是流量预测）",',
     ' "qualityScore": 0 到 100 的整数（按内部 100 分量表自评，只是启发式，不是流量预测）,',
@@ -289,7 +290,7 @@
     }
     lines.push(...languageLines(r));
     if (r.mode !== 'angles') {
-      lines.push(`【可以补上的话】每条正文另给一句 add，创作者可能会自己敲在正文末尾：接得上正文的结尾，针对${isReply ? '要回复的推文' : (r.source.text ? '参考原推' : '创作选题')}里的具体内容，补一个判断、条件、反例或读过它才问得出的问题；正文里不要先说出这句，也不要换个说法重复正文。与正文同一种语言和口吻，中文 8–30 字，其他语言 4–18 个词。不要写成创作者的亲身经历，不要出现素材与正文里没有的数字、人名和案例，不要「你怎么看」这类空话，不加标签、链接和 @。`);
+      lines.push(`【可以补上的话】每条正文另给一句 add，创作者可能会自己敲进正文。先找正文里最值得补一句的位置，比如刚下了判断、刚举完例子的地方，不必在末尾：正文结尾已经收住、是提问或总结时，不要接在它后面。这句和前一句、后一句都要接得上，加进去读着通顺，不加也完整；针对${isReply ? '要回复的推文' : (r.source.text ? '参考原推' : '创作选题')}里的具体内容，补一个判断、条件、反例或读过它才问得出的问题；正文里不要先说出这句，也不要换个说法重复正文。与正文同一种语言和口吻，中文 8–30 字，其他语言 4–18 个词。不要写成创作者的亲身经历，不要出现素材与正文里没有的数字、人名和案例，不要「你怎么看」这类空话，不加标签、链接和 @。addAfter 填正文里排在它前面的那句，完整的一句，逐字照抄，不用省略号。`);
     }
     if (r.selectedAngle) {
       lines.push(`【创作者选定的角度】${r.selectedAngle}`);
@@ -409,6 +410,7 @@
           if (fit) item.fit = fit;
           const add = typeof v.add === 'string' ? clip(v.add, LIMITS.add) : '';
           if (add) item.add = add;
+          if (add && typeof v.addAfter === 'string' && v.addAfter.trim()) item.addAfter = clip(v.addAfter, LIMITS.add);
           variants.push(item);
         });
       }
@@ -462,8 +464,10 @@
     if (!draft) return fail('没有给出草稿');
     base.draft = draft;
     /* 可以补上的一句也是辅助信息：没有或格式不对时不要，不拒绝结果 */
-    const add = typeof obj.add === 'string' ? clip(obj.add, LIMITS.add) : (!draftRaw && variants[0] && variants[0].add) || '';
+    const from = typeof obj.add === 'string' ? obj : (!draftRaw && variants[0]) || {};
+    const add = typeof from.add === 'string' ? clip(from.add, LIMITS.add) : '';
     if (add) base.add = add;
+    if (add && typeof from.addAfter === 'string' && from.addAfter.trim()) base.addAfter = clip(from.addAfter, LIMITS.add);
     return { ok: true, result: base };
   }
 
@@ -473,8 +477,11 @@
    */
   function draftsFromResult(result) {
     const res = result || {};
-    /* 每条可以补上的一句（填入后的提醒用）；都没有时不带这个字段 */
-    const withAdds = (out, list) => (list.some(Boolean) ? Object.assign(out, { adds: list.map((a) => String(a || '')) }) : out);
+    /* 每条可以补上的一句与它接在哪句后面（填入后的光标与提醒用）；都没有时不带这两个字段 */
+    const withAdds = (out, list) => {
+      for (const [key, name] of [['add', 'adds'], ['addAfter', 'afters']]) if (list.some((v) => v[key])) out[name] = list.map((v) => String(v[key] || ''));
+      return out;
+    };
     if (Array.isArray(res.variants) && res.variants.length) {
       const no = Number(res.recommendedVariant);
       const pick = Number.isInteger(no) && no >= 1 && no <= res.variants.length ? no - 1 : -1;
@@ -484,10 +491,10 @@
         fits: res.variants.map((v) => String(v.fit || '')),
         pick,
         pickReason: pick >= 0 ? String(res.recommendReason || '') : '',
-      }, res.variants.map((v) => v.add));
+      }, res.variants);
     }
     if (res.draft) {
-      return withAdds({ drafts: [res.draft], labels: [[res.intensity ? `L${res.intensity}` : '', res.selectedAngle || ''].filter(Boolean).join(' · ')] }, [res.add]);
+      return withAdds({ drafts: [res.draft], labels: [[res.intensity ? `L${res.intensity}` : '', res.selectedAngle || ''].filter(Boolean).join(' · ')] }, [res]);
     }
     return { drafts: [], labels: [] };
   }

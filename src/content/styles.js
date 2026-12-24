@@ -2089,6 +2089,10 @@ b { font-weight: 700; }
 .cp-idea-clr { margin-left: auto; }
 /* X Creator OS：写稿面板「语言」一行（小精灵设定上方），按钮沿用粗鄙流的 .cp-co-seg / .cp-co-opt，悬停看依据 */
 .cp-lang-seg { margin: 0 0 6px; }
+/* 选题工作台带来的稿：「怎么发」一行，在写法上方 */
+.cp-send-seg { margin: 8px 0 4px; }
+.cp-send-rec { margin-left: 3px; font-size: 10px; font-weight: 700; color: var(--blue); }
+.cp-send-why { margin: 0 0 6px; }
 /* X Creator OS：「专业视角」开关（开时带入账号的身份背景与赛道），悬停看默认依据。写稿面板放在小精灵设定右侧（.cp-persona-row），续写放在「请 AI 协助」上方 */
 .cp-expertise {
   padding: 0 6px; border-radius: 999px; background: var(--bg); color: var(--mute);

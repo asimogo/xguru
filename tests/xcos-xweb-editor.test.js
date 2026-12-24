@@ -277,6 +277,6 @@ test('接线：报告给 X 的只有粘贴；面板、续写都走同一个填�
   const share = read('src', 'content', 'share.js');
   assert.deepEqual(share.match(/new InputEvent\([^)]*\)/g), ["new InputEvent('input', { inputType: 'insertFromPaste', data: text, bubbles: true })"]);
   const main = read('src', 'content', 'main.js');
-  assert.match(main, /share\.findReplyButton\(ui\.copilot\.replyTargetEl\)/);
+  assert.match(main, /share\.findReplyButton\(replyEl\)/);
   assert.match(main, /fillComposerText\(text, Object\.assign\(\{ autoPublish: false \}, xcosFillOpts\(\)\)\)/);
 });

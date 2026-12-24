@@ -159,7 +159,7 @@ function xTab(m, o) {
       place: 'x', creator: (name, ...a) => { log.calls.push([name]); return creator[name] ? creator[name](...a) : undefined; },
       collected: async (handle) => (await m.send({ type: 'xcos:opp-inbox', handle, items: [] })).ids, sendInbox: (handle, items) => m.send({ type: 'xcos:opp-inbox', handle, items }),
       saveDraft: (cp) => log.saved.push(t.ctl.adoptedView(cp)), syncOn: () => true, waitTarget: async (id) => creator.targetFor(id),
-      openDraft: (d) => { log.drafts.push(d); ui.copilot = { open: true, mode: d.mode, source: d.source, templateId: d.templateId || 'contrarian', topic: d.freeTopic || '', idea: '', drafts: [], draftIdx: 0, text: '', draftCache: {}, research: d.research }; return true; },
+      openDraft: (d) => { log.drafts.push(d); ui.copilot = { open: true, mode: d.mode, sendAs: d.sendAs, source: d.source, templateId: d.templateId || 'contrarian', topic: d.freeTopic || '', idea: '', drafts: [], draftIdx: 0, text: '', draftCache: {}, research: d.research }; return true; },
       openSequel: (p) => { log.sequels.push(p); return ''; },
     };
   }, (ctl, h, ui) => {
@@ -433,7 +433,7 @@ test('T08 四种体裁：回复要有原帖、引用保留原作者、长文带�
     await withAngle(p, f);
     const d = p.log.drafts[p.log.drafts.length - 1];
     assert.equal(d.research.formatIntent, f);
-    assert.equal(d.mode, f === 'reply' ? 'reply' : 'post');
+    assert.deepEqual([d.mode, d.sendAs], ['post', f === 'article' ? '' : f], '写法都照帖子的来，怎么发单独记');
     assert.equal(d.templateId, f === 'quote' ? 'quote' : '');
     assert.equal(d.source.authorHandle, 'park_a');
     assert.ok(d.source.url.endsWith(d.source.id));
@@ -985,7 +985,7 @@ test('交接：原帖的页面已经开着就直接用它；X 上是别的账号
   assert.equal(m.tabs.opened.length, 0);
   assert.ok(m.tabs.focused.includes(X_TAB));
   assert.equal(await p.x.take(X_TAB), '');
-  assert.equal(p.log.drafts[0].mode, 'reply');
+  assert.equal(p.log.drafts[0].sendAs, 'reply');
 
   const w = await go({}, (_, q) => { q.x.st.handle = 'second_me'; });
   assert.equal(await w.p.x.take(w.m.tabs.opened[0].id), 'wrong_account');
@@ -1130,12 +1130,13 @@ const briefReply = (user) => {
   const ref = (/\[(S\d)\][^[]*(?:调整为 3 亿元|改成 200 次|票价 3\.5 万盾)/.exec(user) || [])[1];
   return { worth: true, reason: '', topic: '一处数字前后不一致', why: '读者在意到底以哪个为准。', known: '有新公告。', readers: /\[C1\]/.test(user) ? [{ question: '夜班还有车吗？', commentRefs: ['C1'] }] : [], verify: figure && ref ? [{ figure, claim: '最新公布的数字', sourceRefs: [ref], where: '原始公告' }] : [], angles: [{ title: '以哪个为准', gain: '并排两份材料的日期', format: 'quote' }, { title: '对谁有影响', gain: '按情形说清楚', format: 'post' }], ask: '你去现场时看到的是哪个数字？', askType: 'tested' };
 };
+const withHow = (reply, how) => (how ? Object.assign(reply, { how }) : reply);
 function briefMachine(o) {
   const c = o || {};
   const ai = [];
   const m = machine(Object.assign({}, c, {
     flags: Object.assign({ fx: true, ai: true, brief: true, briefFor: ME }, c.flags),
-    aiFetch: async (url, init) => { const body = JSON.parse(init.body); ai.push({ url, body }); if (c.hold) await c.hold; return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ choices: [{ message: { content: JSON.stringify(briefReply(body.messages[1].content)) }, finish_reason: 'stop' }], model: 'm' }), text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify(briefReply(body.messages[1].content)) }, finish_reason: 'stop' }], model: 'm' }) }; },
+    aiFetch: async (url, init) => { const body = JSON.parse(init.body); ai.push({ url, body }); if (c.hold) await c.hold; return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ choices: [{ message: { content: JSON.stringify(withHow(briefReply(body.messages[1].content), c.how)) }, finish_reason: 'stop' }], model: 'm' }), text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify(withHow(briefReply(body.messages[1].content), c.how)) }, finish_reason: 'stop' }], model: 'm' }) }; },
     data: Object.assign({ settings: { lang: 'zh', timezone: c.timezone || 'Asia/Dubai' }, 'xcos:aiKey': 'sk-test', [`acct:${ME}`]: { handle: ME, posts: [OWN_POST, OWN_REPLY], radar: { updatedAt: NOW - 60000, items: c.items || STORY.concat(EXTRA) } } }, c.data), // 迪拜这时是早上 8 点：只到第一批
   }));
   m.data['xcos:config'].ai = Object.assign(m.data['xcos:config'].ai, { enabled: true, mode: c.mode || 'api', baseUrl: 'https://ai.example/v1', model: 'm' });
@@ -1172,6 +1173,7 @@ test('简报：补一句才能去写；带过去的是那一句、角度与读�
   p.type(`b:${it.id}`, '我上周去现场，门口牌子写的还是旧数字');
   assert.equal(p.ctl.unsaved(), true);
   await p.click('opp-brief-angle', { v: it.id, k: '1' });
+  await p.click('opp-brief-send', { v: it.id, k: 'post' });
   assert.equal(await p.desk.click('opp-brief-write', { v: it.id }), true);
   assert.equal(m.brief().items.find((x) => x.id === it.id).status, 'new', '还没打开之前不算');
   const calls = m.ai.length;
@@ -1192,6 +1194,81 @@ test('简报：补一句才能去写；带过去的是那一句、角度与读�
   p.ui.copilot = cp;
   assert.equal(p.cp.guardDrafts(cp, cp.drafts)[0], `现在是 ${it.verify[0].figure}【待核实】。`);
   assert.match(p.cp.fillProblem(cp, cp.drafts[0]), /还没核实/);
+});
+
+test('简报：AI 建议怎么发，依据写在卡片上；先选中建议的，可以改；带去 X 的是选定的发法，之后换写法不会变', async () => {
+  const strategy = require('../src/core/strategy.js').validateStrategy({ accountHandle: ME, background: 'MYBACKGROUND', stage: 'cold_start', coreTracks: [{ name: '东南亚轨道交通', keywords: ['城际线', '河内'] }] }).value;
+  const { m, p } = await briefPage({ how: { as: 'quote', why: '读者得先看到原帖里的数字。', also: ['follow'] }, data: { [`xcos:strategy:${ME}`]: strategy } });
+  await p.cp.briefTick();
+  assert.match(JSON.stringify(m.ai.map((x) => x.body)), /冷启动[\s\S]*东南亚轨道交通/);
+  assert.doesNotMatch(JSON.stringify(m.ai.map((x) => x.body)), new RegExp(`MYBACKGROUND|${ME}`));
+  assert.doesNotMatch(JSON.stringify(m.fxCalls), /冷启动|cold_start|轨道交通|%E8%BD%A8/, '查公开资料时不带');
+  const it = m.brief().items.find((x) => x.fit.track);
+  await p.click('opp-brief-open', { v: it.id });
+  const html = p.html();
+  for (const x of ['怎么发', '引用原帖<em>AI 建议</em>', '读者得先看到原帖里的数字。', '你在「冷启动」阶段', '命中核心赛道「东南亚轨道交通」', '还可以顺手：关注原作者。这些由你自己在 X 上点。', '去 X 写引用']) assert.ok(html.includes(x), x);
+  assert.doesNotMatch(html, /<em>(?:主帖|引用|回复)<\/em>/, '角度上不再标体裁');
+  const picked = () => (p.html().match(/<button[^>]*opp-brief-send[^>]*>/g) || []).filter((b) => /aria-pressed="true"/.test(b)).map((b) => /data-k="(\w+)"/.exec(b)[1]);
+  assert.deepEqual(picked(), ['quote']);
+  await p.click('opp-brief-send', { v: it.id, k: 'reply' });
+  assert.deepEqual([picked(), p.html().includes('去 X 写回复')], [['reply'], true]);
+  p.type(`b:${it.id}`, '我上周坐过一次，人不多');
+  assert.equal(await p.desk.click('opp-brief-write', { v: it.id }), true);
+  assert.equal(await p.x.take(m.tabs.opened[0].id), '');
+  const d = p.log.drafts[0];
+  assert.deepEqual([d.mode, d.sendAs, d.templateId, d.research.how.as], ['post', 'reply', '', 'quote']);
+
+  const cp = p.ui.copilot;
+  for (const tpl of ['voice_native', 'contrarian', 'checklist', 'quote']) {
+    cp.templateId = tpl;
+    assert.match(p.cp.promptBlock(cp), /怎么发：回复原帖。/, tpl);
+    assert.equal(p.cp.keyParts(cp).formatIntent, 'reply');
+  }
+  Object.assign(cp, { drafts: ['写好的一稿'], generatedTemplateId: 'contrarian', generatedOpp: p.cp.keyParts(cp) });
+  cp.sendAs = 'post';
+  assert.match(p.cp.promptBlock(cp), /怎么发：发新帖。/);
+  const cv = p.cp.copilotView(cp);
+  assert.deepEqual([cv.changed, cv.resend, cv.sends], [true, true, true]);
+  cp.research.adopted = 0;
+  assert.equal(p.cp.adoptedView(cp).sendAs, 'post', '采用后存下来的草稿也记着怎么发');
+  assert.match(p.cp.promptBlock(Object.assign({}, cp, { research: null })), /^【怎么发：发新帖。/, '接回来的草稿没有材料了，怎么发还在');
+  assert.equal(p.cp.promptBlock({ mode: 'post', templateId: 'quote' }), '', '普通写稿的提示词不变');
+});
+
+test('简报：以前备好的没有建议，先按回复原帖；数据旧了会提醒；没设置账号战略时说明没有算进去', async () => {
+  const how = { as: 'post', why: '', also: [] };
+  const items = [ready(11, 1, { angles: [{ title: '旧的', gain: '', format: 'quote' }] }), ready(12, 1, { how, pulse: { at: NOW - 7 * H, views: 1200, perHour: null }, fit: null }), ready(13, 1, { how, pulse: { at: NOW - H, views: null, perHour: null }, fit: { stage: 'steady', track: '', core: false } })];
+  const { p } = await briefPage({ data: { [BRIEF_KEY]: { v: 1, handle: ME, day: '2026-12-24', items, run: { status: 'done', code: 'full', slot: 1, plan: Safety.briefPlan().key }, seen: [], log: [] } } });
+  const show = async (n) => { await p.click('opp-brief-open', { v: ready(n, 1).id }); return p.html(); };
+  const first = p.html();
+  assert.match(first, /这条没有 AI 建议，先按回复原帖/);
+  assert.match(first, /去 X 写回复/);
+  const old = await show(12);
+  assert.match(old, /数据是几个小时前的/);
+  assert.match(old, /还没设置账号战略/);
+  assert.match(old, /去 X 写新帖/);
+  const fresh = await show(13);
+  assert.match(fresh, /你在「稳定运营」阶段；没有命中你设的赛道关键词/);
+  assert.doesNotMatch(fresh, /数据是几个小时前的|还没设置账号战略|还可以顺手|null/);
+});
+
+test('简报：补的话可以写到一千字，保存下来与带去 X 的都是完整的，换行也在；AI 归纳得再长也不挤掉', async () => {
+  const { m, p } = await briefPage();
+  await p.cp.briefTick();
+  const it = m.brief().items[0];
+  m.data[BRIEF_KEY].items[0].known = '已'.repeat(300);
+  await m.area.set({ [BRIEF_KEY]: m.data[BRIEF_KEY] });
+  await tick();
+  assert.match(p.html(), /maxlength="1000"[^>]*最多 1000 字/);
+  const say = `${'我在现场看到的情况'.repeat(60)}\n\n${'门口牌子写的还是旧数字。'.repeat(37)}`;
+  assert.ok(say.length > 980 && say.length <= 1000);
+  p.type(`b:${it.id}`, say);
+  assert.equal(await p.desk.click('opp-brief-write', { v: it.id }), true);
+  assert.equal(await p.x.take(m.tabs.opened[0].id), '');
+  const { research } = p.log.drafts[0];
+  assert.ok(research.offered.find((x) => x.id === 'increment').text.endsWith(say), '交给写稿面板的是完整的');
+  assert.ok(O.handoffBlock(research.offered, 'post').includes(say.split('\n\n')[1]), '写稿提示词里也有最后一段');
+  assert.equal(O.cleanEvent({ increment: { added: say } }).increment.added, say, '在详情里点保存时也不截短');
 });
 
 test('简报：跳过与放回；看详情打开那件事并用上已查到的评论；处理完显示做完了', async () => {

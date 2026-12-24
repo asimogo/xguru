@@ -30,6 +30,10 @@
   const HANDLE_RE = /^[a-z0-9_]{1,15}$/;
   const plain = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
   const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+  /** 选题工作台带来的稿怎么发（copilot.js SEND_AS）；其他稿没有这一项 */
+  const sends = (v) => (['reply', 'quote', 'post'].includes(v) ? { sendAs: v } : {});
+  /** 是回复还是帖子：看怎么发，没有时看入口 */
+  const kindOf = (e) => (e.sendAs === 'reply' ? 'reply' : e.mode);
   const time = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
 
   function handleKey(handle) {
@@ -73,8 +77,8 @@
     const rec = plain(v.rec) && Array.isArray(v.rec.fits)
       ? { pick: Number.isInteger(v.rec.pick) && v.rec.pick < drafts.length ? v.rec.pick : -1, reason: str(v.rec.reason, 600), fits: v.rec.fits.slice(0, drafts.length).map((f) => str(f, 600)) }
       : null;
-    /* 每条可以补上的一句（填入后的提醒用）；以前存的草稿没有 */
-    if (rec && Array.isArray(v.rec.adds) && v.rec.adds.some((a) => str(a, 300))) rec.adds = drafts.map((_, i) => str(v.rec.adds[i], 300));
+    /* 每条可以补上的一句与它接在哪句后面（填入后的光标与提醒用）；以前存的草稿没有 */
+    for (const key of ['adds', 'afters']) if (rec && Array.isArray(v.rec[key]) && v.rec[key].some((a) => str(a, 300))) rec[key] = drafts.map((_, i) => str(v.rec[key][i], 300));
     return {
       drafts,
       angles: (Array.isArray(v.angles) ? v.angles : []).slice(0, drafts.length).map((a) => str(a, 120)),
@@ -107,7 +111,7 @@
     }
     const cur = str(raw.current, 8000);
     if (!Object.prototype.hasOwnProperty.call(versions, cur)) return null;
-    return {
+    return Object.assign({
       v: VERSION,
       id: String(raw.id),
       handle: handleKey(raw.handle),
@@ -129,7 +133,7 @@
       coarseOpts: plain(raw.coarseOpts) ? { intensity: raw.coarseOpts.intensity, mode: raw.coarseOpts.mode, lang: raw.coarseOpts.lang } : null,
       current: cur,
       versions,
-    };
+    }, raw.mode === 'reply' ? {} : sends(raw.sendAs));
   }
 
   /* ---------- 面板状态 ↔ 保存的草稿 ---------- */
@@ -161,6 +165,7 @@
       updatedAt: meta.now,
       filledAt: cp.filledAt || 0,
       mode: cp.mode === 'reply' || (cp.source && cp.source.isReply) ? 'reply' : 'post',
+      sendAs: cp.sendAs,
       freeWrite: Boolean(cp.freeWrite),
       fromBreakdown: Boolean(cp.fromBreakdown),
       source: cp.source,
@@ -200,7 +205,7 @@
   function findForSource(list, sourceId, mode) {
     const id = String(sourceId || '');
     if (!id) return null;
-    return sortEntries(list).find((e) => !e.filledAt && !e.freeWrite && !e.fromBreakdown && e.mode === mode && String(e.source.id || '') === id) || null;
+    return sortEntries(list).find((e) => !e.filledAt && !e.freeWrite && !e.fromBreakdown && kindOf(e) === mode && String(e.source.id || '') === id) || null;
   }
 
   /** 刷新后要自动接回的：离开时面板开着、同一个页面、刚离开不久、还没填入 X */
@@ -216,7 +221,7 @@
     const text = v.drafts[v.draftIdx] || v.drafts.find((d) => d.trim()) || '';
     return {
       id: entry.id,
-      mode: entry.mode,
+      mode: kindOf(entry),
       title: (text.split('\n').map((l) => l.trim()).find(Boolean) || '').slice(0, 60),
       author: str(entry.source.authorHandle, 20).replace(/^@+/, ''),
       topic: entry.topic,

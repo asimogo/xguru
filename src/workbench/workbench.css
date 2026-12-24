@@ -123,7 +123,11 @@ a { color: var(--blue); }
 .br-angle.on { border-color: var(--blue); background: var(--on); }
 .br-angle > * { display: block; }
 .br-angle span { margin-top: 3px; font-size: 13px; }
-.br-angle em { margin-top: 5px; font-size: 12px; font-style: normal; color: var(--mute); }
+.br-sends { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.br-send { padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; font-size: 14px; }
+.br-send:hover { border-color: var(--blue); }
+.br-send.on { border-color: var(--blue); background: var(--on); font-weight: 600; }
+.br-send em { margin-left: 6px; font-size: 12px; font-style: normal; font-weight: 400; color: var(--blue); }
 .br-stats { margin-top: 22px; }
 
 /* 提示 */

@@ -389,8 +389,8 @@
     const { L } = x;
     const { w } = v.detail;
     return `<div class="opp-q">${L('读者已经知道什么，看完我的内容能多知道什么？', 'What do readers already know, and what more will they know after reading mine?')}</div>
-      ${x.area('i:known', w.inc.known, L('读者已经知道', 'Readers already know'), { rows: 2, max: 300 })}
-      ${x.area('i:added', w.inc.added, L('看完能多知道', 'They will also learn'), { rows: 2, max: 400 })}
+      ${x.area('i:known', w.inc.known, L('读者已经知道', 'Readers already know'), { rows: 2, max: OP().LIMITS.knownLen })}
+      ${x.area('i:added', w.inc.added, L('看完能多知道', 'They will also learn'), { rows: 2, max: OP().LIMITS.gainLen })}
       <div class="opp-pick" role="group" aria-label="${L('增量类型', 'What kind')}">${OP().GAIN_TYPES.map((t) => x.btn('opp-gain', t[x.lang], { v: t.id }, { cls: `chip-xs${w.inc.type === t.id ? ' pri' : ''}`, on: w.inc.type === t.id })).join('')}</div>
       ${x.area('w:own', w.own, L('我的材料：实测记录、数据、步骤（不保存，关掉这个页面就没有了）', 'My material: tests, data, steps (not saved; gone when this page closes)'), { rows: 4, max: 4000 })}
       <div class="opp-acts">${x.btn('opp-gain-save', L('保存说明与角度', 'Save note and angles'), {})}</div>
@@ -604,10 +604,30 @@
     return b.slots ? L('到时间了。X 页面开着时，5 分钟内会开始准备。', 'It is time. Preparation starts within 5 minutes while an X page is open.') : L(`今天的还没开始。${plan.times[0]} 以后，X 页面开着时会自动准备。`, `Not started yet. It runs after ${plan.times[0]} while an X page is open.`);
   }
 
+  const STAGES = { cold_start: ['冷启动', 'Cold start'], precise_growth: ['精准增长', 'Focused growth'], brand_building: ['专业品牌建设', 'Brand building'], commercial: ['商业转化', 'Commercial'], steady: ['稳定运营', 'Steady'] };
+  const OLD_MS = 6 * 3600000;
+
+  /** 怎么发：AI 按备好时的数据与账号的阶段、赛道给建议，用户选。没有建议的先按回复原帖 */
+  function sendPart(it, as, x) {
+    const { L, esc } = x;
+    const { how, pulse, fit } = it;
+    const picks = Object.entries(OP().SENDS).map(([id, s]) => x.btn('opp-brief-send', `${s[x.lang]}${how && how.as === id ? `<em>${L('AI 建议', 'AI pick')}</em>` : ''}`, { v: it.id, k: id }, { cls: `br-send${id === as ? ' on' : ''}`, on: id === as })).join('');
+    const seen = pulse ? `${L(`${x.fmtAgo(pulse.at, x.now)}读到`, `read ${x.fmtAgo(pulse.at, x.now)}`)}${pulse.views === null ? '' : L(` ${x.fmtCount(pulse.views)} 次浏览`, ` ${x.fmtCount(pulse.views)} views`)}${pulse.perHour === null ? '' : L(`、每小时约 ${x.fmtCount(pulse.perHour)}`, `, about ${x.fmtCount(pulse.perHour)}/h`)}` : '';
+    const stage = fit ? `${L(`你在「${STAGES[fit.stage][0]}」阶段`, `your stage: ${STAGES[fit.stage][1]}`)}` : '';
+    const track = !fit ? '' : fit.track ? L(`命中${fit.core ? '核心' : '延伸'}赛道「${fit.track}」`, `matches your ${fit.core ? 'core' : 'extended'} track "${fit.track}"`) : L('没有命中你设的赛道关键词', 'no match with your track keywords');
+    const notes = !how ? [L('这条没有 AI 建议，先按回复原帖。', 'No AI suggestion for this one, so it starts as a reply.')] : [
+      `${L('依据：', 'Based on: ')}${[seen, stage, track].filter(Boolean).join(L('；', '; '))}${L('。', '.')}`,
+      fit ? '' : L('还没设置账号战略，建议里没有算上运营阶段和赛道。', 'No account strategy yet, so stage and tracks were not considered.'),
+      pulse && x.now - pulse.at > OLD_MS ? L('数据是几个小时前的，发之前看一眼原帖现在还有没有人在聊。', 'These numbers are hours old. Check whether the post is still active before you send.') : '',
+      how.also.length ? L(`还可以顺手：${how.also.map((k) => OP().ALSO[k].zh).join('、')}。这些由你自己在 X 上点。`, `You could also: ${how.also.map((k) => OP().ALSO[k].en).join(', ')}. You do these yourself on X.`) : ''];
+    return `<div class="br-part"><h4>${L('怎么发', 'How to send it')}</h4><div class="br-sends" role="group" aria-label="${L('怎么发', 'How to send it')}">${picks}</div>${how && how.why ? `<p>${esc(how.why)}</p>` : ''}${notes.filter(Boolean).map((t) => `<p class="opp-meta">${esc(t)}</p>`).join('')}</div>`;
+  }
+
   function briefCard(v, it, x) {
     const { L, esc } = x;
     const { o } = v;
     const on = o.pick[it.id] || 0;
+    const as = o.send[it.id] || (it.how ? it.how.as : 'reply');
     const url = `https://x.com/${it.author || 'i/web'}/status/${it.id}`;
     const facts = [it.authors > 1 ? L(`${it.authors} 位作者在说这件事`, `${it.authors} authors on this`) : '', it.replies ? L(`${x.fmtCount(it.replies)} 条回复`, `${x.fmtCount(it.replies)} replies`) : '', it.publishedAt ? L(`${x.fmtAgo(it.publishedAt, x.now)}发布`, `posted ${x.fmtAgo(it.publishedAt, x.now)}`) : ''].filter(Boolean);
     const part = (title, body) => `<div class="br-part"><h4>${title}</h4>${body}</div>`;
@@ -624,9 +644,10 @@
       ${it.why ? part(L('为什么值得写', 'Why it is worth writing'), `<p>${esc(it.why)}</p>`) : ''}
       ${part(L('读者在问', 'Readers ask'), readers)}
       ${part(L('动笔前先核实', 'Verify first'), verify)}
-      ${part(L('选一个角度', 'Pick an angle'), `<div class="br-angles" role="group" aria-label="${L('角度', 'Angle')}">${it.angles.map((a, i) => x.btn('opp-brief-angle', `<b>${esc(a.title)}</b><span>${esc(a.gain)}</span><em>${esc((OP().FORMATS[a.format] || OP().FORMATS.post)[x.lang])}</em>`, { v: it.id, k: String(i) }, { cls: `br-angle${i === on ? ' on' : ''}`, on: i === on })).join('')}</div>`)}
-      ${part(L('你只需要补这一句', 'Add just this one line'), `<p class="opp-q">${esc(it.ask)}</p>${x.area(`b:${it.id}`, o.say[it.id], it.ask, { rows: 2, max: 300, ph: L('写你自己知道的，AI 不会替你写这一句', 'Write what you know. AI will not write this for you') })}`)}
-      <div class="opp-acts">${x.btn('opp-brief-write', L('去 X 写', 'Write on X'), { v: it.id }, { cls: 'chip-xs pri', off: o.sending, title: L('到 X 上打开写稿面板并带上这些材料；点生成按钮之前不调用 AI', 'Opens the drafting panel on X with this material. No AI until you press generate') })}${x.btn('opp-brief-detail', L('看详情', 'Details'), { v: it.id })}${x.btn('opp-brief-skip', L('跳过', 'Skip'), { v: it.id })}</div>
+      ${part(L('选一个角度', 'Pick an angle'), `<div class="br-angles" role="group" aria-label="${L('角度', 'Angle')}">${it.angles.map((a, i) => x.btn('opp-brief-angle', `<b>${esc(a.title)}</b><span>${esc(a.gain)}</span>`, { v: it.id, k: String(i) }, { cls: `br-angle${i === on ? ' on' : ''}`, on: i === on })).join('')}</div>`)}
+      ${sendPart(it, as, x)}
+      ${part(L('你只需要补这一句', 'Add just this one line'), `<p class="opp-q">${esc(it.ask)}</p>${x.area(`b:${it.id}`, o.say[it.id], it.ask, { rows: 3, max: OP().LIMITS.gainLen, ph: L(`写你自己知道的，AI 不会替你写这一句（最多 ${OP().LIMITS.gainLen} 字）`, `Write what you know. AI will not write this for you (up to ${OP().LIMITS.gainLen} characters)`) })}`)}
+      <div class="opp-acts">${x.btn('opp-brief-write', { reply: L('去 X 写回复', 'Write a reply on X'), quote: L('去 X 写引用', 'Write a quote on X'), post: L('去 X 写新帖', 'Write a post on X') }[as], { v: it.id }, { cls: 'chip-xs pri', off: o.sending, title: L('到 X 上打开写稿面板并带上这些材料；点生成按钮之前不调用 AI', 'Opens the drafting panel on X with this material. No AI until you press generate') })}${x.btn('opp-brief-detail', L('看详情', 'Details'), { v: it.id })}${x.btn('opp-brief-skip', L('跳过', 'Skip'), { v: it.id })}</div>
     </article>`;
   }
 
@@ -715,12 +736,12 @@
     const { L, esc } = x;
     const r = cv.research;
     if (!r) return '';
-    const fmt = OP().FORMATS[r.formatIntent][x.lang];
+    const fmt = cv.sends ? '' : x.tag(OP().FORMATS[r.formatIntent][x.lang], 'ok'); // 面板上有「怎么发」一行时不再另标
     const on = cv.items.filter((i) => i.on).length;
-    if (cv.coarse) return `<div class="opp-cp" data-opp-research="1"><div class="opp-meta">${x.tag(fmt, 'ok')}<b>${esc(x.T(r.angle.title))}</b></div><div class="opp-meta">${L('粗鄙流不带研究材料与改稿规则，只写进你自己填的思路；没核实的数字仍会标出来。', 'Coarse Satire does not receive the research material or rules, only your own direction. Unverified figures are still marked.')}</div></div>`;
+    if (cv.coarse) return `<div class="opp-cp" data-opp-research="1"><div class="opp-meta">${fmt}<b>${esc(x.T(r.angle.title))}</b></div><div class="opp-meta">${L('粗鄙流不带研究材料与改稿规则，只写进你自己填的思路；没核实的数字仍会标出来。', 'Coarse Satire does not receive the research material or rules, only your own direction. Unverified figures are still marked.')}</div></div>`;
     const items = cv.open ? cv.items.map((i) => x.check('opp-cp-item', i.on, `<b>${esc(x.T(OP().ITEM_LABELS[i.kind]))}</b> ${esc(x.short(i.text, 90))}`, { v: i.id })).join('') : '';
     return `<div class="opp-cp" data-opp-research="1">
-      <div class="opp-meta">${x.tag(fmt, 'ok')}<b>${esc(x.T(r.angle.title))}</b> ${x.btn('opp-cp-back', `${L('回到工作台', 'Back to workbench')} ↗`, { v: 'gain' }, { cls: 'rp-link' })}</div>
+      <div class="opp-meta">${fmt}<b>${esc(x.T(r.angle.title))}</b> ${x.btn('opp-cp-back', `${L('回到工作台', 'Back to workbench')} ↗`, { v: 'gain' }, { cls: 'rp-link' })}</div>
       ${cv.gate.why ? `<div class="cp-note ${cv.gate.blocked ? 'err' : 'opp-warn'}">${esc(x.T(cv.gate.why))} ${x.btn('opp-cp-back', `${L('去核实', 'Verify')} ↗`, { v: 'claims' }, { cls: 'rp-link' })}</div>` : ''}
       ${r.increment.length ? `<div class="opp-meta">${L('这次的补充还缺', 'What you add still lacks')}${L('：', ': ')}${esc(r.increment.map(x.T).join(L('；', '; ')))}</div>` : ''}
       ${x.btn('opp-cp-items', L(`将发送的材料（${on}/${cv.items.length}）`, `Material to send (${on}/${cv.items.length})`), {}, { cls: 'rp-fold', open: cv.open })}

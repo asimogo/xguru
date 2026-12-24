@@ -1,5 +1,5 @@
 /*
- * X Creator OS ·「填入」之后：把光标放到最该写你自己内容的位置，并在编辑框旁边提醒加一句自己的话（docs/ARCHITECTURE.md §7.21）。
+ * X Creator OS ·「填入」之后：把光标放到最该写你自己内容的位置（AI 写稿时选的那句后面，没有就在末尾），并在编辑框旁边提醒加一句自己的话（docs/ARCHITECTURE.md §7.21）。
  *
  * 只移动光标、显示提醒：不改文字，不发输入事件，不影响 X 对「粘贴」的判断；不拦发布，也不替你发布。
  * 提醒里可以带一句按这条内容写的话（写稿时随草稿一起生成），只给你看，由你自己敲；没有插入或复制按钮。
@@ -27,15 +27,64 @@
     return line.split(/\s+/).every((w) => !w || /^(?:[#＃]\S|https?:\/\/)/i.test(w));
   }
 
-  /** 草稿里该停在哪：有【待补充】时选中第一处，直接打字就换掉；没有时停在正文末尾（结尾的标签与链接之前） */
-  function spotOf(text) {
+  /** 从 from 起，这句话到哪里结束：句末标点、后引号与紧跟着的表情都算它的；没有标点时到行尾 */
+  function sentenceEnd(s, from) {
+    const ender = /[。！？!?…\n]|\.(?=["'”’)\]]*(?:\s|$))/g;
+    ender.lastIndex = from;
+    const m = ender.exec(s);
+    const at = m ? m.index : s.length;
+    const tail = s.slice(at).match(/^[^\p{L}\p{N}\s#＃@([{<（［｛「『“‘【《〈]+/u);
+    return at + (tail ? tail[0].length : 0);
+  }
+
+  /**
+   * AI 照抄的那句话（quote）在草稿里到哪里结束。不看空白、简繁、大小写与首尾标点；只抄了半句时算到整句结束。
+   * 草稿里没有，或有好几处对得上时返回 -1，不猜。
+   */
+  function endOfQuote(text, quote) {
+    const flat = (s) => {
+      const at = [];
+      let str = '';
+      for (let i = 0; i < s.length; i += 1) {
+        if (SKIP.test(s[i])) continue;
+        const f = TM().foldText(s[i]);
+        str += f.length === 1 ? f : s[i];
+        at.push(i);
+      }
+      return { str, at };
+    };
+    const want = flat(String(quote || '').replace(/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu, '')).str;
+    if (want.length < 2) return -1;
+    const hay = flat(text);
+    const ends = new Set();
+    for (let k = hay.str.indexOf(want); k >= 0; k = hay.str.indexOf(want, k + 1)) ends.add(sentenceEnd(text, hay.at[k + want.length - 1] + 1));
+    return ends.size === 1 ? [...ends][0] : -1;
+  }
+
+  /** 提醒里怎么称呼光标前面那句：太长时只留结尾，英文不切开单词 */
+  function nameOf(text, at) {
+    const line = text.slice(text.lastIndexOf('\n', at - 1) + 1, at).trim();
+    const chars = Array.from(line);
+    const cjk = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(line);
+    const max = cjk ? 14 : 32;
+    if (chars.length <= max) return line;
+    const tail = chars.slice(-max).join('');
+    return `…${cjk ? tail : tail.replace(/^\S*\s+(?=\S)/, '')}`;
+  }
+
+  /**
+   * 草稿里该停在哪：有【待补充】时选中第一处，直接打字就换掉；AI 指了该接在哪句后面（quote）而且对得上时停在那句后面，after 为那句的称呼；
+   * 都没有时停在正文末尾（结尾的标签与链接之前），after 为空；指了位置却对不上时 lost 为 true。
+   */
+  function spotOf(text, quote) {
     const s = String(text || '');
     const marks = marksIn(s);
-    if (marks.length) return { start: marks[0].start, end: marks[0].end, marks: marks.length };
+    if (marks.length) return { start: marks[0].start, end: marks[0].end, marks: marks.length, after: '', lost: false };
     const lines = s.trimEnd().split('\n');
     while (lines.length > 1 && isTailLine(lines[lines.length - 1])) lines.pop();
     const end = lines.join('\n').trimEnd().length;
-    return { start: end, end, marks: 0 };
+    const at = quote ? endOfQuote(s, quote) : -1;
+    return at > 0 && at < end ? { start: at, end: at, marks: 0, after: nameOf(s, at), lost: false } : { start: end, end, marks: 0, after: '', lost: Boolean(quote) && at < 0 };
   }
 
   /** 编辑器里每个看得见的字在哪个节点的第几位；textarea 没有节点 */
@@ -72,6 +121,40 @@
     (editor.closest('[contenteditable="true"]') || editor).focus();
     sel.setBaseAndExtent(a.node, a.at, b.node, b.at);
     return sel.focusNode === b.node && sel.focusOffset === b.at;
+  }
+
+  /** 光标在屏幕上的上下沿。textarea 取不到，用一个看不见的、同样排版的块量出来 */
+  function caretBox(editor) {
+    const doc = editor.ownerDocument;
+    if (!isArea(editor)) return doc.getSelection().getRangeAt(0).getBoundingClientRect();
+    const css = root.getComputedStyle(editor);
+    const twin = doc.createElement('div');
+    for (const k of ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'wordSpacing', 'lineHeight', 'textIndent', 'textTransform', 'tabSize', 'direction', 'wordBreak', 'lineBreak', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft']) twin.style[k] = css[k];
+    Object.assign(twin.style, { position: 'absolute', top: '0', left: '-9999px', visibility: 'hidden', boxSizing: 'border-box', width: `${editor.clientWidth}px`, whiteSpace: 'pre-wrap', overflowWrap: 'break-word' });
+    const dot = doc.createElement('span');
+    dot.textContent = '\u200b';
+    twin.append(editor.value.slice(0, editor.selectionEnd), dot);
+    doc.body.appendChild(twin);
+    const top = editor.getBoundingClientRect().top + editor.clientTop - editor.scrollTop + dot.offsetTop;
+    const box = { top, bottom: top + dot.offsetHeight };
+    twin.remove();
+    return box;
+  }
+
+  /** 长文里光标可能不在编辑框看得见的那一段：滚过去。看得见时不动，也不滚动网页 */
+  function reveal(editor) {
+    let { top, bottom } = caretBox(editor);
+    if (bottom <= top) return;
+    for (let el = editor; el && el !== editor.ownerDocument.body; el = el.parentElement) {
+      if (el.scrollHeight <= el.clientHeight + 1 || !/auto|scroll/.test(root.getComputedStyle(el).overflowY)) continue;
+      const r = el.getBoundingClientRect();
+      const by = top < r.top ? top - r.top - 48 : (bottom > r.bottom ? bottom - r.bottom + 48 : 0);
+      if (!by) continue;
+      const was = el.scrollTop;
+      el.scrollTop += by;
+      top -= el.scrollTop - was;
+      bottom -= el.scrollTop - was;
+    }
   }
 
   /* ---------- 建议补上的一句：来自 AI，用你的名义发出，所以显示前在本机再核对一遍 ---------- */
@@ -114,6 +197,17 @@
     return s;
   }
 
+  /** 草稿里是不是已经有这句 */
+  const hasLine = (text, line) => Boolean(bare(line)) && solid(text).includes(bare(line));
+
+  /** 光标放在哪；没放好时不提 */
+  function whereText(o, en) {
+    if (!o.placed) return '';
+    if (o.after) return en ? `; the cursor is right after “${o.after}”` : `，光标已放在「${o.after}」后面`;
+    if (o.lost && o.add) return en ? '; the cursor is at the end, but this line was written for another spot, so check where it fits' : '，光标在正文末尾，但这句原本不是为末尾写的，放哪里合适你看一下';
+    return en ? '; the cursor is at the end' : '，光标已放在正文末尾';
+  }
+
   /** 带建议时提醒分三段：上面一句说明、那句话本身、下面一行小字 */
   function addParts(o, en) {
     const L = (zh, eng) => (en ? eng : zh);
@@ -121,13 +215,13 @@
     return {
       lead: head + (o.edited
         ? L('照着敲完，或换成你自己的说法：', 'Type it out, or put it your own way:')
-        : L(`加一句自己的话再发${o.placed ? '，光标已放好' : ''}。可以照着敲这句，也可以换成你自己的：`, `Add a line of your own before posting${o.placed ? '; the cursor is ready' : ''}. You can type this one or write your own:`)),
+        : L(`加一句自己的话再发${whereText(o, en)}。可以照着敲这句，也可以换成你自己的：`, `Add a line of your own before posting${whereText(o, en)}. You can type this one or write your own:`)),
       add: o.add,
       foot: L('AI 按这条内容写的，不认同就别用。原样发出或把它粘贴进去，X 可能记成粘贴。', 'Written by AI for this post; skip it if you disagree. Posted as is, or with this pasted in, X may record it as pasted.'),
     };
   }
 
-  /** 提醒的文字。marks 还剩几处【待补充】；placed 光标放好了；edited 已经动过草稿；quoted 见 share.js（unsure 为没确认带上原推卡片） */
+  /** 提醒的文字。marks 还剩几处【待补充】；placed 光标放好了；after 放在哪句后面（空为末尾）；lost 没找到 AI 选的位置；edited 已经动过草稿；quoted 见 share.js（unsure 为没确认带上原推卡片） */
   function tipText(o, en) {
     const L = (zh, eng) => (en ? eng : zh);
     const head = o.quoted === 'unsure' ? L('先确认带上了原推卡片。', 'First make sure the quoted post is attached. ') : '';
@@ -137,16 +231,17 @@
         ? L(`草稿里有 ${o.marks} 处【待补充】，已选中${o.marks > 1 ? '第一处' : ''}：直接打字，换成你自己的内容再发。`, `The draft has ${o.marks} placeholder${o.marks > 1 ? 's' : ''}; ${o.marks > 1 ? 'the first' : 'it'} is selected. Type to replace it with your own content before posting.`)
         : L(`草稿里有 ${o.marks} 处【待补充】，换成你自己的内容再发。`, `The draft has ${o.marks} placeholder${o.marks > 1 ? 's' : ''}. Replace ${o.marks > 1 ? 'them' : 'it'} with your own content before posting.`));
     }
-    return head + L(`加一句自己的话再发，比如你的数据、案例或看法${o.placed ? '，光标已放好' : ''}。原样发出，X 可能记成粘贴。`,
-      `Add a line of your own before posting, such as your data, a case or your view${o.placed ? '; the cursor is ready' : ''}. Posted as is, X may record it as pasted.`);
+    return head + L(`加一句自己的话再发，比如你的数据、案例或看法${whereText(o, en)}。原样发出，X 可能记成粘贴。`,
+      `Add a line of your own before posting, such as your data, a case or your view${whereText(o, en)}. Posted as is, X may record it as pasted.`);
   }
 
-  /** 写稿面板提示后面补的一句：面板没有关闭，或改开了带草稿的新标签页时看得到 */
-  function panelNote(note, text, en, add) {
-    const marks = marksIn(text).length;
+  /** 写稿面板提示后面补的一句：面板没有关闭，或改开了带草稿的新标签页时看得到。hint 见 onFilled 的 ui */
+  function panelNote(note, text, en, hint) {
+    const { add, after: quote } = hint || {};
+    const { marks, after } = spotOf(text, quote);
     const todo = marks
       ? (en ? 'Replace the placeholders with your own content before posting' : '发之前把【待补充】换成你自己的内容')
-      : (en ? 'Add a line of your own before posting' : '发之前加一句自己的话');
+      : (en ? `Add a line of your own${after ? ` after “${after}”` : ''} before posting` : `发之前${after ? `在「${after}」后面` : ''}加一句自己的话`);
     const eg = !marks && add ? (en ? `, for example: “${add}”` : `，比如「${add}」`) : '';
     return `${note}${en ? '. ' : '。'}${todo}${eg}`;
   }
@@ -286,18 +381,19 @@ button:hover{background:rgba(29,155,240,.14)}.dark button{color:#8b98a5}`;
 
   /**
    * share.js 填好文字、不自动发布时调用。ctx：{ editor, button（发布按钮，可能为空）, text（填入的全文）, quoted }；
-   * ui：{ en, dark, add（usableAdd 核对过的那句，可能为空；草稿有标记时先补标记，不显示它） }。
+   * ui：{ en, dark, add（usableAdd 核对过的那句，可能为空；草稿有标记时先补标记，不显示它）, after（AI 说它该接在哪句后面，照抄的原文，可能为空） }。
    * 出错时只是没有光标定位或提醒，不影响填入的结果。
    */
   function onFilled(ctx, ui) {
-    const spot = spotOf(ctx.text);
+    const spot = spotOf(ctx.text, ui && ui.after);
     let placed = false;
     try { placed = place(ctx.editor, ctx.text, spot); } catch { /* 光标留在 X 放的位置 */ }
+    try { if (placed) reveal(ctx.editor); } catch { /* 开始打字时浏览器自己会滚过去 */ }
     const add = spot.marks ? '' : String((ui && ui.add) || '');
-    try { showTip(ctx, { marks: spot.marks, placed, quoted: ctx.quoted || '', add }, ui || {}); } catch { hideTip(); }
+    try { showTip(ctx, { marks: spot.marks, after: spot.after, lost: spot.lost, placed, quoted: ctx.quoted || '', add }, ui || {}); } catch { hideTip(); }
   }
 
-  const api = { spotOf, place, usableAdd, addParts, tipText, panelNote, nextTip, tipPos, anchorOf, onFilled, hideTip };
+  const api = { spotOf, place, usableAdd, hasLine, addParts, tipText, panelNote, nextTip, tipPos, anchorOf, onFilled, hideTip };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { xcosFill: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

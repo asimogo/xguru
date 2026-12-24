@@ -144,17 +144,21 @@ test('可以补上的一句（ADD）：X Creator OS 开启时要求每条附一�
   assert.ok(at > post.indexOf('【每个方向的适用说明与推荐'));
   const reply = C.buildDraftPrompt({ sourceTweet: Object.assign({}, SRC, { isReply: true }), dna, mode: 'reply', templateId: 'witty', lang: 'zh', recommend: true });
   const tail = reply.slice(reply.indexOf('【每条回复另附一句可以补上的话'));
-  assert.match(tail, /代码块后面紧跟一行 `ADD: <一句话>`；不要写进代码块/);
-  assert.match(tail, /接得上这条回复的结尾，并且针对要回复的评论与原帖里的具体内容/);
+  assert.match(tail, /代码块后面紧跟两行：`ADD: <一句话>` 和 `AFTER: <正文里排在它前面的那句>`；都不要写进代码块/);
+  assert.match(tail, /先找正文里最值得补一句的位置[^\n]*不必在末尾：正文结尾已经收住，或者是提问、总结，就不要接在它后面/);
+  assert.match(tail, /和前一句、后一句都接得上，加进去整条读着通顺，不加也完整。要针对要回复的评论与原帖里的具体内容/);
+  assert.match(tail, /AFTER 是这条回复里完整的一句，逐字照抄/);
   assert.match(tail, /与正文用同一种语言和口吻/);
   assert.match(tail, /不要写成创作者的亲身经历、客户或项目；不要出现素材与正文里没有的数字/);
-  assert.match(tail, /想不出有用的一句，就不写这一行/);
+  assert.match(tail, /想不出有用的一句，这两行都不写/);
   assert.match(post.slice(at), /针对参考原推里的具体内容/);
   assert.match(C.buildDraftPrompt({ sourceTweet: {}, dna, mode: 'post', freeWrite: true, topic: '物业 AI', templateId: 'contrarian', lang: 'zh', recommend: true }), /针对创作选题里的具体内容/);
   const en = C.buildDraftPrompt({ sourceTweet: Object.assign({}, SRC, { isReply: true }), dna, mode: 'reply', templateId: 'witty', lang: 'en', recommend: true });
   const enTail = en.slice(en.indexOf('[One optional line'));
   assert.ok(enTail.length > 200 && !/[\u4e00-\u9fff]/.test(enTail));
   assert.match(enTail, /something specific in the comment and its original post/);
+  assert.match(enTail, /`AFTER: <the sentence in the reply it comes right after>`/);
+  assert.match(enTail, /It does not have to be the end/);
 });
 
 test('可以补上的一句（ADD）：跟着各自的草稿，不进正文；写在代码块前后都认得；去重的那条不串到别的草稿', () => {
@@ -179,6 +183,17 @@ test('可以补上的一句（ADD）：跟着各自的草稿，不进正文；�
   // 流式：写到一半
   assert.deepEqual(parse(`${block('甲', A, '', '补充一')}\nANGLE: 乙\n\`\`\`text\n${B}还没写完的部分`).adds, ['补充一', '']);
   assert.deepEqual(parse('').adds, []);
+  // AFTER：该接在哪句后面，跟着各自的那句
+  const at = parse(full.replace('ADD: 补充一', 'ADD: 补充一\n**AFTER:** 第一条回复').replace('ADD: 补充三', 'AFTER：第三条回复的正文内容\nADD: 补充三'));
+  assert.deepEqual([at.adds, at.afters, at.drafts, at.pick], [['补充一', '', '补充三'], ['第一条回复', '', '第三条回复的正文内容'], [A, B, D], 2]);
+  assert.ok(!('afters' in p), '都没写时不带这个字段');
+  assert.deepEqual(parse(`${block('甲', A)}\nAFTER: 只有位置`).adds, ['']);
+  assert.ok(!('afters' in parse(`${block('甲', A)}\nAFTER: 只有位置`)));
+  const both = parse(block('甲', `${A}\n\nADD: 误写在里面\nAFTER: 第一条回复`));
+  assert.deepEqual([both.drafts, both.adds, both.afters], [[A], ['误写在里面'], ['第一条回复']], '两行都误写进代码块时一起拿出来');
+  assert.deepEqual(parse(block('甲', `${A}\nAFTER: 正文自己写的`)).drafts, [`${A}\nAFTER: 正文自己写的`], '没有 ADD 时那行是正文');
+  const bare = parse(`ANGLE: 甲\n${A}，没有代码块\nADD: 补充一\nAFTER: 第一条\nANGLE: 乙\n${B}，没有代码块`);
+  assert.deepEqual([bare.drafts, bare.adds, bare.afters], [[`${A}，没有代码块`, `${B}，没有代码块`], ['补充一', ''], ['第一条', '']]);
   // 不要 ADD 时（X Creator OS 关闭、续写）：返回的字段与解析都和原来一样
   assert.ok(!('adds' in C.parseDraftResponse(full)));
   assert.deepEqual(C.parseDraftResponse(block('甲', `${A}\nADD: 正文自己写的`)).drafts, [`${A}\nADD: 正文自己写的`]);
@@ -193,6 +208,10 @@ test('粗鄙流也附可以补上的一句：单稿与多版本；分析角度�
   assert.deepEqual(XC.draftsFromResult(parse({ draft: 'D', add: '再补一刀' }, 'draft')), { drafts: ['D'], labels: [''], adds: ['再补一刀'] });
   assert.deepEqual(XC.draftsFromResult(parse({ variants: [{ text: 'A', add: 'a1' }, { text: 'B', add: 3 }] }, 'variants')).adds, ['a1', '']);
   assert.ok(!('adds' in XC.draftsFromResult(parse({ draft: 'D', add: ['x'] }, 'draft'))));
+  assert.match(u({ mode: 'draft' }), /不必在末尾[^\n]*addAfter 填正文里排在它前面的那句/);
+  assert.deepEqual(XC.draftsFromResult(parse({ draft: 'D', add: '再补一刀', addAfter: 'D' }, 'draft')), { drafts: ['D'], labels: [''], adds: ['再补一刀'], afters: ['D'] });
+  assert.deepEqual(XC.draftsFromResult(parse({ variants: [{ text: 'A', add: 'a1', addAfter: 'A' }, { text: 'B', add: 'b1', addAfter: 3 }] }, 'variants')).afters, ['A', '']);
+  assert.ok(!('afters' in XC.draftsFromResult(parse({ draft: 'D', addAfter: 'D' }, 'draft'))), '没有那句时不要位置');
 });
 
 test('粗鄙流多版本：提示词要求每版 fit 与推荐序号；推荐字段不合法时不推荐、不拒绝结果；单稿模式没有推荐', () => {
@@ -279,6 +298,8 @@ test('面板状态：推荐只在 X Creator OS 开启时请求；生成完切到
   assert.match(main, /cp\.rec = hit\.rec \? \{/);
   assert.match(main, /if \(cp\.rec && cp\.rec\.adds\) cp\.draftCache\[key\]\.rec\.adds = cp\.rec\.adds\.slice\(\);/);
   assert.match(main, /if \(cp\.rec && Array\.isArray\(hit\.rec\.adds\)\) cp\.rec\.adds = hit\.rec\.adds\.slice\(\);/);
+  assert.match(main, /if \(cp\.rec && cp\.rec\.afters\) cp\.draftCache\[key\]\.rec\.afters = cp\.rec\.afters\.slice\(\);/);
+  assert.match(main, /if \(cp\.rec && Array\.isArray\(hit\.rec\.afters\)\) cp\.rec\.afters = hit\.rec\.afters\.slice\(\);/);
   assert.equal((main.match(/C\.parseDraftResponse\((?:partialText|res\.text), \{ adds: recOn \}\)/g) || []).length, 2, '关闭 X Creator OS 时解析与上游相同');
   assert.match(main, /cp\.rec = snapshot\.rec;/);
   assert.match(main, /cp\.rec = copilotRecFrom\(d, d\.drafts\.length\);\n\s+applyCopilotPick\(cp\);/);
@@ -294,6 +315,7 @@ test('面板状态：推荐只在 X Creator OS 开启时请求；生成完切到
   assert.equal(fns.copilotRecFrom({ fits: ['', ''], pick: -1 }, 2), null, '什么推荐信息都没有：与上游相同');
   assert.equal(fns.copilotRecFrom(null, 3), null);
   assert.deepEqual(fns.copilotRecFrom({ fits: ['', ''], pick: -1, adds: ['', ' 补一句 '] }, 2), { pick: -1, reason: '', fits: ['', ''], adds: ['', '补一句'] });
+  assert.deepEqual(fns.copilotRecFrom({ fits: [], pick: -1, adds: ['a', 'b'], afters: [' x ', ''] }, 2).afters, ['x', '']);
   assert.ok(!('adds' in fns.copilotRecFrom(Object.assign({ adds: ['', '', ''] }, parsed), 3)));
   const cp = (o) => Object.assign({ drafts: ['a1', 'b2', 'c3'], draftIdx: 0, text: 'a1', rec: { pick: 2, reason: '', fits: [] } }, o);
   const a = cp();

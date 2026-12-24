@@ -17,10 +17,14 @@
   const REPOST_ITEM_RE = /^(?:un)?retweetConfirm$/;
   const QUOTE_ITEM_RE = /^(?:引用|引用帖子|引用推文|引用貼文|引用贴文|Quote|Quote post|Repost as quote)$/i;
 
-  /** 这份草稿要引用的推文：{ id, handle, url }；不是引用短评、自由写作、拆解来的（只借结构）或没有原推链接时为 null */
+  /**
+   * 这份草稿要引用的推文：{ id, handle, url }；不引用或没有原推链接时为 null。
+   * 选题工作台带来的稿看「怎么发」，与写法无关；其他的稿只有「引用短评」才引用，自由写作与拆解来的（只借结构）不引用。
+   */
   function targetFor(cp) {
-    if (!cp || cp.mode !== 'post' || cp.freeWrite || cp.fromBreakdown) return null;
-    if ((cp.generatedTemplateId || cp.templateId) !== 'quote') return null;
+    if (!cp || cp.mode !== 'post' || cp.fromBreakdown) return null;
+    const as = C().sendAsOf(cp);
+    if (as ? as !== 'quote' : cp.freeWrite || (cp.generatedTemplateId || cp.templateId) !== 'quote') return null;
     const src = cp.source || {};
     if (src.isReply) return null;
     const info = C().parseStatusHref(src.url);
@@ -105,7 +109,21 @@
     return env.composerEditor() ? 'unsure' : '';
   }
 
-  const api = { targetFor, findRepostButton, findQuoteItem, hasQuoteCard, openQuoteComposer };
+  /* 选题工作台带来的稿可以随时改「怎么发」。填入时 X 上可能还开着上一次的编辑框，而回复框里也显示原帖，光看内容分不清是回复还是引用。
+     所以只认自己填过的框：记下它是哪条帖子、哪种发法；其他的一律当作别的框，不往里填 */
+  const boxes = new WeakMap();
+  const boxOf = (editor) => (editor && editor.closest('[role="dialog"]')) || null;
+  function markBox(editor, key) {
+    const box = boxOf(editor);
+    if (box && key) boxes.set(box, key);
+  }
+  /** 页面上开着的编辑框不是为这份稿、这种发法打开的 */
+  function otherBox(editor, key) {
+    const box = boxOf(editor);
+    return Boolean(box && key && boxes.get(box) !== key);
+  }
+
+  const api = { markBox, otherBox, targetFor, findRepostButton, findQuoteItem, hasQuoteCard, openQuoteComposer };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { xcosQuote: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

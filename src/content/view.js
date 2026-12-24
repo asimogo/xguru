@@ -3603,6 +3603,31 @@
     return '';
   }
 
+  const sendName = (as) => {
+    const s = root.XP.opportunity && root.XP.opportunity.SENDS[as];
+    return s ? L(s.zh, s.en) : '';
+  };
+
+  /** 选题工作台带来的稿：面板最上面一句说清会怎么发 */
+  function sendHeadline(as, o) {
+    const who = o.author ? `@${String(o.author).replace(/^@+/, '')}` : L('原帖', 'the original post');
+    const doing = { reply: L(`回复 ${who}`, `a reply to ${who}`), quote: L(`引用 ${who}`, `a quote of ${who}`), post: L(`从 ${who} 这条写一条新帖`, `a new post based on ${who}`) }[as];
+    const how = o.voice ? L(`用「${o.voice}」的口吻`, ` in ${o.voice}'s voice`) : '';
+    if (o.step === 'busy') return L(`正在${how}${doing}：`, `Drafting ${doing}${how}:`);
+    if (o.step === 'done') return L(`写好了，${how}${doing}：`, `Drafted ${doing}${how}:`);
+    return L(`${how}${doing}，选个写法：`, `Pick a style for ${doing}${how}:`);
+  }
+
+  /** 「怎么发」一行：与下面的写法分开，换写法不会改它。how 为简报里 AI 的建议 */
+  function renderSendRow(as, how, busy, full) {
+    const ids = (C && C.SEND_AS) || [];
+    const picks = ids.map((id) => {
+      const hint = how && how.as === id;
+      return `<button type="button" class="cp-co-opt${id === as ? ' on' : ''}" data-act="copilot-send" data-v="${id}" aria-pressed="${id === as ? 'true' : 'false'}"${hint ? ` title="${esc(`${L('AI 建议', 'AI pick')}${how.why ? `：${how.why}` : ''}`)}"` : ''}${busy ? ' disabled' : ''}>${esc(sendName(id))}${hint ? ` <span class="cp-send-rec">${L('建议', 'pick')}</span>` : ''}</button>`;
+    }).join('');
+    return `<div class="cp-co-seg cp-send-seg" role="group" aria-label="${esc(L('怎么发', 'How to send it'))}" data-xcos-send="${as}"><span class="cp-co-k">${L('怎么发', 'Send as')}</span>${picks}</div>${full && how && how.why ? `<div class="opp-meta cp-send-why">${esc(L(`AI 建议${sendName(how.as)}：${how.why}`, `AI suggests ${sendName(how.as).toLowerCase()}: ${how.why}`))}</div>` : ''}`;
+  }
+
   function renderCopilotParts(m, ui) {
     const cp = ui && ui.copilot;
     const isTimelineTrigger = Boolean(cp && cp.source && cp.source.sourceType === 'timeline');
@@ -3617,6 +3642,9 @@
     const src = cp.source || {};
     const isReplyMode = cp.mode === 'reply' || Boolean(src && src.isReply);
     const isBreakdownMode = cp.mode === 'breakdown';
+    /* 选题工作台带来的稿：怎么发与写法分开（copilot.js sendAsOf）；其他入口为空，一切照旧 */
+    const sendAs = C && typeof C.sendAsOf === 'function' ? C.sendAsOf(cp) : '';
+    const asReply = isReplyMode || sendAs === 'reply';
     const srcText = (C && typeof C.pickSourceText === 'function')
       ? C.pickSourceText(src, LANG)
       : String(src.text || '');
@@ -3734,9 +3762,11 @@
     const coOpts = co ? XC.normalizeOptions(co.opts) : null;
     const coarseGen = Boolean(isCoarse && cp.generatedTemplateId === XC.STYLE_ID);
     const coRes = coarseGen && co ? co.result : null;
+    /* 「引用短评」只管写法；怎么发另有一行时不再叫引用 */
+    const tplName = (t) => (sendAs && t.id === 'quote' ? L('短评', 'Short take') : (LANG === 'en' ? t.en : t.zh));
     const activeTplLabel = isCoarse
       ? (LANG === 'en' ? XC.TEMPLATE.en : XC.TEMPLATE.zh)
-      : (activeTplObj ? (LANG === 'en' ? activeTplObj.en : activeTplObj.zh) : activeTpl);
+      : sendAs && activeTplObj ? tplName(activeTplObj) : (activeTplObj ? (LANG === 'en' ? activeTplObj.en : activeTplObj.zh) : activeTpl);
     const drafts = Array.isArray(cp.drafts) ? cp.drafts : [];
     const items = drafts.length ? drafts : (cp.text ? [cp.text] : []);
     const angles = Array.isArray(cp.angles) ? cp.angles : [];
@@ -3854,8 +3884,10 @@
           : L(`结合你的历史爆款风格，基于 @${src.authorHandle || ''} 这条草拟好了：`, `Drafted in your voice based on @${src.authorHandle || ''}'s post:`));
     }
 
+    if (sendAs && (isPreGen || cp.loading || !cp.reason) && !(cp.voiceSyncing && activeVoiceBm)) headline = sendHeadline(sendAs, { author: src.authorHandle, voice: activeVoiceName, step: isPreGen ? 'pick' : cp.loading ? 'busy' : 'done' });
+
     if (isCoarse && (isPreGen || cp.loading || coarseGen)) {
-      const coHead = coarseHeadline({ isPreGen, loading: cp.loading, res: coRes, opts: coOpts, isReplyMode, author: src.authorHandle || '', hasItems: items.length > 0 });
+      const coHead = coarseHeadline({ isPreGen, loading: cp.loading, res: coRes, opts: coOpts, isReplyMode: asReply, author: src.authorHandle || '', hasItems: items.length > 0 });
       if (coHead) headline = coHead;
     }
 
@@ -3916,7 +3948,7 @@
     const buildTplCard = (t) => {
       const on = activeTpl === t.id;
       const ic = copilotTplIconUrl(t);
-      const lb = LANG === 'en' ? t.en : t.zh;
+      const lb = tplName(t);
       const tip = LANG === 'en' ? t.descEn : t.descZh;
       return `<button type="button" class="cp-tpl${on ? ' on' : ''}" data-act="copilot-tpl" data-v="${t.id}" aria-pressed="${on ? 'true' : 'false'}" title="${esc(tip || lb)}">${ic ? `<img class="cp-tpl-ic" src="${esc(ic)}" alt="" aria-hidden="true">` : ''}<span class="cp-tpl-lb">${esc(lb)}</span></button>`;
     };
@@ -3956,6 +3988,8 @@
         : L('已关闭专业视角，点击重新生成', 'Expertise off — regenerate');
     } else if (pendingCoarseOpts && !pendingIdeaChange) {
       pendingBarText = L('粗鄙流设置已更新，点击重新生成', 'Coarse Satire options changed — regenerate');
+    } else if (cv && cv.resend && !pendingIdeaChange) {
+      pendingBarText = L(`已改成「${sendName(sendAs)}」，这一稿是按原来的发法写的；可以直接填，也可以重新生成`, `Now set to "${sendName(sendAs)}". This draft was written for the previous choice: fill it as is, or regenerate`);
     } else if (pendingOpp && !pendingIdeaChange) {
       pendingBarText = L('勾选的材料或规则有变化，点击重新生成', 'Selected material or rules changed — regenerate');
     } else {
@@ -4147,7 +4181,7 @@
         ? L('插件已更新，这个页面还是旧版本，不能生成和保存。改过的内容请先复制，再刷新页面。', 'The extension was updated and this page still runs the old version, so it cannot draft or save. Copy your edits, then reload.')
         : L('插件已更新，这个页面还是旧版本，不能生成和保存。刷新页面后恢复。', 'The extension was updated and this page still runs the old version, so it cannot draft or save. Reload to continue.'))}</span><button type="button" class="cp-mute-act" data-act="xcos-page-reload">${L('刷新页面', 'Reload')}</button></div>` : ''}
       ${srcPreviewHtml}
-      ${voiceSectionHtml}
+      ${sendAs ? renderSendRow(sendAs, cp.research && cp.research.how, Boolean(cp.loading || cp.publishing), isPreGen) : ''}${voiceSectionHtml}
       ${tplRowHtml}
       ${cp.restoredAt && items.length && !cp.loading ? `<div class="cp-restored" data-xcos-restored="1"><span>${esc(L(`已恢复${fmtAgo(cp.restoredAt, m.now)}的草稿`, `Restored draft from ${fmtAgo(cp.restoredAt, m.now)}`))}</span><button type="button" class="cp-mute-act" data-act="copilot-draft-fresh" title="${esc(L('从头开始写；这份草稿仍保留在「未发布草稿」里', 'Start over; this draft stays under Unpublished drafts'))}">${L('重新写', 'Start over')}</button></div>` : ''}
       ${isCoarse ? renderCoarseOptions(coOpts, Boolean(cp.loading), cp.outLang) : ''}
@@ -4170,10 +4204,10 @@
     /* X Creator OS：引用短评填入时直接引用原推（xcos-quote.js） */
     const QT = root.XP && root.XP.xcosQuote;
     const quoteFill = Boolean(QT && !isReplyMode && xcosUiOn() && QT.targetFor(cp));
-    const fillBtnLabel = isReplyMode ? L('填入回复', 'Fill reply') : (quoteFill ? L('引用到 X', 'Quote on X') : L('填入到 X', 'Fill in X'));
+    const fillBtnLabel = asReply ? L('填入回复', 'Fill reply') : (quoteFill ? L('引用到 X', 'Quote on X') : L('填入到 X', 'Fill in X'));
     const pubBtnLabel = cp.publishing && !cp.quoteFilling
-      ? (isReplyMode ? L('正在回复…', 'Replying…') : L('正在发布…', 'Posting…'))
-      : (isReplyMode ? L('一键回复', '1-Click Reply') : L('一键 X 发布', '1-Click Post'));
+      ? (asReply ? L('正在回复…', 'Replying…') : L('正在发布…', 'Posting…'))
+      : (asReply ? L('一键回复', '1-Click Reply') : L('一键 X 发布', '1-Click Post'));
     const actionDisabled = !activeText || cp.loading || cp.publishing || Boolean(cp.research && (!cv || cv.problem)); // 研究入口判断不了时不让填入
     const safetyApi = root.XP && root.XP.safety;
     const showPublishBtn = !safetyApi || typeof safetyApi.allows !== 'function' || safetyApi.allows('autoPublishClick');
@@ -4226,7 +4260,7 @@
           <span class="cp-cc-foil" aria-hidden="true"></span>
         </div>`
       : '';
-    const engineNoteHtml = isCoarse ? renderCoarseEngineNote(isReplyMode) : `${renderCopilotGrokQuotaNotice(m)}${renderCopilotXcosEngineNote(m, isReplyMode ? 'reply' : 'post', expView ? { expertise: expView.on } : undefined)}`;
+    const engineNoteHtml = isCoarse ? renderCoarseEngineNote(asReply) : `${renderCopilotGrokQuotaNotice(m)}${renderCopilotXcosEngineNote(m, isReplyMode ? 'reply' : 'post', expView ? { expertise: expView.on } : undefined)}`;
     const mainHtml = `${bodyHtml}${engineNoteHtml}${footHtml}`;
     return { headHtml, ideaHtml, personaHtml, mainHtml, isCasting: Boolean(cp.loading), castCardHtml, hasVoiceCard: Boolean(activeVoiceBm) };
   }

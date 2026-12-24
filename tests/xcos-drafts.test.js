@@ -58,6 +58,8 @@ test('每条可以补上的一句跟着草稿存；以前存的没有，读出�
   assert.ok(!('adds' in entryOf().versions.k1.rec));
   const odd = entryOf({ draftCache: { k1: version(['一', '二'], { rec: Object.assign({}, rec, { adds: [{}, 'x'.repeat(900), '多出来的'] }) }) } });
   assert.deepEqual(odd.versions.k1.rec.adds.map((a) => a.length), [0, 300]);
+  assert.ok(!('afters' in odd.versions.k1.rec));
+  assert.deepEqual(entryOf({ draftCache: { k1: version(['一', '二'], { rec: Object.assign({}, rec, { afters: ['', '接在这句后面', '多的'] }) }) } }).versions.k1.rec.afters, ['', '接在这句后面']);
 });
 
 test('什么时候存：有正文的写稿与回复才存；生成中、拆解、续写、空稿不存', () => {
@@ -107,6 +109,15 @@ test('同一条推文接回最近一份；已填入 X、自由写作、拆解来
   assert.equal(DR.findForSource(list, '9', 'post'), null);
   assert.equal(DR.findForSource(list, '', 'post'), null);
   assert.equal(DR.findForSource([at('free01', NOW, { freeWrite: true }), at('brk001', NOW, { fromBreakdown: true })], '2001', 'post'), null);
+});
+
+test('怎么发跟着草稿存：接回后还是回复、引用或新帖；回复的那份从「帮我评价」接回，不会当成写稿', () => {
+  for (const sendAs of ['reply', 'quote', 'post']) assert.equal(DR.normalizeEntry(clone(entryOf({ sendAs })), NOW).sendAs, sendAs);
+  for (const cp of [{}, { sendAs: '' }, { sendAs: 'dm' }, { sendAs: 'quote', mode: 'reply' }]) assert.ok(!('sendAs' in entryOf(cp)), JSON.stringify(cp));
+  const reply = Object.assign(entryOf({ sendAs: 'reply' }), { updatedAt: NOW });
+  assert.equal(DR.findForSource([reply], '2001', 'post'), null);
+  assert.equal(DR.findForSource([reply], '2001', 'reply'), reply);
+  assert.deepEqual(['reply', 'quote'].map((sendAs) => DR.describe(entryOf({ sendAs })).mode), ['reply', 'post']);
 });
 
 test('刷新后自动接回：离开时开着、同一页、2 分钟内、没填入 X', () => {

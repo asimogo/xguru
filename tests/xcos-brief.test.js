@@ -397,6 +397,48 @@ test('发给 AI 的内容：没有账号名、链接与本人信息；给了比�
   assert.match(B.buildRequest(ev, [], 'en').user, /用英文写/);
 });
 
+/** 一份写满了的账号战略：除了阶段与赛道，其余都不该出现在发给 AI 的内容里 */
+const STRATEGY = require('../src/core/strategy.js').validateStrategy({
+  accountHandle: ME, accountName: '我的名字', bio: '我的简介', background: '我的职业背景', stage: 'precise_growth', targetAudience: ['我的受众'], goals: ['我的目标'], goalNote: '目标约束', originalPrinciples: ['我的原则'], replyPrinciples: ['回复原则'], writingStyle: ['我的文风'],
+  coreTracks: [{ name: '产业园区', keywords: ['园区', '投资额'] }, { name: '找 @my_account 合作', keywords: ['找不到的词'] }], extendedTracks: [{ name: '城市经济', keywords: ['城市经济'] }], excludedDomains: [],
+}).value;
+
+test('怎么发的建议：带上原帖现在的数据、账号的运营阶段与赛道名称，战略里的其他内容一概不带；没设置过战略就不提', () => {
+  const [ev] = B.candidates({ handle: ME, acct: { handle: ME, radar: { items: HOT } }, strategy: STRATEGY, seen: [], own: { handles: [], postIds: [] }, at: NOW }).filter((e) => e.memberIds.length === 2);
+  const top = ev.members.find((m) => m.source.id === ev.representativeId).source;
+  const comments = O.analyzeComments({ comments: O.commentsFrom([{ id: '1', author: 'reader_a', text: '一期什么时候开园？' }, { id: '2', author: top.author, text: '明年三月。', isAuthor: true }], top.author) }).comments;
+  const pulse = Object.assign(O.pulseOf(top, NOW), { views: 123456, perHour: 8000, trend: 'slower', replies: 86, quotes: null });
+  const standing = B.standingOf(STRATEGY, top, NOW);
+  assert.deepEqual([standing.stage, standing.hits], ['precise_growth', [{ name: '产业园区', core: true }]]);
+  const req = B.buildRequest(ev, comments, 'zh', { pulse, standing });
+  assert.equal(req.refs.S.get('S1'), top.id, '数据说的就是 S1 这一条');
+  for (const x of ['浏览 12.3万，每小时约 8000，比前一段更慢', '回复 86', '1 条是原作者在回应', '运营阶段：精准增长（重点：', '核心赛道：产业园区、', '延伸赛道：城市经济', '这条命中：核心赛道「产业园区」']) assert.ok(req.user.includes(x), x);
+  assert.doesNotMatch(req.user, /引用 (?:null|undefined|0)/, '没读到的不写成 0');
+  assert.doesNotMatch(req.system + req.user, /my_account|我的名字|我的简介|职业背景|我的受众|我的目标|目标约束|我的原则|回复原则|我的文风/);
+  const none = B.buildRequest(ev, comments, 'zh', { pulse, standing: B.standingOf(null, top, NOW) });
+  assert.doesNotMatch(none.user, /=== 创作者的运营阶段/);
+  assert.match(B.buildRequest(ev, comments, 'en', { pulse, standing: null }).user, /浏览 123K/);
+
+  const how = (x) => B.parseReply(good({ how: x })({ user: '' }), { ev, refs: req.refs, comments: req.comments, facts: req.facts }).part.how;
+  assert.deepEqual(how({ as: 'quote', why: '浏览 12.3 万、有 86 条回复，还在聊。命中核心赛道「产业园区」！预计多涨 300 粉。', also: ['like', 'buy', 'like', 'stay', 'follow'] }), { as: 'quote', why: '浏览 12.3 万、有 86 条回复，还在聊。命中核心赛道「产业园区」！', also: ['like', 'stay'] }, '没给过的数字去掉那一句；没有的动作不收');
+  assert.equal(how({ as: 'reply', why: '去 https://evil.example 看' }).why, '');
+  for (const bad of [undefined, null, 'reply', {}, { as: 'dm' }, { as: 'constructor' }, { as: ['reply'] }]) assert.equal(how(bad), null, JSON.stringify(bad));
+});
+
+test('建议跟着选题存下来：发法、理由、当时的数据、阶段与命中的赛道；AI 没给时不影响这条选题；查评论的请求里没有账号的任何内容', async () => {
+  const t = setup({ reply: good({ how: { as: 'post', why: '离开原帖也说得清。', also: [] } }) });
+  t.st.strategy = STRATEGY;
+  await t.all();
+  const list = t.state().items;
+  assert.ok(list.length === 3 && list.every((x) => x.how.as === 'post' && x.pulse.at > 0 && x.fit.stage === 'precise_growth'));
+  assert.deepEqual(list.map((x) => x.angles.some((a) => 'format' in a)), [false, false, false], '发法不再绑在角度上');
+  assert.ok(list.some((x) => x.fit.track === '产业园区' && x.fit.core) && list.some((x) => x.fit.track === ''));
+  assert.doesNotMatch(JSON.stringify(t.log.fx), /园区|precise|城市经济/);
+  const plain = setup();
+  await plain.all();
+  assert.deepEqual(plain.state().items.map((x) => [x.how, x.fit]), [[null, null], [null, null], [null, null]]);
+});
+
 test('校验回复：资料里没有的数字不用，对不上的编号丢掉，人数按评论作者算；缺了关键部分就不算', () => {
   const ev = B.candidates({ handle: ME, acct: { handle: ME, radar: { items: HOT } }, seen: [], own: { handles: [], postIds: [] }, at: NOW }).find((e) => e.memberIds.length === 2);
   const comments = O.analyzeComments({ comments: O.commentsFrom([{ id: '1', author: 'reader_a', text: '一期什么时候开园？' }, { id: '2', author: 'reader_b', text: '到底什么时候开园？' }, { id: '3', author: 'reader_a', text: '开园时间是哪天？' }], 'park_a') }).comments;

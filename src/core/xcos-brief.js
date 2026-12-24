@@ -5,7 +5,8 @@
  * 不变量：
  *  - 只有单独的开关打开后才运行；一次只备一条，每一步之前都重新核对开关、账号与数据还在不在。
  *  - 次数上限先记账、再发请求：模型请求全天的上限按条数算（12 条 20 次），到一个时间点放开一份；自动查公开帖子的评论默认最多 5 条，用户可以改成每条都查。后台中途被关掉也不会多用。
- *  - 本人的帖子、本人的回复不进候选，也不发出去；发给模型的内容去掉账号名与链接，不带战略、草稿与个人经历。
+ *  - 本人的帖子、本人的回复不进候选，也不发出去；发给模型的内容去掉账号名与链接，不带草稿与个人经历。
+ *  - 账号战略里只有运营阶段与赛道名称会发给模型（用户要求，2026-12-24），只用来建议「怎么发」；背景、受众、目标与原则不带。查外部公开资料的请求里什么都不带。
  *  - 模型只归纳、只提问：数字要在资料里找得到，人数由本地重算；不替作者写经历，不判断真假。
  *  - 硬盘上只留归纳后的文字、编号与链接；帖子与评论原文只放浏览器内存。
  */
@@ -18,6 +19,7 @@
   const AB = () => (isNode ? require('./ai-brain.js') : root.XP.aiBrain);
   const PF = () => (isNode ? require('./prefilter.js') : root.XP.prefilter);
   const SF = () => (isNode ? require('./safety.js') : root.XP.safety);
+  const ST = () => (isNode ? require('./strategy.js') : root.XP.strategy);
 
   const KEY_PREFIX = 'xcos:brief:';
   const USAGE_KEY = 'xcos:brief-usage'; // 只有日期与次数。清除数据时留着，否则清一次就能多用一轮
@@ -33,7 +35,6 @@
   const LOG_DAYS = 14;
   const ENOUGH = 5; // 本机已读到这么多条评论，就不再去外面查
   const MIN_LETTERS = 20; // 正文太短的没什么可写
-  const MAX_SAY = 300;
 
   const plain = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
   const line = (s, n) => String(s == null ? '' : s).replace(/\u0000/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -51,13 +52,17 @@
   /* ---------- 存储结构 ---------- */
 
   const STATUS = new Set(['new', 'used', 'skipped']);
-  const FORMATS = ['reply', 'quote', 'post']; // 长文要先有提纲与自己的记录，到详情里再选
   const gainType = (v) => (OP().GAIN_TYPES.some((t) => t.id === v) ? v : '');
 
   function cleanAngle(a) {
     const title = plain(a) ? line(a.title, 120) : '';
-    return title ? { title, gain: line(a.gain, 300), format: FORMATS.includes(a.format) ? a.format : 'post' } : null;
+    return title ? { title, gain: line(a.gain, 300) } : null;
   }
+
+  /** 给建议时依据的数据：什么时候读到的、多少浏览、每小时多少；没读到的是 null */
+  const cleanPulse = (p) => (plain(p) && whole(p.at) ? { at: whole(p.at), views: Number.isFinite(p.views) ? whole(p.views) : null, perHour: Number.isFinite(p.perHour) ? whole(p.perHour) : null } : null);
+  /** 给建议时账号在哪个阶段、这条命中哪个赛道；没有设置过账号战略时为 null */
+  const cleanFit = (f) => (plain(f) && ST().STAGE_IDS.includes(f.stage) ? { stage: f.stage, track: line(f.track, 30), core: f.core === true } : null);
 
   function cleanItem(raw) {
     const r = plain(raw) ? raw : {};
@@ -70,6 +75,7 @@
       readers: list(r.readers, 3, (x) => (line(x.question, 160) ? { question: line(x.question, 160), askers: whole(x.askers) } : null)),
       verify: list(r.verify, 2, (x) => (line(x.figure, 40) && line(x.claim, 160) ? { figure: line(x.figure, 40), claim: line(x.claim, 160), where: line(x.where, 160), refs: (Array.isArray(x.refs) ? x.refs : []).filter(isPost).map(String).slice(0, 6) } : null)),
       read: r.read === 'page' || r.read === 'fx' ? r.read : '', sample: whole(r.sample), authors: whole(r.authors), replies: whole(r.replies),
+      how: OP().cleanHow(r.how), pulse: cleanPulse(r.pulse), fit: cleanFit(r.fit), // 以前备好的没有这三项
       day: isDay(r.day) ? r.day : '', batch: isTime(r.batch) ? r.batch : SF().BRIEF.times[whole(r.slot) - 1] || '', extra: r.extra === true, // 以前只记第几批（slot）
     };
   }
@@ -174,6 +180,12 @@
 - verify：最多两个动笔前必须核实的数字。figure 照抄资料里的数字和单位，claim 说明它指什么，where 写该去哪类原始资料核对。你不判断真假。
 - angles：正好两个互不相同的方向，gain 写读者能多知道什么。
 - ask：只有创作者本人答得上的一件事（经历、数据或判断），写成一句具体的问句。不替创作者回答，也不假设创作者去过、用过、做过。
+- how：建议创作者怎么发。as 三选一：reply 回复原帖，quote 引用原帖，post 发新帖（不带原帖）。
+  先看原帖现在的数据和状态：讨论还热、要补的只是一个点，或正好答得上评论里的问题，用 reply；要纠正或接着原帖往下讲、读者得先看到原帖，用 quote；内容离开原帖也成立，或原帖已经没什么人在讨论，用 post。
+  再看创作者的运营阶段和赛道：按这个阶段的重点取舍；命中核心赛道的更值得留在自己主页，没有命中的不必占主页。资料里没有给阶段和赛道时不要猜。
+  why 用一到两句说清依据了哪几项，数字照抄资料，不说「原帖数据显示」这类空话，不编造平台的推荐规则，也不预测效果。
+  also 是除此之外还值得顺手做的，最多两项，没有就写 []：like 给原帖点赞，repost 转推原帖，bookmark 收藏起来过后再看讨论，follow 关注原作者，stay 发出后留在评论区接话。
+运营阶段和赛道只用来写 how，不写进其他字段，也不要据此推断创作者做过什么。
 不构造 URL、实验、个人经历、统计值或读者原话，不使用资料里没有的数字。AI 只提出建议，核实、采用与发布由本人决定。只输出约定的 JSON。`;
 
   const schema = () => `{
@@ -184,21 +196,53 @@
   "known": "读者已经知道什么",
   "readers": [{"question":"读者的问题","commentRefs":["C1"]}],
   "verify": [{"figure":"照抄数字","claim":"这个数字指什么","sourceRefs":["S1"],"where":"去哪里核对"}],
-  "angles": [{"title":"角度","gain":"多给读者什么","format":"${FORMATS.join(' | ')}"}],
+  "angles": [{"title":"角度","gain":"多给读者什么"}],
   "ask": "请创作者回答的一句问句",
-  "askType": "${OP().GAIN_TYPES.map((t) => t.id).join(' | ')}"
+  "askType": "${OP().GAIN_TYPES.map((t) => t.id).join(' | ')}",
+  "how": {"as":"${Object.keys(OP().SENDS).join(' | ')}","why":"为什么这样发","also":["${Object.keys(OP().ALSO).join(' | ')}"]}
 }`;
 
-  /** 一条候选的请求：{ system, user, refs, comments }。comments 是真正发出去的那几条，用来重算人数 */
-  function buildRequest(ev, comments, lang) {
+  const short = (n, unit, name) => `${(n / unit).toFixed(n >= unit * 100 ? 0 : 1).replace(/\.0$/, '')}${name}`;
+  const rough = (n, lang) => (lang === 'en' ? (n >= 1000000 ? short(n, 1000000, 'M') : n >= 1000 ? short(n, 1000, 'K') : String(n)) : n >= 10000 ? short(n, 10000, '万') : String(n));
+  const TREND = { faster: '，比前一段更快', slower: '，比前一段更慢', steady: '，和前一段差不多' };
+
+  /** 原帖现在的数据和状态，一行一项；没读到的不写 */
+  function pulseText(p, comments, lang) {
+    const count = (n, name) => (n === null || n === undefined ? '' : `${name} ${rough(n, lang)}`);
+    const age = p.hours === null ? '' : p.hours < 1 ? '发布不到 1 小时' : `发布 ${Math.round(p.hours)} 小时`;
+    const mine = comments.filter((c) => c.isAuthor).length;
+    return [age, p.views === null ? '' : `浏览 ${rough(p.views, lang)}${p.perHour === null ? '' : `，每小时约 ${rough(p.perHour, lang)}${TREND[p.trend] || ''}`}`,
+      [count(p.replies, '回复'), count(p.likes, '点赞'), count(p.reposts, '转推'), count(p.quotes, '引用'), count(p.bookmarks, '收藏')].filter(Boolean).join('，'),
+      comments.length ? `这次读到 ${comments.length} 条评论${mine ? `，其中 ${mine} 条是原作者在回应` : ''}` : ''].filter(Boolean).map((x) => `- ${x}`).join('\n');
+  }
+
+  /** 账号战略里与「怎么发」有关的两项：运营阶段与赛道。其余一概不取；没有设置过时为 null */
+  function standingOf(strategy, source, at) {
+    if (!strategy || !ST().STAGE_IDS.includes(strategy.stage)) return null;
+    const names = (list) => (Array.isArray(list) ? list : []).map((t) => line(OP().redact(t.name), 30)).filter(Boolean).slice(0, 12);
+    const hits = OP().tracksOf(source, strategy, at).slice(0, 3).map((t) => ({ name: line(OP().redact(t.name), 30), core: t.tier === 'core' }));
+    return { stage: strategy.stage, core: names(strategy.coreTracks), extended: names(strategy.extendedTracks), hits };
+  }
+
+  function standingText(s) {
+    const { label, focus } = ST().stageById(s.stage);
+    return [`运营阶段：${label}（重点：${focus.join('；')}）`, s.core.length ? `核心赛道：${s.core.join('、')}` : '', s.extended.length ? `延伸赛道：${s.extended.join('、')}` : '',
+      s.hits.length ? `这条命中：${s.hits.map((t) => `${t.core ? '核心' : '延伸'}赛道「${t.name}」`).join('、')}` : '这条没有命中赛道关键词（关键词可能漏掉，按内容判断是否相关）'].filter(Boolean).map((x) => `- ${x}`).join('\n');
+  }
+
+  /** 一条候选的请求：{ system, user, refs, comments, facts }。comments 是真正发出去的那几条，用来重算人数；o：{ pulse, standing }，只用来建议怎么发 */
+  function buildRequest(ev, comments, lang, o) {
+    const { pulse, standing } = o || {};
     const picked = comments.filter((c) => c.kind !== 'noise' && c.kind !== 'other');
     const { refs, parts } = OP().materialBlock({ sources: ev.members, comments: picked, none: '（没有读到评论，readers 写空数组）' });
     const clash = ev.conflicts.filter((c) => c.kind === 'conflict').slice(0, 2).map((c) => `- ${c.measure}：${c.a.raw} 与 ${c.b.raw}`);
+    const facts = [pulse ? `=== 原帖（S1）现在的数据 ===\n${pulseText(pulse, picked, lang)}` : '', standing ? `=== 创作者的运营阶段和赛道（只用来写 how） ===\n${standingText(standing)}` : ''].filter(Boolean);
     const user = parts.concat(
       clash.length ? `=== 本地比对出的数字分歧 ===\n${clash.join('\n')}` : [],
+      facts,
       `=== 资料区结束 ===\n${lang === 'en' ? '所有文字字段用英文写，figure 仍照抄原文。' : '所有文字字段用简体中文写。'}只输出一个 JSON 对象，结构如下（字段名不变，没有内容的数组写 []）：\n${schema()}`,
     ).join('\n\n');
-    return { system: SYSTEM, user, refs, comments: picked };
+    return { system: SYSTEM, user, refs, comments: picked, facts: facts.join('\n') };
   }
 
   /* ---------- 校验回复 ---------- */
@@ -232,9 +276,13 @@
       const claim = str(x.claim, 160);
       return from.length && claim ? { figure, claim, where: grounded(str(x.where, 160)), refs: from } : null;
     }).filter(Boolean).slice(0, 2);
-    const angles = rows(j.angles).map((x) => cleanAngle({ title: grounded(str(x.title, 120)), gain: grounded(str(x.gain, 300)), format: x.format })).filter((a) => a && a.gain)
+    const angles = rows(j.angles).map((x) => cleanAngle({ title: grounded(str(x.title, 120)), gain: grounded(str(x.gain, 300)) })).filter((a) => a && a.gain)
       .filter((a, i, list) => list.findIndex((b) => tight(b.title) === tight(a.title)) === i).slice(0, 2);
-    const part = { topic: grounded(str(j.topic, 80)), why: grounded(str(j.why, 300)), known: grounded(str(j.known, 300)), ask: grounded(str(j.ask, 160)), type: gainType(j.askType), readers, verify, angles };
+    // 发法建议：理由里带了没给过的数字，只去掉那一句；整条认不出时没有建议，不影响其余内容
+    const figures = (s) => (TM().foldText(s).replace(/(\d),(?=\d{3})/g, '$1').match(/\d+(?:\.\d+)?\s*(?:[万亿千%]|[km]\b)?/gi) || []).map((x) => x.replace(/\s/g, '').toLowerCase());
+    const known = new Set(figures(`${o.facts || ''}\n${pool[0].text}`));
+    const how = plain(j.how) ? OP().cleanHow(Object.assign({}, j.how, { why: str(j.how.why, 400).split(/(?<=[。！？!?；;])|(?<=\.\s)/).filter((s) => figures(s).every((n) => known.has(n))).join('') })) : null;
+    const part = { how, topic: grounded(str(j.topic, 80)), why: grounded(str(j.why, 300)), known: grounded(str(j.known, 300)), ask: grounded(str(j.ask, 160)), type: gainType(j.askType), readers, verify, angles };
     if (!part.topic || !part.ask || !angles.length) return fail('incomplete');
     return { ok: true, code: '', worth: true, reason: '', part };
   }
@@ -357,22 +405,25 @@
       if (got.busy) return rest(j, 'waiting', 'fx_busy'); // 一次补好几批时会遇到。下次来问时接着备这一条，不出一条没有评论的
       await check(j);
 
-      const req = buildRequest(ev, got.list, j.lang);
+      const top = headOf(ev).source;
+      const pulse = OP().pulseOf(top, j.at);
+      const standing = standingOf(c.strategy, top, j.at);
+      const req = buildRequest(ev, got.list, j.lang, { pulse, standing });
       j.requestId = `brief-${j.at.toString(36)}-${j.usage.ai}`;
       const res = await env.ai({ requestId: j.requestId, system: req.system, user: req.user, onAttempt: async () => { await check(j); await spend(j, 'ai'); } });
       j.requestId = '';
       await check(j);
       if (!res || !res.ok) return failed(j, res || {});
-      const p = parseReply(res.text, { ev, refs: req.refs, comments: req.comments });
+      const p = parseReply(res.text, { ev, refs: req.refs, comments: req.comments, facts: req.facts });
       if (!p.ok || !p.worth) return drop();
 
-      const head = headOf(ev).source;
       const item = cleanItem(Object.assign({}, p.part, {
-        id: head.id, author: head.author, publishedAt: head.publishedAt, at: env.now(), status: 'new', read: got.from, sample: got.sample,
-        authors: ev.authors, replies: head.metrics.replies, day: j.day, batch: j.plan.times[j.slots - 1], extra: j.extra,
+        pulse, fit: standing ? { stage: standing.stage, track: standing.hits.length ? standing.hits[0].name : '', core: Boolean(standing.hits.length && standing.hits[0].core) } : null,
+        id: top.id, author: top.author, publishedAt: top.publishedAt, at: env.now(), status: 'new', read: got.from, sample: got.sample,
+        authors: ev.authors, replies: top.metrics.replies, day: j.day, batch: j.plan.times[j.slots - 1], extra: j.extra,
       }));
       if (!item) return drop();
-      await env.keep(j.handle, ev.members.filter((m) => m.source === head).concat(ev.members.filter((m) => m.source !== head)).slice(0, 3).map((m) => ({ source: m.source, replies: m.source.id === head.id ? got.replies : [], brief: true })));
+      await env.keep(j.handle, ev.members.filter((m) => m.source === top).concat(ev.members.filter((m) => m.source !== top)).slice(0, 3).map((m) => ({ source: m.source, replies: m.source.id === top.id ? got.replies : [], brief: true })));
       await check(j);
       return settle('added', item);
     }
@@ -441,7 +492,7 @@
     return { step, stop, hold };
   }
 
-  const api = { KEY_PREFIX, USAGE_KEY, ASK, slotOf, dayBefore, RUNNING_MS, LOG_DAYS, MAX_SAY, SYSTEM, storageKey, cleanItem, normalizeState, roll, statsOf, usageOf, applyOp, candidates, buildRequest, parseReply, createRunner };
+  const api = { KEY_PREFIX, USAGE_KEY, ASK, slotOf, dayBefore, RUNNING_MS, LOG_DAYS, SYSTEM, storageKey, cleanItem, normalizeState, roll, statsOf, usageOf, applyOp, candidates, standingOf, buildRequest, parseReply, createRunner };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { xcosBrief: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

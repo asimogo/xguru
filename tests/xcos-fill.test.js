@@ -36,8 +36,51 @@ test('位置：有【待补充】时选中第一处整个标记；没有时在�
   assert.equal(F.spotOf('A【待查】B【待補充：面積】C').marks, 2);
   assert.equal(cut('costs [VERIFY: price] per sqm'), '[VERIFY: price]');
   assert.equal(cut('价格【待补充：没有右括号\n下一行'), '【待补充：没有右括号', '缺右括号时只到行尾');
-  assert.deepEqual(F.spotOf('第一行\n第二行  \n'), { start: 7, end: 7, marks: 0 });
-  assert.deepEqual(F.spotOf('【重点】已经核实'), { start: 8, end: 8, marks: 0 }, '普通的方括号不算');
+  const plain = { marks: 0, after: '', lost: false };
+  assert.deepEqual(F.spotOf('第一行\n第二行  \n'), { start: 7, end: 7, ...plain });
+  assert.deepEqual(F.spotOf('【重点】已经核实'), { start: 8, end: 8, ...plain }, '普通的方括号不算');
+});
+
+const LONG = '我覺得這件事，最關鍵的一個細節沒講清楚。\n\n兩個人一起去登記，\n到底是哪種情況？\n\n1，兩個人拿著證件，直接去前台\n\n2，一個人先開好房，晚上又帶人回來\n\n這完全是兩碼事啊！\n\n我就想知道，\n\n老老實實登記，還會拒絕嗎？\n\n這個搞清楚了，再聊到底禁的是啥。\n\n#越南 #酒店';
+
+test('位置：AI 指了接在哪句后面时停在那句后面；不看简繁、引号与标点；只抄半句时算到整句结束', () => {
+  const at = (q, text = LONG) => { const s = F.spotOf(text, q); assert.equal(s.start, s.end); return [text.slice(0, s.start).split('\n').pop(), s.after, s.lost]; };
+  const hit = ['這完全是兩碼事啊！', '這完全是兩碼事啊！', false];
+  for (const q of ['這完全是兩碼事啊！', '这完全是两码事啊', '「這完全是兩碼事」', '**這完全是兩碼事啊！**']) assert.deepEqual(at(q), hit, q);
+  assert.deepEqual(at('兩個人一起去登記，到底是哪種情況？'), ['到底是哪種情況？', '到底是哪種情況？', false], '跨行的一句');
+  assert.deepEqual(at('2，一個人先開好房，晚上又帶人回來'), ['2，一個人先開好房，晚上又帶人回來', '…個人先開好房，晚上又帶人回來', false], '称呼太长时只留结尾');
+  const en = 'Rent is 7.5 USD. "It depends," he said. Ask first!😂 Then sign.\nDone.';
+  const upToEn = (q) => en.slice(0, F.spotOf(en, q).start);
+  assert.equal(upToEn('rent is 7.5 usd'), 'Rent is 7.5 USD.', '小数点不是句号');
+  assert.equal(upToEn('It depends'), 'Rent is 7.5 USD. "It depends," he said.');
+  assert.equal(upToEn('Ask first!'), 'Rent is 7.5 USD. "It depends," he said. Ask first!😂', '跟在后面的表情算这句的');
+  assert.equal(F.spotOf(en, 'Ask first!').after, '…depends," he said. Ask first!😂', '不从单词中间切开');
+  assert.equal(F.spotOf('他说「不行。」然后走了。最后', '他说「不行').start, 7, '后引号算这句的');
+});
+
+test('位置：AI 指的那句草稿里没有、有好几处、就是最后一句或在标签里时，停在正文末尾；有【待补充】时先补标记', () => {
+  const end = LONG.indexOf('\n\n#越南');
+  for (const [q, lost] of [['草稿裡沒有的一句', true], ['兩個人', true], ['啊', true], ['！！', true], ['再聊到底禁的是啥。', false], ['#越南 #酒店', false], ['', false], [null, false], [undefined, false]]) {
+    assert.deepEqual(F.spotOf(LONG, q), { start: end, end, marks: 0, after: '', lost }, String(q));
+  }
+  const s = F.spotOf('先看这句。再看【待查】这句。最后。', '先看这句。');
+  assert.deepEqual([s.marks, s.after], [1, '']);
+  const t = Date.now();
+  F.spotOf(`${'正文'.repeat(6000)}。最后`, '正文');
+  F.spotOf(`${'很长的一句。'.repeat(2000)}`, '很长的一句。'.repeat(40));
+  assert.ok(Date.now() - t < 1500, '最长的草稿也不卡');
+});
+
+test('放光标：停在正文中间时，新版与旧版编辑器都放到那句后面', () => {
+  const spot = F.spotOf(LONG, '這完全是兩碼事啊！');
+  const a = area(LONG);
+  assert.equal(F.place(a, LONG, spot), true);
+  assert.deepEqual([a.value.slice(0, a.selectionStart).slice(-9), a.selectionEnd], ['這完全是兩碼事啊！', a.selectionStart]);
+  assert.equal(a.value, LONG);
+  const lines = LONG.split('\n');
+  const { el, nodes, sel } = editable(lines);
+  assert.equal(F.place(el, LONG, spot), true);
+  assert.deepEqual([nodes.indexOf(sel.focusNode), sel.focusOffset, sel.anchorOffset], [lines.indexOf('這完全是兩碼事啊！'), 9, 9]);
 });
 
 test('位置：结尾只有话题标签或链接的行，停在它们前面；正文行里的标签与链接不算', () => {
@@ -99,14 +142,17 @@ test('提醒何时收起：没动时不变；改过一处就收起；还有【�
 });
 
 test('提醒的文字：光标没放好时不说放好了；没确认带上原推时先说；中英文', () => {
-  assert.match(F.tipText({ marks: 0, placed: true }, false), /^加一句自己的话再发.*光标已放好.*可能记成粘贴/);
+  assert.match(F.tipText({ marks: 0, placed: true }, false), /^加一句自己的话再发.*光标已放在正文末尾。.*可能记成粘贴/);
+  assert.match(F.tipText({ marks: 0, placed: true, after: '这是两回事。' }, false), /光标已放在「这是两回事。」后面。/);
+  assert.match(F.tipText({ marks: 0, placed: true, lost: true }, false), /光标已放在正文末尾。/, '没有带那句时不用提');
+  assert.ok(!/光标/.test(F.tipText({ marks: 0, placed: false, after: '这是两回事。' }, false)));
   assert.ok(!/光标/.test(F.tipText({ marks: 0, placed: false }, false)));
   assert.match(F.tipText({ marks: 1, placed: true }, false), /1 处【待补充】，已选中：/);
   assert.match(F.tipText({ marks: 3, placed: true }, false), /3 处【待补充】，已选中第一处/);
   assert.ok(!/选中/.test(F.tipText({ marks: 3, placed: false }, false)));
   assert.match(F.tipText({ marks: 0, placed: true, quoted: 'unsure' }, false), /^先确认带上了原推卡片/);
   assert.ok(!/原推/.test(F.tipText({ marks: 0, placed: true, quoted: 'card' }, false)));
-  for (const o of [{ marks: 0, placed: true, quoted: 'unsure' }, { marks: 1, placed: true }, { marks: 2 }, { marks: 2, edited: true }]) assert.ok(!/[\u4e00-\u9fff]/.test(F.tipText(o, true)));
+  for (const o of [{ marks: 0, placed: true, quoted: 'unsure' }, { marks: 1, placed: true }, { marks: 2 }, { marks: 2, edited: true }, { marks: 0, placed: true, after: 'x' }]) assert.ok(!/[\u4e00-\u9fff]/.test(F.tipText(o, true)));
   assert.equal(F.panelNote('已填入', '正文', false), '已填入。发之前加一句自己的话');
   assert.match(F.panelNote('已填入', '【待补充】', false), /换成你自己的内容$/);
   assert.match(F.panelNote('Loaded', 'text', true), /^Loaded\. Add a line/);
@@ -172,15 +218,19 @@ test('带建议的提醒：敲字时一直在，敲完、写了差不多长的�
 test('带建议的提醒：文字分三段，说明可用可不用、不要粘贴；没有插入或复制按钮；面板提示也带上', () => {
   const add = '先问清楚报价含不含消防验收。';
   const p = F.addParts({ add, placed: true, quoted: 'unsure' }, false);
-  assert.match(p.lead, /^先确认带上了原推卡片。加一句自己的话再发，光标已放好。可以照着敲这句，也可以换成你自己的：$/);
+  assert.match(p.lead, /^先确认带上了原推卡片。加一句自己的话再发，光标已放在正文末尾。可以照着敲这句，也可以换成你自己的：$/);
   assert.equal(p.add, add);
+  assert.match(F.addParts({ add, placed: true, after: '这是两回事。' }, false).lead, /^加一句自己的话再发，光标已放在「这是两回事。」后面。可以照着敲/);
+  assert.match(F.addParts({ add, placed: true, lost: true }, false).lead, /光标在正文末尾，但这句原本不是为末尾写的，放哪里合适你看一下。/);
   assert.match(p.foot, /AI .*不认同就别用.*粘贴进去，X 可能记成粘贴/);
   assert.ok(!/光标/.test(F.addParts({ add, placed: false }, false).lead));
   assert.equal(F.addParts({ add, placed: true, quoted: 'unsure', edited: true }, false).lead, '照着敲完，或换成你自己的说法：');
-  for (const o of [{ add: 'x', placed: true, quoted: 'unsure' }, { add: 'x', edited: true }]) assert.ok(!/[\u4e00-\u9fff]/.test(Object.values(F.addParts(o, true)).join('')));
-  assert.equal(F.panelNote('已填入', '正文', false, add), `已填入。发之前加一句自己的话，比如「${add}」`);
-  assert.equal(F.panelNote('Loaded', 'text', true, 'Ask first.'), 'Loaded. Add a line of your own before posting, for example: “Ask first.”');
-  assert.match(F.panelNote('已填入', '【待补充】', false, add), /换成你自己的内容$/);
+  for (const o of [{ add: 'x', placed: true, quoted: 'unsure' }, { add: 'x', edited: true }, { add: 'x', placed: true, lost: true }, { add: 'x', placed: true, after: 'y' }]) assert.ok(!/[\u4e00-\u9fff]/.test(Object.values(F.addParts(o, true)).join('')));
+  assert.equal(F.panelNote('已填入', '正文', false, { add }), `已填入。发之前加一句自己的话，比如「${add}」`);
+  assert.equal(F.panelNote('Loaded', 'text', true, { add: 'Ask first.' }), 'Loaded. Add a line of your own before posting, for example: “Ask first.”');
+  assert.equal(F.panelNote('已填入', '这是两回事。\n你说呢？', false, { add, after: '这是两回事' }), `已填入。发之前在「这是两回事。」后面加一句自己的话，比如「${add}」`);
+  assert.equal(F.panelNote('Loaded', 'Two things. Agree?', true, { add: '', after: 'Two things.' }), 'Loaded. Add a line of your own after “Two things.” before posting');
+  assert.match(F.panelNote('已填入', '【待补充】', false, { add, after: '' }), /换成你自己的内容$/);
   const src = read('src', 'content', 'xcos-fill.js');
   assert.ok(!/clipboard|copyText/.test(src));
   assert.equal((src.match(/createElement\('button'\)/g) || []).length, 1, '只有关闭按钮');
@@ -202,7 +252,7 @@ test('接线：只在 X Creator OS 开启时；填好才调用；没有输入事
   assert.ok(!/InputEvent|KeyboardEvent|ClipboardEvent|execCommand|dispatchEvent|\.click\(|setRangeText|\.value\s*=[^=]|fetch\(|sendMessage|postMessage|chrome\.|innerHTML/.test(src), '不改文字、不冒充输入、不点按钮、不发请求');
   const main = read('src', 'content', 'main.js');
   assert.match(main, /if \(!FT \|\| !xcosWritingOn\(\)\) return \{\};/);
-  assert.match(main, /const addLine = autoPublish \? '' : copilotAddLine\(ui\.copilot, textToFill\);\n\s+Object\.assign\(fillOpts, xcosFillOpts\(addLine\)\);/);
+  assert.match(main, /const addLine = autoPublish \? null : copilotAddLine\(ui\.copilot, textToFill\);\n\s+Object\.assign\(fillOpts, xcosFillOpts\(addLine\)\);/);
   assert.match(main, /function copilotAddLine\(cp, text\) \{\n\s+if \(!FT \|\| !xcosWritingOn\(\)/, '关闭 X Creator OS 时没有这句');
   const js = JSON.parse(read('manifest.json')).content_scripts.flatMap((c) => c.js || []);
   const at = (f) => js.indexOf(f);

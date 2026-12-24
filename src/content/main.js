@@ -195,7 +195,7 @@
   function openResearchDraft(o) {
     if (!o || !o.research || !C) return false;
     if (o.source && o.source.id) {
-      if (!openDraftFromXcos(o.source, { mode: o.mode, templateId: o.templateId, target: o.target, fresh: true })) return false;
+      if (!openDraftFromXcos(o.source, { mode: o.mode, sendAs: o.sendAs, templateId: o.templateId, target: o.target, fresh: true })) return false;
     } else openCopilotForSource(o.source, '', { mode: 'post', freeWrite: true, topic: o.freeTopic || '', noContextFetch: true, startFresh: true });
     if (!ui.copilot || !ui.copilot.open) return false;
     ui.copilot.research = o.research;
@@ -269,6 +269,7 @@
     }
     openCopilotForSource(source, opts.templateId || '', {
       mode: isReply ? 'reply' : 'post',
+      sendAs: opts.sendAs || '',
       idea: opts.idea || '',
       replyTargetEl: target ? target.tweetContainer : null,
       noContextFetch: true,
@@ -1663,7 +1664,10 @@
   function openCopilotForSource(srcObj, templateId, opts) {
     if (!srcObj || !C) return;
     const o = opts || {};
-    const mode = (o.mode === 'reply' || srcObj.isReply) ? 'reply' : 'post';
+    /* 选题工作台带来的稿：怎么发单独记着，写法照帖子的来；原帖本身是一条回复时也一样 */
+    const sendAs = C.sendAsOf({ mode: 'post', sendAs: o.sendAs });
+    if (sendAs && srcObj.isReply) srcObj = Object.assign({}, srcObj, { isReply: false });
+    const mode = !sendAs && (o.mode === 'reply' || srcObj.isReply) ? 'reply' : 'post';
     const freeWrite = Boolean(o.freeWrite);
     const voiceHandle = resolveInitialVoiceHandle(o.voiceHandle);
     const tpl = templateId || (mode === 'reply'
@@ -1687,6 +1691,7 @@
     ui.copilot = {
       open: true,
       mode,
+      sendAs,
       freeWrite,
       fromBreakdown: Boolean(o.fromBreakdown),
       replyTargetEl: o.replyTargetEl || null,
@@ -2008,20 +2013,22 @@
   /** 「填入」之后放好光标、在编辑框旁提醒加一句自己的话（xcos-fill.js）；X Creator OS 关闭时与上游相同 */
   function xcosFillOpts(add) {
     if (!FT || !xcosWritingOn()) return {};
-    return { onFilled: (ctx) => FT.onFilled(ctx, { en: V.resolveLang(settings && settings.lang) === 'en', dark: isDark(), add: add || '' }) };
+    return { onFilled: (ctx) => FT.onFilled(ctx, Object.assign({ en: V.resolveLang(settings && settings.lang) === 'en', dark: isDark() }, add)) };
   }
 
-  /** 当前这条附带的「可以补上的一句」：写稿时一起生成的，这里不请求 AI。核对不过（usableAdd）时为空，提醒照旧 */
+  /** 当前这条附带的「可以补上的一句」add 与它接在哪句后面 after：写稿时一起生成的，这里不请求 AI。add 核对不过（usableAdd）时为空，光标仍可以停在那里 */
   function copilotAddLine(cp, text) {
-    if (!FT || !xcosWritingOn() || !cp || !cp.rec || !Array.isArray(cp.rec.adds)) return '';
+    if (!FT || !xcosWritingOn() || !cp || !cp.rec || !Array.isArray(cp.rec.adds)) return { add: '', after: '' };
     const i = Number(cp.draftIdx) || 0;
     const src = cp.source || {};
     const thread = Array.isArray(src.threadContext) ? src.threadContext.map((t) => t && t.text) : [];
-    return FT.usableAdd(cp.rec.adds[i], {
+    const add = FT.usableAdd(cp.rec.adds[i], {
       text,
       original: Array.isArray(cp.firstDrafts) ? cp.firstDrafts[i] : '',
       refs: [src.text, src.originalText, src.translatedText, cp.generatedIdea, cp.generatedTopic, ...thread],
     });
+    /* 已经自己写进去了就不用再指位置 */
+    return { add, after: !FT.hasLine(text, cp.rec.adds[i]) && Array.isArray(cp.rec.afters) ? cp.rec.afters[i] || '' : '' };
   }
 
   /** source 为原推（原创的参考推文；回复为要回复的推文或评论）；没有原推时按账号战略的主要语言，再没有则按界面语言 */
@@ -2095,7 +2102,7 @@
 
   /* ---------- X Creator OS · 写稿方向推荐：每个方向一句「适合什么情况」，推荐一条并附理由；只是建议，不预测流量 ---------- */
 
-  /** parseDraftResponse / draftsFromResult 的推荐 → 面板状态 { pick, reason, fits }；没有任何推荐信息时为 null */
+  /** parseDraftResponse / draftsFromResult 的推荐 → 面板状态 { pick, reason, fits, adds?, afters? }；没有任何推荐信息时为 null */
   function copilotRecFrom(parsed, n) {
     if (!parsed) return null;
     const count = Number(n) || 0;
@@ -2104,7 +2111,8 @@
     const reason = pick >= 0 ? String(parsed.pickReason || '').trim() : '';
     const adds = Array.isArray(parsed.adds) ? parsed.adds.slice(0, count).map((a) => String(a || '').trim()) : [];
     if (pick < 0 && !fits.some(Boolean) && !adds.some(Boolean)) return null;
-    return Object.assign({ pick, reason, fits }, adds.some(Boolean) ? { adds } : null);
+    const afters = Array.isArray(parsed.afters) ? parsed.afters.slice(0, count).map((a) => String(a || '').trim()) : [];
+    return Object.assign({ pick, reason, fits }, adds.some(Boolean) ? { adds } : null, afters.some(Boolean) ? { afters } : null);
   }
 
   /** 生成完成后切到推荐的那条；用户在生成过程中点选或修改过就不切 */
@@ -2167,6 +2175,7 @@
       coarseGenKey: XC && cp.generatedTemplateId === XC.STYLE_ID && cp.coarse ? cp.coarse.genKey : '',
     };
     if (cp.rec && cp.rec.adds) cp.draftCache[key].rec.adds = cp.rec.adds.slice();
+    if (cp.rec && cp.rec.afters) cp.draftCache[key].rec.afters = cp.rec.afters.slice();
     if (cp.generatedOpp) cp.draftCache[key].generatedOpp = cp.generatedOpp;
     return key;
   }
@@ -2199,6 +2208,7 @@
     cp.reason = hit.reason || '';
     cp.rec = hit.rec ? { pick: hit.rec.pick, reason: hit.rec.reason, fits: hit.rec.fits.slice() } : null;
     if (cp.rec && Array.isArray(hit.rec.adds)) cp.rec.adds = hit.rec.adds.slice();
+    if (cp.rec && Array.isArray(hit.rec.afters)) cp.rec.afters = hit.rec.afters.slice();
     cp.generatedTemplateId = hit.generatedTemplateId;
     cp.generatedVoiceHandle = hit.generatedVoiceHandle || '';
     cp.generatedIdea = hit.generatedIdea || '';
@@ -2318,6 +2328,7 @@
     const opt = o || {};
     openCopilotForSource(opt.source || entry.source, entry.templateId, {
       mode: entry.mode,
+      sendAs: entry.sendAs || '',
       freeWrite: entry.freeWrite,
       fromBreakdown: entry.fromBreakdown,
       voiceHandle: entry.voiceHandle,
@@ -2402,6 +2413,12 @@
     return Boolean(cp && (cp.mode === 'reply' || (cp.source && cp.source.isReply)));
   }
 
+  /** 这一稿会不会作为回复发出：普通入口看模式，选题工作台带来的看「怎么发」 */
+  function sendsReply(cp) {
+    const as = C.sendAsOf(cp);
+    return as ? as === 'reply' : isCopilotReply(cp);
+  }
+
   function ensureCoarseState(cp) {
     if (!XC || !cp) return null;
     if (!cp.coarse) cp.coarse = XC.initialState();
@@ -2410,7 +2427,7 @@
 
   /** 粗鄙流结果对应的输入（创作类型、选题、思路）；写作分身与粗鄙流无关，不计入 */
   function coarseInputKey(cp) {
-    return C.buildDraftCacheKey({ mode: isCopilotReply(cp) ? 'reply' : 'post', voiceHandle: '', templateId: XC.STYLE_ID, idea: cp.idea || '', topic: cp.topic || '' });
+    return C.buildDraftCacheKey({ mode: sendsReply(cp) ? 'reply' : 'post', voiceHandle: '', templateId: XC.STYLE_ID, idea: cp.idea || '', topic: cp.topic || '' });
   }
 
   function applyCoarseResult(cp, result) {
@@ -2541,7 +2558,7 @@
 
     const src = cp.source || {};
     const req = {
-      task: isReplyMode ? 'reply' : 'original',
+      task: sendsReply(cp) ? 'reply' : 'original',
       style: opts.style,
       intensity: opts.intensity,
       mode: opts.mode,
@@ -6609,6 +6626,18 @@
       }
       renderCopilotUi();
       return;
+    } else if (act === 'copilot-send') {
+      /* 「怎么发」：只改发到哪里，写法不动。按这种发法写过的换回那一份，没写过的留着现在这份并提示可以重新生成 */
+      const cp = ui.copilot;
+      if (!cp || cp.publishing || cp.loading || !C.SEND_AS.includes(v) || !C.sendAsOf(cp) || cp.sendAs === v) return;
+      cacheCurrentCopilotDraft();
+      cp.sendAs = v;
+      cp.fillNote = '';
+      cp.fillNoteKind = '';
+      if (cp.research && !(XC && cp.templateId === XC.STYLE_ID)) tryRestoreCachedDraft();
+      scheduleDraftSave(cp);
+      renderCopilotUi();
+      return;
     } else if (act === 'copilot-drafts-toggle') {
       if (!ui.copilot) return;
       ui.copilot.draftsOpen = !ui.copilot.draftsOpen;
@@ -6632,6 +6661,7 @@
       if (!old || old.loading) return;
       openCopilotForSource(old.source, old.templateId, {
         mode: isCopilotReply(old) ? 'reply' : 'post',
+        sendAs: C.sendAsOf(old),
         freeWrite: old.freeWrite,
         fromBreakdown: old.fromBreakdown,
         voiceHandle: old.voiceHandle,
@@ -6901,17 +6931,34 @@
         return;
       }
       const src = ui.copilot.source || {};
-      const isReply = ui.copilot.mode === 'reply' || Boolean(src && src.isReply);
+      const sendAs = C ? C.sendAsOf(ui.copilot) : '';
+      const isReply = sendAs ? sendAs === 'reply' : ui.copilot.mode === 'reply' || Boolean(src && src.isReply);
       /* X Creator OS：引用短评直接引用原推（xcos-quote.js）；关闭时与上游相同 */
       const quote = !isReply && QT && xcosWritingOn() ? QT.targetFor(ui.copilot) : null;
-      const quoteUrl = quote ? quote.url : (!isReply && ui.copilot.templateId === 'quote' && src.url ? src.url : null);
+      const quoteUrl = quote ? quote.url : (!isReply && !sendAs && ui.copilot.templateId === 'quote' && src.url ? src.url : null);
+      if (sendAs === 'quote' && !quote) { // 绝不悄悄变成一条没带原帖的新帖
+        ui.copilot.fillNote = V.L('找不到原帖的链接，不能引用。可以改成「发新帖」，或复制后自己引用', 'The link to the original post is missing, so it cannot be quoted. Switch to New post, or copy the text and quote it yourself');
+        ui.copilot.fillNoteKind = 'err';
+        renderCopilotUi();
+        return;
+      }
+      const openEditor = () => (window.XP.share && typeof window.XP.share.composerEditor === 'function' ? window.XP.share.composerEditor() : null);
+      const boxKey = sendAs && QT ? `${sendAs}:${sendAs === 'post' ? '' : src.id || ''}` : '';
+      if (boxKey && QT.otherBox(openEditor(), boxKey)) { // 例如回复框还开着就改选「发新帖」：填进去会发成回复
+        ui.copilot.fillNote = V.L('X 上还开着一个编辑框，先关掉它再填入，免得发错形式', 'A composer is still open on X. Close it first, then fill, so this is not sent the wrong way');
+        ui.copilot.fillNoteKind = 'err';
+        renderCopilotUi();
+        return;
+      }
+      const onPage = sendAs === 'reply' ? xcosCall('targetFor', src.id) : null; // 打开面板后页面可能重画过，也可能是后来才改成回复
+      const replyEl = (onPage && onPage.tweetContainer) || ui.copilot.replyTargetEl;
       const replyButton = isReply && window.XP.share && typeof window.XP.share.findReplyButton === 'function'
-        ? window.XP.share.findReplyButton(ui.copilot.replyTargetEl)
+        ? window.XP.share.findReplyButton(replyEl)
         : null;
       const fillOpts = isReply
         ? { replyToId: src.id || '', replyButton, inlineComposerEl: ui.copilot.inlineComposerEl || null, autoPublish }
         : { quoteUrl, autoPublish, openQuote: quote ? (env) => QT.openQuoteComposer(quote, env) : null };
-      const addLine = autoPublish ? '' : copilotAddLine(ui.copilot, textToFill);
+      const addLine = autoPublish ? null : copilotAddLine(ui.copilot, textToFill);
       Object.assign(fillOpts, xcosFillOpts(addLine));
       ui.copilot.quoteFilling = Boolean(quote && !autoPublish);
       if (autoPublish || quote) {
@@ -6924,6 +6971,7 @@
       const r = window.XP.share && typeof window.XP.share.fillComposerText === 'function'
         ? await window.XP.share.fillComposerText(textToFill, fillOpts)
         : { ok: false };
+      if (boxKey && r.ok && !r.published) QT.markBox(openEditor(), boxKey);
       if (!ui.copilot) return;
       ui.copilot.publishing = false;
       /* 草稿记录：已发布的删掉；只是填入的留着并标「已填入」（X 编辑器里的内容刷新后也会没），刷新后不自动弹出 */

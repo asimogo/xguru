@@ -38,6 +38,49 @@ test('哪些草稿会引用原推：引用短评、有原推链接；自由写�
   }
 });
 
+test('选题工作台带来的稿：引不引用只看「怎么发」，换哪种写法都一样', () => {
+  for (const tpl of ['voice_native', 'contrarian', 'checklist', 'quote', 'coarse_satire']) {
+    const style = { templateId: tpl, generatedTemplateId: tpl };
+    assert.deepEqual(QT.targetFor(panel(Object.assign({ sendAs: 'quote' }, style))), TARGET, tpl);
+    for (const sendAs of ['reply', 'post']) assert.equal(QT.targetFor(panel(Object.assign({ sendAs }, style))), null, `${sendAs} ${tpl}`);
+  }
+  assert.deepEqual(QT.targetFor(panel({ sendAs: 'quote', freeWrite: true })), TARGET, '接回来时没有原文，链接还在就能引用');
+  assert.deepEqual(QT.targetFor(panel({ sendAs: 'evil' })), TARGET, '认不出的当作没有');
+});
+
+test('面板上「怎么发」单独一行：换写法时按钮与标题不变，「引用短评」改叫短评；别的入口没有这一行', () => {
+  const V = require('../src/content/view.js');
+  const S = require('../src/core/store.js');
+  const before = globalThis.XP;
+  globalThis.XP = Object.assign({}, before, { xcosQuote: QT, opportunity: require('../src/core/xcos-opportunity.js'), safety: { isLoaded: () => true, allows: () => false, getConfig: () => ({ enabled: true, ai: { enabled: true, mode: 'api' } }) } });
+  try {
+    V.setLang('zh');
+    const m = V.buildModel(S.emptyAccount('my_account'), Object.assign({}, S.DEFAULT_SETTINGS, { lang: 'zh' }), Date.UTC(2026, 11, 22));
+    const draw = (cp) => { const r = V.renderCopilotParts(m, { copilot: Object.assign({ open: true, mode: 'post', source: { id: '2001', url: TARGET.url, authorHandle: 'sorenrio', text: '原推' }, drafts: ['一稿'], draftIdx: 0, text: '一稿' }, cp) }); return r.headHtml + r.mainHtml; };
+    const label = { reply: '填入回复', quote: '引用到 X', post: '填入到 X' };
+    for (const sendAs of Object.keys(label)) for (const tpl of ['contrarian', 'checklist', 'quote']) {
+      const html = draw({ sendAs, templateId: tpl, generatedTemplateId: tpl });
+      assert.match(html, new RegExp(`data-act="copilot-fill"[^>]*>${label[sendAs]}<`), `${sendAs} ${tpl}`);
+      assert.match(html, new RegExp(`data-v="${sendAs}" aria-pressed="true"`));
+      assert.equal((html.match(/data-act="copilot-send"/g) || []).length, 3);
+      assert.ok(html.includes('>短评<') && !html.includes('引用短评'));
+      assert.match(html, { reply: /写好了，回复 @sorenrio/, quote: /写好了，引用 @sorenrio/, post: /写好了，从 @sorenrio 这条写一条新帖/ }[sendAs]);
+    }
+    const hint = draw({ sendAs: 'post', templateId: 'contrarian', drafts: [], text: '', research: { how: { as: 'reply', why: '讨论<还热>', also: [] } } });
+    assert.match(hint, /AI 建议回复原帖：讨论&lt;还热&gt;/);
+    for (const cp of [{ templateId: 'quote', generatedTemplateId: 'quote' }, { mode: 'reply', sendAs: 'quote', templateId: 'witty', generatedTemplateId: 'witty' }]) assert.doesNotMatch(draw(cp), /copilot-send|>短评</, '普通入口照旧');
+  } finally { globalThis.XP = before; }
+});
+
+test('接线：换写法的处理里不碰怎么发；要引用却没有原帖链接时停下，不会变成一条新帖', () => {
+  const main = read('src', 'content', 'main.js');
+  const tpl = main.slice(main.indexOf("} else if (act === 'copilot-tpl') {"), main.indexOf("} else if (act === 'copilot-send') {"));
+  assert.ok(tpl.length > 200 && !/sendAs/.test(tpl));
+  assert.match(main, /if \(sendAs === 'quote' && !quote\) \{[^\n]*\n[\s\S]{0,400}?return;/);
+  assert.match(main, /const isReply = sendAs \? sendAs === 'reply' : /);
+  for (const re of [/sendAs: entry\.sendAs \|\| ''/, /sendAs: C\.sendAsOf\(old\)/]) assert.match(main, re, '接回与重新写时还记着');
+});
+
 test('菜单里只认「引用」：转推与撤销转推永远不选；不止一个或认不出时不选', () => {
   const repost = el({ 'data-testid': 'retweetConfirm' }, null, { textContent: 'Quote' });
   const undo = el({ 'data-testid': 'unretweetConfirm' }, null, { textContent: '引用' });
@@ -70,6 +113,22 @@ test('原推不在页面上、已开着别的发帖框或菜单时，不点任�
   const item = el({ href: '/compose/post' });
   assert.equal(await QT.openQuoteComposer(TARGET, { document: menuDoc([item]), composerEditor: () => null, waitFor }), '');
   assert.equal(item.clicks, 0);
+});
+
+test('怎么发改了、上一次的编辑框还开着：不往里填；同一份稿同一种发法可以接着填', () => {
+  const box = el(); const editor = el(null, null, { closest: () => box });
+  assert.equal(QT.otherBox(null, 'post:'), false, '没有开着的框');
+  assert.equal(QT.otherBox(editor, 'reply:1'), true, '不是从这里打开的，分不清是回复还是新帖');
+  QT.markBox(editor, 'reply:1');
+  assert.equal(QT.otherBox(editor, 'reply:1'), false);
+  for (const key of ['post:', 'quote:1', 'reply:2']) assert.equal(QT.otherBox(editor, key), true, key);
+  assert.equal(QT.otherBox(editor, ''), false, '平时的入口没有「怎么发」，照旧');
+  const inline = el(null, null, { closest: () => null });
+  assert.equal(QT.otherBox(inline, 'post:'), false, '帖子页自带的回复框不是弹窗，发新帖不会用到它');
+  const main = read('src', 'content', 'main.js');
+  const at = (t) => { const i = main.indexOf(t); assert.ok(i > 0, t); return i; };
+  assert.ok(at('QT.otherBox(openEditor(), boxKey)') < at('share.fillComposerText(textToFill, fillOpts)'), '先拦再填，「一键发布」也一样');
+  assert.ok(at('share.fillComposerText(textToFill, fillOpts)') < at('QT.markBox(openEditor(), boxKey)'));
 });
 
 test('填入：带上卡片时只填正文；打不开引用框或出错时末尾附原推链接；都打不开时开发帖页，正文不重复带链接', async () => {

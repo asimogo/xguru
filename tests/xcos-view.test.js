@@ -425,7 +425,7 @@ test('帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式�
   assert.match(cos, /aiGenerate,\n\s+coarseGenerate,\n\s+openOptions: \(\) => sendMessage\(\{ type: 'xcos:open-options' \}\)/);
 
   const view = read('src', 'content', 'view.js');
-  assert.match(view, /const engineNoteHtml = isCoarse \? renderCoarseEngineNote\(isReplyMode\) : `\$\{renderCopilotGrokQuotaNotice\(m\)\}\$\{renderCopilotXcosEngineNote\(m, isReplyMode \? 'reply' : 'post', expView \? \{ expertise: expView\.on \} : undefined\)\}`;\n\s+const mainHtml = `\$\{bodyHtml\}\$\{engineNoteHtml\}\$\{footHtml\}`;/, '引擎与发送范围显示在生成按钮旁（粗鄙流显示自己的发送范围）');
+  assert.match(view, /const engineNoteHtml = isCoarse \? renderCoarseEngineNote\(asReply\) : `\$\{renderCopilotGrokQuotaNotice\(m\)\}\$\{renderCopilotXcosEngineNote\(m, isReplyMode \? 'reply' : 'post', expView \? \{ expertise: expView\.on \} : undefined\)\}`;\n\s+const mainHtml = `\$\{bodyHtml\}\$\{engineNoteHtml\}\$\{footHtml\}`;/, '引擎与发送范围显示在生成按钮旁（粗鄙流显示自己的发送范围）');
   assert.match(view, /XD\.sendScopeText\(eng, kind, extra\)/);
   assert.match(view, /cp\.awaitStart && !bdItems\.length && !cp\.error\) \{\n\s+mainHtml = `\$\{renderCopilotXcosEngineNote\(m, 'breakdown'\)\}/, '拆解开始前显示引擎与发送范围');
   assert.match(view, /data-act="copilot-breakdown-start"/);
