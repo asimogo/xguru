@@ -593,8 +593,8 @@
       stale_hot: L('热点有一阵没更新了。在 X 上打开「热点」刷新一下，就会接着准备。', 'The hot list is out of date. Refresh it on X and preparation continues.'),
       no_topic: L('热点里暂时没有值得写的新选题，稍后会自动再看。', 'Nothing worth writing in the hot list right now. It will check again later.'),
       manual_mode: L('现在是手动转交模式，后台不能自动调用 AI。到设置的「AI 模型」里换成 API 或 ChatGPT 账号。', 'AI is in manual mode, so nothing can run in the background. Switch to an API or ChatGPT account in settings.'),
-      budget_exhausted: L('今天的 AI 每日预算用完了，明天再备。', 'Today’s AI budget is used up. It continues tomorrow.'),
-      brief_quota: L(`今天的 ${plan.ai} 次 AI 调用用完了，明天再备。`, `Today’s ${plan.ai} AI calls are used up. It continues tomorrow.`),
+      budget_exhausted: L('「AI 模型」里的每日预算用完了（几个账号共用），明天再备。', 'The daily AI budget, shared by all accounts, is used up. It continues tomorrow.'),
+      brief_quota: L(`这个账号今天的 ${plan.ai} 次 AI 调用用完了，明天再备。`, `This account’s ${plan.ai} AI calls for today are used up. It continues tomorrow.`),
       fx_busy: L('查评论太快，先停一下，几分钟后接着备。', 'Comment lookups hit the per-minute limit. It continues in a few minutes.'),
       slot_quota: L('这一批能用的 AI 次数用完了，没有凑够条数。', 'This batch used up its AI calls before it was complete.'),
       ai_not_ready: x.T(run.text),
@@ -666,7 +666,7 @@
     return `<div class="wb-head br-head"><h1>${L('今日简报', 'Today’s brief')}</h1>
         ${b.busy || !b.canRun ? '' : x.btn('opp-brief-run', b.items.some((it) => it.day === b.day) ? L(`再找 ${b.ask} 条`, `Find ${b.ask} more`) : L('现在备', 'Prepare now'), {}, { cls: 'mini-act', title: L('用今天剩下的次数准备', 'Uses what is left of today’s calls') })}</div>
       <p class="opp-meta">${when.trim()} ${x.btn('opp-settings', L('改条数和时间', 'Change count and times'), {}, { cls: 'rp-link' })}</p>
-      <p class="opp-meta">${L(`挑一条，补一句，去 X 写。今天用了 AI ${b.usage.ai}/${plan.ai} 次${v.flags.fx ? `，自动查了 ${b.usage.fx}/${plan.fx} 条帖子的评论` : ''}。`, `Pick one, add a line, write on X. Today: ${b.usage.ai}/${plan.ai} AI calls${v.flags.fx ? `, ${b.usage.fx}/${plan.fx} comment lookups` : ''}.`)}</p>
+      <p class="opp-meta">${L(`挑一条，补一句，去 X 写。今天用了 AI ${b.usage.ai}/${plan.ai} 次${v.flags.fx ? `，自动查了 ${b.fxUsed}/${plan.fx} 条帖子的评论${b.fxUsed > b.usage.fx ? '（几个账号合计）' : ''}` : ''}。`, `Pick one, add a line, write on X. Today: ${b.usage.ai}/${plan.ai} AI calls${v.flags.fx ? `, ${b.fxUsed}/${plan.fx} comment lookups${b.fxUsed > b.usage.fx ? ' (all accounts)' : ''}` : ''}.`)}</p>
       ${status ? `<div class="cp-note${b.run.status === 'failed' && !b.busy ? ' err' : ''}" role="status">${esc(status)}${settings ? `<div class="opp-acts">${settings}</div>` : ''}</div>` : ''}
       ${groups.map(([name, list]) => `<section class="wb-part"><h2>${name}<em class="br-n">${list.length}</em></h2>${list.map((it) => briefCard(v, it, x)).join('')}</section>`).join('')}
       ${b.items.length && !left.length ? `<div class="empty-card">${L('备好的都处理完了。', 'Everything prepared so far is done.')}</div>` : ''}

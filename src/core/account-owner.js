@@ -61,6 +61,7 @@
 
   const COPIED = { strategy: 'xcos:strategy:', data: 'xcos:data:', growth: 'xcos:growth:', research: 'xcos:opportunity:', rules: 'xcos:writing-rules:', brief: 'xcos:brief:' };
   const DRAFT = 'xcos:draft:';
+  const BRIEF_USAGE = 'xcos:brief-usage'; // 简报当天的次数，一条里按账号分开（xcos-brief.js）
   /** 新名下已经有一部分内容时，这几项逐个字段补 */
   const NESTED = new Set(['benchmarks', 'copilot', 'replyGuard', 'updated']);
 
@@ -104,6 +105,8 @@
       if (!plain(v) || all[prefix + b] !== undefined) continue;
       set[prefix + b] = Object.assign({}, v, kind === 'strategy' ? { accountHandle: display } : { handle: b }, kind === 'data' ? { displayHandle: display } : {});
     }
+    const used = all[BRIEF_USAGE];
+    if (plain(used) && plain(used.by) && plain(used.by[a]) && !plain(used.by[b])) set[BRIEF_USAGE] = Object.assign({}, used, { by: { ...used.by, [b]: used.by[a] } }); // 改名不换来更多次数
     for (const [k, v] of Object.entries(all)) {
       if (!k.startsWith(`${DRAFT}${a}:`) || !plain(v)) continue;
       const next = `${DRAFT}${b}:${k.slice(DRAFT.length + a.length + 1)}`;

@@ -1180,11 +1180,12 @@
       if (o.briefOpen !== '-' && !left.some((x) => x.id === o.briefOpen)) o.briefOpen = left.length ? left[0].id : ''; // 一次只展开一条；新的一批来了也不换掉正在看的
       const { plan } = flags();
       const slots = BR().slotOf(hm, plan);
-      const closed = slots > 0 && b.run.plan === plan.key && b.run.slot >= slots; // 到点的几批都备过了
-      const usage = BR().usageOf(o.briefUsage, day);
+      const usage = BR().usageOf(o.briefUsage, day, o.handle, BR().madeOn(b, day));
+      const closed = BR().closedOf(b.run, usage, plan, slots); // 到点的几批都备过了
+      const run = BR().wronglySpent(b.run, usage, plan, slots) ? Object.assign({}, b.run, { status: '', code: '', text: '' }) : b.run; // 其实还有次数，会接着备
       const running = b.run.status === 'running' && b.run.at !== o.briefLost && now() - b.run.at < BR().RUNNING_MS;
       return {
-        day, yesterday: BR().dayBefore(day, 1), left, items: b.items, run: b.run, plan, ask: BR().ASK, busy: o.briefing || running, usage, stats: BR().statsOf(b, day),
+        day, yesterday: BR().dayBefore(day, 1), left, items: b.items, run, plan, ask: BR().ASK, busy: o.briefing || running, usage, fxUsed: BR().fxUsed(usage, plan), stats: BR().statsOf(b, day),
         slots, next: closed || !slots ? plan.times[slots] || '' : '', all: closed && slots === plan.times.length, canRun: usage.ai < plan.ai,
       };
     }

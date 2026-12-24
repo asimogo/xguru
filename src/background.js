@@ -1454,7 +1454,8 @@
         if (!briefRunner) return;
         for (const k of gone) briefRunner.stop(k.split(':').pop());
         if (cfg && Opp.flags(cfg.oldValue).brief !== Opp.flags(cfg.newValue).brief) briefRunner.stop();
-        if (gone.some((k) => k.startsWith(Brief.KEY_PREFIX))) briefRunner.hold(briefEnv({})).catch(() => {}); // 清除后当天不自动补
+        const cleared = gone.filter((k) => k.startsWith(Brief.KEY_PREFIX)).map((k) => k.split(':').pop());
+        if (cleared.length) briefRunner.hold(briefEnv({}), cleared).catch(() => {}); // 清除后当天不自动补
       });
     }
   }

@@ -22,7 +22,7 @@
   const ST = () => (isNode ? require('./strategy.js') : root.XP.strategy);
 
   const KEY_PREFIX = 'xcos:brief:';
-  const USAGE_KEY = 'xcos:brief-usage'; // 只有日期与次数。清除数据时留着，否则清一次就能多用一轮
+  const USAGE_KEY = 'xcos:brief-usage'; // 只有日期、账号名与次数，按账号分开。清除数据时留着，否则清一次就能多用一轮
   const HOUR_MS = 3600000;
   const DAY_MS = 24 * HOUR_MS;
   const ASK = 3; // 用户点一次「现在备」「再找」备几条
@@ -125,10 +125,30 @@
     return { days: days.length, since: days.length ? days[0].day : '', made: sum('made'), used: sum('used'), skipped: sum('skipped') };
   }
 
-  const usageOf = (raw, day) => {
-    const r = plain(raw) && raw.day === day ? raw : {};
-    return { day, ai: whole(r.ai), fx: whole(r.fx), asked: whole(r.asked), held: r.held === true }; // asked：其中几次 AI 是用户点「再找」用的
-  };
+  const today = (raw, day) => (plain(raw) && raw.day === day ? raw : {});
+
+  /**
+   * 一个账号当天的次数。存成 { day, fx, by: { 账号: { ai, asked, fx, held } } }：换个账号从 0 算起；外层的 fx 是几个账号合计。
+   * asked 是其中几次 AI 由用户点「再找」用的。xcos.26 及以前只有合计、分不出是谁用的，升级当天按这个账号备好了几条（made）估。
+   */
+  function usageOf(raw, day, handle, made) {
+    const r = today(raw, day);
+    const mine = plain(r.by) && Object.prototype.hasOwnProperty.call(r.by, handle) && plain(r.by[handle]) ? r.by[handle] : null;
+    const u = mine || { ai: Math.min(whole(r.ai), Math.ceil(whole(made) * 5 / 3)), held: r.held };
+    return { day, ai: whole(u.ai), asked: whole(u.asked), fx: whole(u.fx), fxSum: whole(r.fx), held: u.held === true };
+  }
+  /** 把一个账号的次数写回去，别的账号不动 */
+  const withUsage = (raw, handle, u) => Object.assign({}, today(raw, u.day), { day: u.day, fx: u.fxSum, by: { ...today(raw, u.day).by, [handle]: { ai: u.ai, asked: u.asked, fx: u.fx, held: u.held } } });
+  const madeOn = (st, day) => st.items.filter((x) => x.day === day).length;
+
+  /** 自动查了几条评论：固定条数是几个账号合计；「每条选题都查」跟着各自的选题走 */
+  const fxUsed = (u, plan) => (plan.fxAll ? u.fx : u.fxSum);
+  /** 自动备的到这个时间点为止还有没有 AI 次数 */
+  const autoRoom = (u, plan, slots) => u.ai < plan.ai && u.ai - u.asked < SF().briefShare(plan.ai, slots, plan);
+  /** 记着「次数用完」而其实还有：以前几个账号合着算，会把没用过的账号也停掉 */
+  const wronglySpent = (run, u, plan, slots) => (run.code === 'brief_quota' || run.code === 'slot_quota') && slots > 0 && autoRoom(u, plan, slots);
+  /** 到点的几批是不是都备过了。当天改过安排就重新算 */
+  const closedOf = (run, u, plan, slots) => slots > 0 && run.plan === plan.key && run.slot >= slots && !wronglySpent(run, u, plan, slots);
 
   /** 工作台里的操作：skip / back / use。只改状态，不动内容 */
   function applyOp(raw, op, handle) {
@@ -324,7 +344,8 @@
 
     /** 还能不能再请求一次。自动的到一个时间点放开一份，早上用不完全天的次数；用户点的只受全天上限 */
     const share = (j, total) => SF().briefShare(total, j.slots, j.plan);
-    const room = (j, u, kind) => (kind === 'ai' ? u.ai < j.plan.ai && (j.manual || u.ai - u.asked < share(j, j.plan.ai)) : u.fx < (j.manual ? j.plan.fx : share(j, j.plan.fx)));
+    const room = (j, u, kind) => (kind === 'ai' ? (j.manual ? u.ai < j.plan.ai : autoRoom(u, j.plan, j.slots)) : fxUsed(u, j.plan) < (j.manual ? j.plan.fx : share(j, j.plan.fx)));
+    const usageIn = (j, raw) => usageOf(raw, j.day, j.handle, madeOn(j.st, j.day));
     const spentCode = (j, u) => (u.ai >= j.plan.ai ? 'brief_quota' : 'slot_quota');
 
     /** 先记账、再请求；到了上限就不发 */
@@ -332,14 +353,15 @@
       let ok = false;
       let code = '';
       await j.env.update(USAGE_KEY, (raw) => {
-        const u = usageOf(raw, j.day);
+        const u = usageIn(j, raw);
         ok = room(j, u, kind);
         code = spentCode(j, u);
         if (!ok) return undefined;
         u[kind] += 1;
+        if (kind === 'fx') u.fxSum += 1;
         if (kind === 'ai' && j.extra) u.asked += 1;
         j.usage = u;
-        return u;
+        return withUsage(raw, j.handle, u);
       });
       if (!ok) throw Object.assign(new Error(code), { code });
     }
@@ -363,17 +385,17 @@
       const r = await env.read([j.key, USAGE_KEY]);
       j.had = Boolean(r[j.key]);
       j.st = roll(normalizeState(r[j.key], j.handle), j.day, j.at);
-      j.usage = usageOf(r[USAGE_KEY], j.day);
+      j.usage = usageIn(j, r[USAGE_KEY]);
       const { st, usage } = j;
       j.plan = f.plan;
       j.slots = slotOf(j.hm, j.plan);
-      const closed = st.run.plan === j.plan.key && st.run.slot >= j.slots; // 当天改过安排就重新算
+      const closed = closedOf(st.run, usage, j.plan, j.slots);
       if (!manual && (usage.held || !j.slots || st.run.nextAt > j.at || closed)) return { ok: true, code: 'not_due', more: false }; // 清除过的当天不再自动补
       const due = share(j, j.plan.items);
       const auto = (s) => s.items.filter((x) => x.day === j.day && !x.extra).length; // 跳过的也算备过，不会一直往下补
-      const made = (s) => s.items.filter((x) => x.day === j.day).length;
+      const made = (s) => madeOn(s, j.day);
       j.extra = manual && auto(st) >= due; // 该备的都有了还点「再找」：另算，不占后面几批
-      j.mark = (s, end) => (end && (!manual || auto(s) >= due) ? { slot: j.slots, plan: j.plan.key } : { slot: s.run.slot, plan: s.run.plan }); // 到这一批为止算不算备完了。用户点「再找」只补了一部分的，剩下的照样自动备
+      j.mark = (s, end) => (end && (!manual || auto(s) >= due) ? { slot: j.slots, plan: j.plan.key } : wronglySpent(s.run, j.usage, j.plan, j.slots) ? { slot: 0, plan: '' } : { slot: s.run.slot, plan: s.run.plan }); // 到这一批为止算不算备完了。用户点「再找」只补了一部分的，剩下的照样自动备
       const goal = manual ? (again && st.run.goal > made(st) ? st.run.goal : made(st) + ASK) : 0;
       const full = (s) => (manual ? made(s) >= goal : auto(s) >= due);
       if (full(st)) return rest(j, 'done', 'full');
@@ -441,7 +463,7 @@
       if (replies.length < ENOUGH && f.fx && room(j, j.usage, 'fx')) {
         await spend(j, 'fx');
         const r = await env.fx(j.handle, head, `brief-fx-${j.at.toString(36)}`);
-        if (r && r.code === 'busy') await env.update(USAGE_KEY, (raw) => { const u = usageOf(raw, j.day); u.fx = Math.max(0, u.fx - 1); j.usage = u; return u; }); // 本机每分钟的次数到了，没有发出去：退回这一次
+        if (r && r.code === 'busy') await env.update(USAGE_KEY, (raw) => { const u = usageIn(j, raw); u.fx = Math.max(0, u.fx - 1); u.fxSum = Math.max(0, u.fxSum - 1); j.usage = u; return withUsage(raw, j.handle, u); }); // 本机每分钟的次数到了，没有发出去：退回这一次
         await check(j);
         if (r && r.code === 'busy') return { busy: true };
         const more = r && r.ok ? theirs((r.items || []).map((t) => ({ id: t.id, author: t.authorHandle || '', text: t.text, parentId: t.inReplyToStatusId || null, isAuthor: t.isAuthor === true, createdAt: t.createdAt || null }))) : [];
@@ -483,16 +505,16 @@
       return true;
     }
 
-    /** 清除过简报：当天不再自动补一份 */
-    async function hold(env) {
+    /** 清除过简报的账号：当天不再自动补一份 */
+    async function hold(env, handles) {
       const { day } = await env.clock(env.now());
-      await env.update(USAGE_KEY, (raw) => Object.assign(usageOf(raw, day), { held: true }));
+      await env.update(USAGE_KEY, (raw) => handles.map(OP().hk).filter(Boolean).reduce((all, handle) => withUsage(all, handle, Object.assign(usageOf(all, day, handle), { held: true })), raw));
     }
 
     return { step, stop, hold };
   }
 
-  const api = { KEY_PREFIX, USAGE_KEY, ASK, slotOf, dayBefore, RUNNING_MS, LOG_DAYS, SYSTEM, storageKey, cleanItem, normalizeState, roll, statsOf, usageOf, applyOp, candidates, standingOf, buildRequest, parseReply, createRunner };
+  const api = { KEY_PREFIX, USAGE_KEY, ASK, slotOf, dayBefore, RUNNING_MS, LOG_DAYS, SYSTEM, storageKey, cleanItem, normalizeState, roll, statsOf, usageOf, madeOn, fxUsed, wronglySpent, closedOf, applyOp, candidates, standingOf, buildRequest, parseReply, createRunner };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { xcosBrief: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

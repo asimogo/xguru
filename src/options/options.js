@@ -1443,7 +1443,7 @@
       const p = Safety.briefPlan({ briefItems: items, briefTimes: times, briefFx: o.briefFx });
       const upTo = (n) => Safety.briefShare(items, n, p);
       const budget = (state.config.ai || {}).dailyBudget;
-      note.textContent = `${changed ? '还没保存。' : ''}${times.map((t, i) => `${t} 备 ${upTo(i + 1) - upTo(i)} 条`).join('，')}。一天最多用 ${p.ai} 次 AI${o.fx ? `，自动查最多 ${p.fx} 条帖子的评论` : ''}。${budget < p.ai ? `你的 AI 每日预算是 ${budget} 次，不够时会备不满。` : ''}`;
+      note.textContent = `${changed ? '还没保存。' : ''}${times.map((t, i) => `${t} 备 ${upTo(i + 1) - upTo(i)} 条`).join('，')}。每个账号一天最多用 ${p.ai} 次 AI${o.fx ? `，自动查最多 ${p.fx} 条帖子的评论${p.fxAll ? '' : '（几个账号合计）'}` : ''}。${budget < p.ai ? `「AI 模型」的每日预算是 ${budget} 次，不够时会备不满。` : ''}`;
     };
     const paint = (at) => {
       list.textContent = '';
@@ -1553,8 +1553,8 @@
     const briefFor = h('select', {}, accounts.map((a) => h('option', { value: a, text: `@${a}`, selected: a === o.briefFor })));
     briefFor.addEventListener('change', () => save({ briefFor: briefFor.value }, `之后为 @${briefFor.value} 准备简报`));
     const plan = Safety.briefPlan(o);
-    const briefFx = h('select', {}, [[String(Safety.BRIEF.fx), `最多 ${Safety.BRIEF.fx} 条`], ['all', `每条选题都查（现在是最多 ${plan.items} 条）`]].map(([value, text]) => h('option', { value, text, selected: value === String(o.briefFx) })));
-    briefFx.addEventListener('change', () => { const patch = { briefFx: briefFx.value === 'all' ? 'all' : Safety.BRIEF.fx }; save(patch, `之后每天自动查最多 ${Safety.briefPlan(Object.assign({}, o, patch)).fx} 条帖子的评论`); });
+    const briefFx = h('select', {}, [[String(Safety.BRIEF.fx), `最多 ${Safety.BRIEF.fx} 条，几个账号合计`], ['all', `每条选题都查（现在是每个账号最多 ${plan.items} 条）`]].map(([value, text]) => h('option', { value, text, selected: value === String(o.briefFx) })));
+    briefFx.addEventListener('change', () => { const patch = { briefFx: briefFx.value === 'all' ? 'all' : Safety.BRIEF.fx }; const p = Safety.briefPlan(Object.assign({}, o, patch)); save(patch, `之后每天自动查最多 ${p.fx} 条帖子的评论，${p.fxAll ? '每个账号各算' : '几个账号合计'}`); });
     return h('section', { class: 'card', id: 'opportunity' }, [
       h('h2', { text: '选题工作台' }),
       h('p', { class: 'hint', text: '一个单独的页面：把说同一件事的帖子合在一起，整理读者还在问什么、哪些说法要先核实、你能多写什么，再回到 X 的写稿面板去写。几个开关分开，默认全关；后面三个不开也能用。' }),
@@ -1569,7 +1569,7 @@
         toggle(o.enabled && o.ai, (checked) => save(checked ? { ai: true } : { ai: false, brief: false }, checked ? '已开启：只在你点击时分析' : o.brief ? '已关闭 AI 分析，每日选题简报也一起关了' : '已关闭 AI 分析'), !o.enabled)),
       row('每日选题简报', '到了你定的时间，只要 X 页面开着，就在后台从你已经读到的热点里备好一批选题；错过的下次打开 X 时补上。每天几条、什么时候备，打开后在下面设。每条写明为什么值得写、读者在问什么、哪个数字要先核实、两个角度、建议怎么发（回复、引用还是发新帖），还有一句只有你能补的话。你挑一条、补一句，再去 X 写。这里只有这一项会不等你点击就联网和调用 AI：每天最多几次 AI 按条数算，下面会写明，也算进「AI 模型」的每日预算；上面的 FxTwitter 打开时还会自动查公开帖子的评论，每天最多几条由你在下面选。发给 AI 的内容会去掉账号名和链接；为了建议怎么发，会带上「账号战略」里的运营阶段和赛道名称，战略的其他内容、你的草稿和经历都不带。它不写草稿、不填入、不发布。',
         toggle(briefOn, onBrief, !o.enabled)),
-      briefOn ? h('div', { class: 'grid' }, [field('为哪个账号准备', briefFor, { hint: '只为一个账号准备。在 X 上登录这个账号时才会运行。' }), fxOn ? field('每天自动查几条帖子的评论', briefFx, { hint: '查到评论，才知道读者在问什么。每查一条，FxTwitter 就知道你的 IP 地址看过哪条帖子。' }) : null].filter(Boolean)) : null,
+      briefOn ? h('div', { class: 'grid' }, [field('为哪个账号准备', briefFor, { hint: '一次为一个账号准备，在 X 上登录这个账号时才会运行。换成别的账号后，条数和 AI 次数从那个账号自己的算起，原来账号备好的留着。「AI 模型」的每日预算是几个账号共用的。' }), fxOn ? field('每天自动查几条帖子的评论', briefFx, { hint: '查到评论，才知道读者在问什么。每查一条，FxTwitter 就知道你的 IP 地址看过哪条帖子。' }) : null].filter(Boolean)) : null,
       briefOn ? briefPlanBlock(o, save) : null,
       briefOn && briefAi ? h('div', { class: 'notice', text: briefAi }) : null,
       h('div', { class: 'grid' }, [

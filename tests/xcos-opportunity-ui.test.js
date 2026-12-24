@@ -1147,7 +1147,7 @@ const briefPage = async (o, p) => { const m = briefMachine(o); const pg = page(m
 test('简报：X 页面提醒一声，后台备好三条；工作台打开先看到它们，入口上有条数；请求里没有本人信息', async () => {
   const { m, p } = await briefPage();
   assert.equal(await p.cp.briefTick(), true);
-  assert.deepEqual([m.brief().items.length, m.brief().run.status, m.ai.length, m.data[BR.USAGE_KEY].ai], [3, 'done', 3, 3]);
+  assert.deepEqual([m.brief().items.length, m.brief().run.status, m.ai.length, m.data[BR.USAGE_KEY].by[ME].ai], [3, 'done', 3, 3]);
   assert.match(p.html('cp'), /简报 3 条/);
   assert.equal(p.ctl.pageView().o.view, 'brief');
   const text = p.html();
@@ -1346,7 +1346,25 @@ test('简报：中午才打开 X，把早上那批一起补上；再找 3 条不
   assert.match(p.html(), /下一批在 16:00 以后/);
   await p.click('opp-brief-run');
   assert.deepEqual([m.brief().items.length, m.brief().items.filter((x) => x.extra).length, m.ai.length], [9, 3, 9], '点一次只多三条');
-  assert.equal(m.data[BR.USAGE_KEY].asked, 3);
+  assert.equal(m.data[BR.USAGE_KEY].by[ME].asked, 3);
+});
+
+test('简报：换一个账号，次数从它自己的算起；画面写的是这个账号的，合计的写明是合计', async () => {
+  const day = '2026-12-24';
+  const run = { status: 'done', code: 'brief_quota', text: '', at: NOW - 60000, nextAt: 0, slot: 1, plan: Safety.briefPlan().key, goal: 0 };
+  const { m, p } = await briefPage({ data: { [BR.USAGE_KEY]: { day, ai: 20, fx: 5, asked: 0, held: false }, [BRIEF_KEY]: { v: 1, handle: ME, day, items: [], run, seen: [], log: [] } } });
+  assert.match(p.html(), /今天用了 AI 0\/20 次，自动查了 5\/5 条帖子的评论（几个账号合计）/);
+  assert.ok(!/用完了/.test(p.html()));
+  assert.match(p.html(), /到时间了。X 页面开着时，5 分钟内会开始准备/);
+  assert.equal(p.find('opp-brief-run').text, '现在备');
+  await p.cp.briefTick();
+  assert.deepEqual([m.brief().items.length, m.ai.length, m.fxCalls.length], [3, 3, 0]);
+  assert.match(p.html(), /今天用了 AI 3\/20 次/);
+  m.data[BR.USAGE_KEY].by[ME].ai = 20;
+  const full = page(m, { radar: STORY.concat(EXTRA) });
+  await full.ready();
+  assert.match(full.html(), /AI 20\/20 次/);
+  assert.ok(!/data-act="opp-brief-run"/.test(full.html()), '自己的用完了照样停');
 });
 
 test('简报：浏览器重开、热点也换过之后还能写；原文由 X 页面打开的原帖补上', async () => {
@@ -1421,9 +1439,10 @@ test('简报：清除选题研究时一起清掉，次数留着；备份、账�
   assert.ok(!JSON.stringify(UP.buildAccountPack({ handle: ME, strategy: null, data: {}, growth: null }, NOW)).includes(mark));
   const moved = require('../src/core/account-owner.js').renamePatch(clone(m.data), ME, 'new_name');
   assert.equal(moved.set['xcos:brief:new_name'].items.length, 3);
+  assert.deepEqual([moved.set[BR.USAGE_KEY].by.new_name.ai, moved.set[BR.USAGE_KEY].by[ME].ai], [3, 3], '改名不能换来更多次数');
   await store.clear({ scope: 'research' });
   assert.equal(m.data[BRIEF_KEY], undefined);
-  assert.equal(m.data[BR.USAGE_KEY].ai, 3, '清除不能换来更多次数');
+  assert.equal(m.data[BR.USAGE_KEY].by[ME].ai, 3, '清除不能换来更多次数');
   assert.equal(p.ctl.pageView().brief.items.length, 0);
 });
 

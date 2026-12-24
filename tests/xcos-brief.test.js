@@ -62,22 +62,23 @@ function setup(o) {
     context: async () => ({ acct: st.acct, strategy: st.strategy, data: st.data, saved: st.saved }),
     aiProblem: async () => st.off,
     ask: async (handle, ids) => st.pages.filter((x) => ids.includes(x.id)),
-    fx: async (handle, s) => { log.fx.push({ id: s.id, usage: clone(data[B.USAGE_KEY]) }); return c.fxReply ? c.fxReply(s) : { ok: true, items: [{ id: `9${s.id.slice(1)}`, authorHandle: 'reader_a', text: '老用户也是下个月开始吗？', inReplyToStatusId: s.id }] }; },
+    fx: async (handle, s) => { log.fx.push({ id: s.id, usage: usage() }); return c.fxReply ? c.fxReply(s) : { ok: true, items: [{ id: `9${s.id.slice(1)}`, authorHandle: 'reader_a', text: '老用户也是下个月开始吗？', inReplyToStatusId: s.id }] }; },
     ai: async (req) => {
       try { await req.onAttempt(); } catch (e) { return { ok: false, code: e.code }; }
-      log.ai.push({ system: req.system, user: req.user, usage: clone(data[B.USAGE_KEY]) });
+      log.ai.push({ system: req.system, user: req.user, usage: usage() });
       const r = await (c.reply || good())(req, log.ai.length);
       return typeof r === 'string' ? { ok: true, text: r } : r;
     },
     abort: (id) => log.aborted.push(id),
     keep: async (handle, items) => { log.kept.push(...items); },
   };
+  const usage = (h) => { const r = data[B.USAGE_KEY]; return clone(Object.assign({ fxSum: r.fx }, r.by[h || ME])); }; // 存储里这个账号的次数
   let runner = B.createRunner();
   const step = (manual, again) => runner.step({ handle: ME, manual, again }, env);
   const all = async (manual) => { let r; let n = 0; do { r = await step(manual, n > 0); n += 1; } while (r.more && n < 40); return r; };
   /** 到了这个钟点，热点也换了一轮 */
   const at = (hour, items) => { st.now = NOW + (hour - 8) * H; st.hour = hour; st.acct.radar = { updatedAt: st.now - 60000, items: items || more(6, SLOT_AT.indexOf(hour) * 6, st.now) }; };
-  return { data, log, st, env, step, all, at, state: () => B.normalizeState(data[KEY], ME), usage: () => data[B.USAGE_KEY], restart: () => { runner = B.createRunner(); }, stop: (h) => runner.stop(h), hold: () => runner.hold(env) };
+  return { data, log, st, env, step, all, at, state: () => B.normalizeState(data[KEY], ME), usage, restart: () => { runner = B.createRunner(); }, stop: (h) => runner.stop(h), hold: (list) => runner.hold(env, list || [ME]) };
 }
 
 test('一批三条：一步最多一条，备好就停；下一批之前不再动，第二天重新来，昨天的只留下条数', async () => {
@@ -260,7 +261,7 @@ test('从上一版升上来的当天：早上备的三条留着，接着备后�
   assert.deepEqual(s.items.map((x) => x.batch), ['', '', '', '11:00', '11:00', '11:00']);
   assert.ok(s.items.every((x) => x.day === '2026-12-24'));
   assert.deepEqual(s.items.slice(0, 3).map((x) => x.id), ids);
-  assert.deepEqual([t.usage().ai, t.usage().fx], [8, 5], '当天已经用掉的次数还算数');
+  assert.deepEqual([t.usage().ai, t.usage().fxSum], [8, 5], '当天已经用掉的次数还算数');
 });
 
 test('上限：后台中途被浏览器关掉，用掉的次数还算数，接着备剩下的', async () => {
@@ -277,7 +278,7 @@ test('上限：后台中途被浏览器关掉，用掉的次数还算数，接�
 
 test('网关自己重发时每次都算：第 5 次之后再发就被拦下', async () => {
   const t = setup();
-  t.data[B.USAGE_KEY] = { day: '2026-12-24', ai: 4, fx: 0 }; // 早上这一批最多 5 次
+  t.data[B.USAGE_KEY] = { day: '2026-12-24', fx: 0, by: { [ME]: { ai: 4 } } }; // 早上这一批最多 5 次
   const sent = [];
   const env = Object.assign({}, t.env, { ai: async (r) => { try { for (let i = 0; i < 3; i += 1) { await r.onAttempt(); sent.push(i); } } catch (e) { return { ok: false, code: e.code }; } return { ok: true, text: '' }; } });
   await B.createRunner().step({ handle: ME }, env);
@@ -511,5 +512,50 @@ test('存储读得坏一点也不出错：认不出的丢掉，状态与操作�
   assert.deepEqual(s, { v: 1, handle: ME, day: '', items: [], run: { status: '', code: '', text: '', at: 0, nextAt: 0, slot: 0, plan: '', goal: 0 }, seen: [], log: [] });
   assert.equal(B.applyOp({ day: '2026-12-24', items: [] }, { type: 'use', id: '1' }, ME).ok, false);
   assert.equal(B.storageKey('不是账号'), '');
-  assert.deepEqual(B.usageOf({ day: '2026-12-23', ai: 5, fx: 5, held: true }, '2026-12-24'), { day: '2026-12-24', ai: 0, fx: 0, asked: 0, held: false });
+  const none = { day: '2026-12-24', ai: 0, asked: 0, fx: 0, fxSum: 0, held: false };
+  for (const raw of [undefined, 'x', { day: '2026-12-23', ai: 5, fx: 5, held: true, by: { [ME]: { ai: 5 } } }, { day: '2026-12-24', by: 'no' }, { day: '2026-12-24', by: { [ME]: 7 } }, { day: '2026-12-24', by: { [ME]: { ai: -1, fx: 'x' } } }]) assert.deepEqual(B.usageOf(raw, '2026-12-24', ME, 0), none);
+  assert.deepEqual(B.usageOf({ day: '2026-12-24', by: {} }, '2026-12-24', 'constructor', 0), none, '账号名和内置属性同名也不会读错');
+});
+
+const OTHER = 'my_second';
+
+test('次数按账号分开：别的账号用完了不影响这个账号，也不改别人的数；清除只停清除的那个', async () => {
+  const theirs = { ai: 20, asked: 3, fx: 4, held: false };
+  const t = setup({ data: { [B.USAGE_KEY]: { day: '2026-12-24', fx: 4, by: { [OTHER]: theirs } } } });
+  await t.all();
+  assert.deepEqual([t.state().items.length, t.state().run.code, t.usage().ai], [3, 'full', 3]);
+  assert.deepEqual(t.usage(OTHER), Object.assign({ fxSum: t.data[B.USAGE_KEY].fx }, theirs));
+  for (let i = 0; i < 12; i += 1) await t.all(true);
+  assert.ok(t.usage().ai <= 20, '自己的上限照旧');
+  await t.hold([OTHER]);
+  assert.deepEqual([t.usage(OTHER).held, t.usage(OTHER).ai, t.usage().held], [true, 20, false]);
+});
+
+test('自动查评论：固定 5 条是几个账号合计；「每条选题都查」时各算各的', async () => {
+  const data = () => ({ [B.USAGE_KEY]: { day: '2026-12-24', fx: 5, by: { [OTHER]: { ai: 5, fx: 5 } } } });
+  const five = setup({ data: data() });
+  await five.all();
+  assert.deepEqual([five.log.fx.length, five.state().items.length, five.usage().fxSum], [0, 3, 5]);
+  const each = setup({ data: data(), plan: { briefFx: 'all' } });
+  await each.all();
+  assert.deepEqual([each.log.fx.length, each.usage().fx, each.usage().fxSum, each.usage(OTHER).fx], [3, 3, 8, 5]);
+});
+
+test('升级当天：以前合着记的次数，没备过的账号从 0 算，并接着备；备过的按条数估，不多用一轮', async () => {
+  const { key } = Safety.briefPlan();
+  const old = { day: '2026-12-24', ai: 20, fx: 5, asked: 0, held: false };
+  const stuck = { v: 1, handle: ME, day: '2026-12-24', items: [], run: { status: 'done', code: 'brief_quota', text: '', at: NOW, nextAt: 0, slot: 1, plan: key, goal: 0 }, seen: [], log: [] };
+  const fresh = setup({ data: { [KEY]: stuck, [B.USAGE_KEY]: old } });
+  await fresh.all();
+  assert.deepEqual([fresh.state().items.length, fresh.state().run.code, fresh.usage().ai], [3, 'full', 3], '不会因为那句「用完了」停到下一批');
+  assert.equal(fresh.data[B.USAGE_KEY].ai, 20, '旧的合计当天留着，另一个账号还要用它估');
+
+  const owner = setup({ hour: 20 });
+  for (const hour of SLOT_AT) { owner.at(hour); await owner.all(); }
+  owner.data[B.USAGE_KEY] = old;
+  const n = owner.log.ai.length;
+  await owner.all(true);
+  assert.equal(owner.log.ai.length, n, '备满 12 条的账号照旧是用完');
+  const spent = setup({ data: { [B.USAGE_KEY]: { day: '2026-12-24', fx: 0, by: { [ME]: { ai: 5 } } }, [KEY]: Object.assign({}, stuck, { run: Object.assign({}, stuck.run, { code: 'slot_quota' }) }) } });
+  assert.equal((await spent.step()).code, 'not_due', '真的用完了还是停着');
 });

@@ -173,7 +173,7 @@
 
   /**
    * 选题工作台（docs/ARCHITECTURE.md §7.25、§7.26）：几个开关分开，默认全关；own 为自己的其他账号，只用来在本机挡住对外查询。
-   * brief 每日简报，briefFor 为哪个账号准备：只有一个，每天的次数上限才说得清。briefItems、briefTimes、briefFx 是用户定的条数、时间点与自动查几条评论。
+   * brief 每日简报，briefFor 现在为哪个账号准备，一次一个；次数上限每个账号各算各的。briefItems、briefTimes、briefFx 是用户定的条数、时间点与自动查几条评论。
    */
   function normalizeOpportunity(raw) {
     const r = raw && typeof raw === 'object' ? raw : {};
