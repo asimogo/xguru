@@ -38,6 +38,8 @@
     'xcos:sync': '同步状态本身',
     'xcos:syncSecret': '连接码',
     'xcos:syncState': '同步状态本身',
+    'xcos:opportunity:': '选题研究记录与摘录，只在这台电脑',
+    'xcos:writing-rules:': '个人改稿规则，只在这台电脑',
   };
 
   /** acct:<handle> 里按原样合成一项的字段 */

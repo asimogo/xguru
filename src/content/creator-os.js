@@ -483,7 +483,7 @@
   function stateFor(tweetId) {
     let s = uiState.get(tweetId);
     if (!s) {
-      s = { status: 'idle', error: null, showDetails: false, feedbackOpen: false, feedbackTags: [], notice: '', noticeErr: false, relay: null, relayText: '', relayError: null, relaySubmitting: false };
+      s = { status: 'idle', error: null, gainNotes: {}, showDetails: false, feedbackOpen: false, feedbackTags: [], notice: '', noticeErr: false, relay: null, relayText: '', relayError: null, relaySubmitting: false };
       uiState.set(tweetId, s);
     }
     return s;
@@ -709,7 +709,8 @@
     const scrollTop = panel.box.scrollTop;
     // 重绘会替换整个面板；正在粘贴回复时保留输入框的焦点与光标
     const active = panel.shadow && panel.shadow.activeElement;
-    const keepFocus = active && active.dataset && active.dataset.role === 'relay-reply' ? [active.selectionStart, active.selectionEnd] : null;
+    const role = active && active.dataset ? active.dataset.role : '';
+    const keepFocus = role === 'relay-reply' || role === 'gain-note' ? [active.selectionStart, active.selectionEnd, role === 'gain-note' ? `[data-role="gain-note"][data-idx="${Number(active.dataset.idx)}"]` : '[data-role="relay-reply"]'] : null;
     panel.box.dataset.theme = isDarkTheme() ? 'dark' : 'light';
     panel.box.innerHTML = XV.renderPanel({
       stale: !extensionAlive(),
@@ -741,10 +742,11 @@
       relay: s.relay,
       relayText: s.relayText,
       relayError: s.relayError,
+      research: research() ? { gainNotes: s.gainNotes } : null,
     });
     panel.box.scrollTop = scrollTop;
     if (keepFocus) {
-      const ta = panel.box.querySelector('[data-role="relay-reply"]');
+      const ta = panel.box.querySelector(keepFocus[2]);
       if (ta) {
         ta.focus();
         try { ta.setSelectionRange(keepFocus[0], keepFocus[1]); } catch (e) { /* 忽略 */ }
@@ -892,6 +894,84 @@
     }
     const model = String(res.model || '');
     return { ok: true, result: Object.assign(parsed.result, { model }), model, channel: res.channel === 'chatgpt' ? 'chatgpt' : 'api' };
+  }
+
+  /* ---------- 选题机会（opportunity.js，docs/ARCHITECTURE.md §7.25）：没打开时入口不出现 ---------- */
+
+  function research() {
+    const h = host();
+    const x = h && h.research;
+    return x && typeof x.on === 'function' && x.on() ? x : null;
+  }
+
+  /** 从评估面板进入选题机会：只把这条的公开事实交过去，不写反馈、不标成已处理 */
+  function toResearch(tweetId, opts, ok) {
+    const x = research();
+    const facts = currentFactsFor(tweetId) || (panel && panel.lastFacts);
+    if (!x || !facts) return;
+    Promise.resolve(x.open(facts, opts || {})).then((done) => {
+      if (done && opts && (opts.section || opts.angle)) {
+        closePanel();
+        return;
+      }
+      setNotice(tweetId, done ? ok : '没有读到这条帖子的内容，没有加入研究', !done);
+      if (panel && panel.tweetId === tweetId) renderPanel();
+    }, () => {});
+  }
+
+  function angleToResearch(tweetId, idx) {
+    const facts = currentFactsFor(tweetId) || (panel && panel.lastFacts);
+    const ev = facts && strategy ? evaluationFor(facts, screenFor(facts, Date.now())) : null;
+    const angle = ev && ev.originalAngles[idx];
+    if (angle) toResearch(tweetId, { angle, note: String(stateFor(tweetId).gainNotes[idx] || '') });
+  }
+
+  /** 这条帖子现在的行动限制：本地规则、已处理的选择与仍然有效的评估；不触发新的评估 */
+  function gateFor(tweetId) {
+    const id = String(tweetId || '');
+    if (!enabled()) return { action: '', hardBlock: false, handled: '' };
+    const done = data ? DL.isHandled(data, id) : null;
+    const out = { action: '', hardBlock: false, handled: done ? done.choice : '' };
+    const facts = currentFactsFor(id);
+    if (!facts) return out;
+    const now = Date.now();
+    const screen = strategy ? screenFor(facts, now, true) : CJ.localScreen(facts, null, { now });
+    const ev = strategy ? evaluationFor(facts, screen) : null;
+    return Object.assign(out, { action: ev ? ev.recommendedAction : '', hardBlock: Boolean(screen.hardBlock) });
+  }
+
+  /** 本页已经收到的、回复这条帖子的内容（只读内存，不请求）。直接回复与同一会话里的都算，父级照实带上 */
+  function knownReplies(tweetId) {
+    const id = String(tweetId || '');
+    const top = factsCache.get(id);
+    const author = top ? String(top.authorHandle || '').toLowerCase() : '';
+    const out = [];
+    for (const f of factsCache.values()) {
+      if (f.id === id || f.isPromoted || !f.text || !(f.inReplyToStatusId === id || f.conversationId === id)) continue;
+      out.push({ id: f.id, author: f.authorHandle || '', text: f.text, parentId: f.inReplyToStatusId || null, isAuthor: Boolean(author) && String(f.authorHandle || '').toLowerCase() === author, createdAt: f.createdAt || null });
+    }
+    return out;
+  }
+
+  /** 选题研究的一次分析：不带账号名称、战略与身份背景，提示词由 xcos-opportunity.js 组装并脱敏 */
+  async function researchChat(req) {
+    if (!extensionAlive()) return staleResult();
+    if (!enabled() || !research()) return { ok: false, code: 'disabled', error: '「选题机会」已关闭' };
+    const ready = aiReadiness(await refreshAiStatus(true));
+    if (!ready.ready) return { ok: false, code: 'not_ready', error: ready.reason };
+    if (ready.mode === 'manual') return { ok: false, code: 'manual_mode', error: '当前是手动转交模式，请用「复制提示词，自己去问」。' };
+    const res = await sendMessage({ type: 'xcos:ai-chat', requestId: req.requestId, messages: [{ role: 'system', content: req.system }, { role: 'user', content: req.user }], maxTokens: 2500 });
+    if (!res || !res.ok) return { ok: false, code: (res && res.code) || 'error', error: XD.errorText(res) };
+    return { ok: true, text: String(res.text || ''), model: String(res.model || '') };
+  }
+
+  async function researchStatus() {
+    const st = await refreshAiStatus(true);
+    const r = aiReadiness(st);
+    if (!r.ready) return r;
+    if (r.mode === 'manual') return { ready: false, reason: '手动转交：复制提示词，贴到你自己的聊天工具', mode: 'manual' };
+    const model = r.mode === 'chatgpt' ? (st.chatgpt && st.chatgpt.model) || '' : st.model || '';
+    return { ready: true, reason: '', mode: r.mode, channel: `${r.mode === 'chatgpt' ? 'ChatGPT 订阅额度' : String(st.baseOrigin || 'API')}${model ? ` · ${model}` : ''}` };
   }
 
   function draftFromAngle(tweetId, idx) {
@@ -1195,6 +1275,10 @@
 
   function onPanelInput(ev) {
     const t = ev.target;
+    if (panel && t && t.dataset && t.dataset.role === 'gain-note') {
+      stateFor(panel.tweetId).gainNotes[Number(t.dataset.idx)] = String(t.value || '').slice(0, 300);
+      return;
+    }
     if (!panel || !t || !t.dataset || t.dataset.role !== 'relay-reply') return;
     stateFor(panel.tweetId).relayText = String(t.value || '').slice(0, CJ.RELAY_REPLY_MAX);
   }
@@ -1236,6 +1320,11 @@
       record(id, { kind: 'feedback', verdict: 'misjudged', tags: s.feedbackTags.slice(), note: noteEl ? noteEl.value : '' });
     } else if (act === 'unhandle') unhandle(id);
     else if (act === 'draft-angle') draftFromAngle(id, Number(btn.dataset.idx));
+    else if (act === 'opp-angle') angleToResearch(id, Number(btn.dataset.idx));
+    else if (act === 'opp-claims') toResearch(id, { section: 'claims' });
+    else if (act === 'opp-ask') toResearch(id, { section: 'questions' });
+    else if (act === 'opp-add') toResearch(id, {}, '已加入研究，可在侧边栏「热点 › 选题机会」里整理');
+    else if (act === 'opp-rule') { const x = research(); if (x) { closePanel(); x.rule({}); } }
     else if (act === 'md-copy') copyMarkdown(id);
     else if (act === 'md-download') {
       const out = panel.markdown;
@@ -1329,6 +1418,18 @@
       const ev = screen.engage ? evaluationFor(facts, screen) : null;
       return ev ? ev.recommendedAction : '';
     },
+    /* 选题机会（opportunity.js）：只读本页内存里已有的东西；researchChat 只在用户点「发送并分析」时调用 */
+    viewSamples: (id) => (enabled() ? viewSamples.get(String(id)) || [] : []),
+    factsFor: (id) => (enabled() ? factsCache.get(String(id)) || null : null),
+    knownReplies: (id) => (enabled() ? knownReplies(id) : []),
+    gateFor,
+    targetFor: (id) => {
+      const t = targetsById.get(String(id));
+      return t && t.tweetContainer && t.tweetContainer.isConnected ? t : null;
+    },
+    researchStatus,
+    researchChat,
+    researchAbort: (id) => { if (id) sendMessage({ type: 'xcos:ai-abort', requestId: id }); },
     /* 写作输出语言的兜底：没有原推时用当前账号战略的主要语言；X Creator OS 关闭或未配置战略时为空 */
     writingLanguage: () => (enabled() && strategy && strategy.primaryLanguage) || '',
     /* 「专业视角」的默认值，与推文旁的初筛相同（xcos-draft.js expertiseDefault）：src 为写稿面板的原推（自由写作为空）、

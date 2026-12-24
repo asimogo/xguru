@@ -1,0 +1,591 @@
+/*
+ * 「选题机会」的画面（docs/ARCHITECTURE.md §7.25）：只把 opportunity.js 给的数据拼成 HTML，不读存储、不联网、不改状态。
+ * 由 view.js（热点页、对标页、写稿面板）与 growth-view.js（续篇面板）调用；功能关闭时一个字符也不输出。
+ *
+ * 侧边栏里有输入框获得焦点时不会重绘，所以勾选项用 role=checkbox 的按钮；按钮带 data-opp-key，重绘后 main.js 据此放回焦点。
+ */
+(function (root) {
+  'use strict';
+
+  const isNode = typeof module !== 'undefined' && module.exports;
+  const FX = () => (isNode ? require('../core/xcos-fx.js') : root.XP && root.XP.xcosFx);
+  const OP = () => (isNode ? require('../core/xcos-opportunity.js') : root.XP && root.XP.opportunity);
+
+  /* ---------- 英文界面：核心模块只写中文，这里按原句换成英文 ---------- */
+
+  const EN = {
+    '地点不同': 'different places', '你拆开的': 'split by you', '来源相同，没有新数字': 'Same origin, no new figures', '作者自述的一手记录': 'The author’s own record', '来源不同，带来新的具体信息': 'A different origin with new specifics', '来源相同，多写了具体信息': 'Same origin, more specifics',
+    '看不出信息从哪里来': 'Origin is not clear', '正文在否认或更正': 'The text denies or corrects it', '只有线索，还没有能定位的原始依据': 'Only leads so far, no traceable original', '还没有关联证据': 'No evidence linked yet', '已被新版说法修订': 'Revised by a newer statement', '你核对过证据与适用范围': 'You checked the evidence and scope',
+    '确认之后，证据、范围或同口径的数字有变化': 'Evidence, scope or a matching figure changed after you confirmed', '有材料支持，也有材料反驳': 'Some material supports it, some refutes it', '有能定位的摘录，还没有人工确认适用范围': 'Has a traceable excerpt; scope not confirmed yet',
+    '可留研究笔记或写成问题，不能写成肯定结论': 'Fine as a note or a question, not as a fact', '按来源转述，还没有人工核对适用范围': 'Attribute it to the source; scope not checked', '两边都列出来，先核实，不按热度挑': 'List both sides and verify; do not pick the popular one', '可按已核对的范围写入，保留出处': 'Usable within the checked scope, with the source', '依据变了，复查之前不能使用': 'The basis changed. Recheck before using',
+    '本地规则拦截了这条帖子': 'Local rules block this post', '你已经选了跳过': 'You already chose Skip', '原评估建议跳过': 'The evaluation says skip', '原评估要求先核实': 'The evaluation says verify first',
+    '不必重复回答，可引用出处': 'Already answered; cite the source', '先看完整对话，确认作者有没有答过': 'Read the full conversation to see whether the author answered', '找一手材料或亲自核对后回答': 'Find first-hand material or check it yourself, then answer', 'AI 整理的问题，回答前自己核对。': 'Suggested by AI. Check before answering.',
+    '选一种增量：新数据、新证据、亲测、专业判断、计算、应用场景、工具清单、反例或订正': 'Pick what you add', '写一句读者看完能多知道什么': 'Write what readers will learn', '这句话已读材料里已经有了，换词或翻译不算增量': 'The material already says this; rewording or translating adds nothing', '亲测要有你自己的记录：日期、做法、结果': 'A first-hand test needs your own record: date, method, result', '关联一条证据，或填入你自己的材料': 'Link evidence or add your own material', '写明判断的依据': 'Say what the judgment rests on',
+    '用你自己的步骤、结果与失败记录，给出可以照做的过程。': 'Give a process readers can follow, from your own steps, results and failures.', '核对每一步的日期与条件，缺的写成【待核实】。': 'Check the date and conditions of each step; mark gaps 【待核实】.', '把两份材料的日期、范围与原文并排，说明分歧在哪里。': 'Put the dates, scope and wording side by side and show where they differ.', '找到原始公告，确认是否为修订，再写结论。': 'Find the original notice and see whether it is a revision before concluding.', '原始公告与修订日期': 'the original notice and revision date', '附上两处原文与日期。': 'Attach both originals with dates.', '用你自己的记录补充原帖没有的结果或条件。': 'Add a result or condition the post lacks, from your own record.', '写明日期、条件与样本。': 'State the date, conditions and sample.', '一条独立来源或你自己的记录': 'an independent source or your own record', '读者还没得到回答的具体问题': 'a specific question readers still have',
+    '触发条件相同，但一条要求写、一条要求不写': 'Same trigger, but one says do and the other says don’t', '哪里不对': 'What is wrong', '能否补一个案例': 'Asks for an example', '漏了什么数据': 'Missing data', '还想知道什么': 'Wants to know', '核对你的记录是否答得上这个问题': 'check that your record answers it', '核对你的记录里有没有日期、做法与结果': 'check that your record has the date, steps and result', '你经历过的一次：日期、做法、结果与失败': 'one case of your own: date, steps, result and what failed', '你自己的记录或能定位的出处': 'your own record or a traceable source', '原说法、改动与依据': 'the original wording, the change and its basis', '把你的记录整理成可以照做的步骤清单': 'Turn your record into steps readers can follow', '每一步的条件与失败情况': 'conditions and failures for each step', '日期、条件与样本数': 'date, conditions and sample size', '这类读者的实际条件': 'what these readers actually face',
+    '没有收到内容': 'Nothing received', '内容过长，请只粘贴这一次分析的回复': 'Too long. Paste only this reply', '没能读出有效的 JSON，研究笔记没有改动，可以重试或手动填写': 'No valid JSON. Your notes are unchanged; retry or fill in by hand', '返回的不是约定的结构': 'Not the agreed structure', '这是单帖评估的回复，不是选题研究的回复': 'This is a post evaluation, not a research reply',
+    /* 类别 */
+    疑问: 'Question', 故障: 'Fault', 纠错: 'Correction', 反例: 'Counter-example', 费用与条件: 'Cost & terms', 其他: 'Other', 不计入: 'Not counted', 开头空泛: 'Vague opening', 缺少证据: 'No evidence', 口径不清: 'Unclear scope', 照搬来源: 'Copies the source', 把猜测写成事实: 'Guess stated as fact', 语气不合账号: 'Off voice', 没有给读者下一步: 'No next step',
+    角度: 'Angle', 原创增量: 'What you add', 读者问题: 'Reader question', 主张: 'Claim', 来源摘录: 'Source excerpt', 我的材料: 'My material', 写作规则: 'Writing rule', 交通: 'transport', 住宿: 'housing', 费用: 'cost', 额度: 'quota', 时间: 'time', 地点: 'place', 条件: 'terms', 方法: 'how-to', 出处: 'source', 原因: 'reason',
+  };
+  /** 指标名（xcos-opportunity.js 的 MEASURES）：只替换开头那个，正文不译 */
+  const EN_MEASURE = { 投资额: 'Investment', 管理费: 'Service fee', 租金: 'Rent', 押金: 'Deposit', 工资: 'Wages', 融资额: 'Funding', 估值: 'Valuation', 营收: 'Revenue', 价格: 'Price', 面积: 'Area', 人数: 'Headcount', 用户数: 'Users', 额度: 'Quota', 税率: 'Tax rate', 速度: 'Speed', 增幅: 'Change', 车程: 'Travel time', 末班车: 'Last bus', 首班车: 'First bus', 下班时间: 'Shift end', 开业日期: 'Opening date' };
+  const MEASURE_RE = new RegExp(`^(?:${Object.keys(EN_MEASURE).join('|')})(?=\\s|：|$)`);
+  const EN_ERR = {
+    cleared: 'This account’s research was cleared elsewhere, so the change was not written back.', conflict: 'Another page just changed this. The latest version is shown; check it and edit again.', newer_version: 'Written by a newer extension version; read-only here.', corrupt: 'The stored research cannot be read and was left untouched. Clear it in settings to start over.',
+    quota: 'Local storage is full. Nothing was saved; existing data is unchanged.', evidence_changed: 'The evidence just changed. Check it again first.', no_evidence: 'Link at least one piece of evidence first.', not_own_post: 'That post is not among your synced posts.', bad_rule: 'A rule needs its text and trigger words.', disabled: 'This feature is turned off.', unavailable: 'The extension background is unreachable, so nothing was saved. Click Reload on the extensions page, then refresh this page.', account_changed: 'The account changed, so nothing was saved.', loop: 'Two claims cannot revise each other.',
+  };
+  const EN_RE = [
+    [/^用到 (\d+) 条还没解决的主张，先核实或去掉它们$/, (m) => `Uses ${m[1]} unresolved claim(s): verify or remove them`],
+    [/^同一口径还有「(.*)」$/, (m) => `Another figure with the same scope: "${m[1]}"`],
+    [/^补齐：(.*)$/, (m, t) => `Fill in: ${m[1] === '适用条件' ? 'conditions' : t(m[1])}`],
+    [/^(.*)（有一边没写适用范围）$/, (m) => `${m[1]} (one side gives no scope)`],
+    [/^回答(?: (\d+) 位读者|读者)问到、已读材料没有答全的问题(?:（(.*)）)?。$/, (m, t) => `Answer what ${m[1] ? `${m[1]} reader(s)` : 'readers'} asked and the material does not fully cover${m[2] ? ` (${t(m[2])})` : ''}.`],
+    [/^把「(.*)」与读者的条件对照，回答还没说清的部分(?:（(.*)）)?。$/, (m, t) => `Compare "${m[1]}" with the readers’ situation and answer what is still open${m[2] ? ` (${t(m[2])})` : ''}.`],
+    [/^分清 (.*) 与 (.*)，避免混用。$/, (m) => `Separate ${m[1]} from ${m[2]} so they are not mixed up.`],
+    [/^两个(.*)说的不是同一个范围$/, (m) => `The two "${m[1]}" figures cover different scopes`],
+    [/^完整做法与结果：(.*)$/, (m) => `Full process and results: ${m[1]}`], [/^我的记录：(.*)$/, (m) => `My record: ${m[1]}`],
+    [/^沿用「(.*)」的主题与已写过的事实$/, (m) => `the topic and facts of "${m[1]}"`],
+    [/^回答「(.*)」(?:（(\d+) 位读者问到）)?$/, (m) => `Answer "${m[1]}"${m[2] ? ` (asked by ${m[2]})` : ''}`],
+    [/^按「(.*)」补一个真实案例$/, (m) => `Add a real case, as asked in "${m[1]}"`],
+    [/^说明「(.*)」指出的情况，写清哪里要改、哪里仍成立$/, (m) => `Address "${m[1]}": what changes and what still holds`],
+    [/^收窄到你记录里的这个情形：「(.*)」$/, (m) => `Narrow it to this case from your record: "${m[1]}"`], [/^改为写给「(.*)」的读者$/, (m) => `Write it for readers in this situation: "${m[1]}"`],
+    [/^最多保存 (\d+) (个事件|条规则)，请先整理旧的。$/, (m) => `At most ${m[1]} ${m[2] === '个事件' ? 'events' : 'rules'}. Tidy up old ones first.`], [/^每个事件最多 (\d+) 条(摘录|主张)。$/, (m) => `At most ${m[1]} ${m[2] === '摘录' ? 'excerpts' : 'claims'} per event.`],
+    [/^编号对不上：这次的编号是 (.*)$/, (m) => `Wrong ID: this request is ${m[1]}`],
+  ];
+
+  /** h = { L(zh, en), esc, fmtAgo(ms, now), fmtCount, lang, now } */
+  function helpers(h) {
+    const lang = h.lang === 'en' ? 'en' : 'zh';
+    const { L, esc } = h;
+    /** 核心模块的中文说明 → 当前界面语言；对不上的原样显示（多半是帖子原文） */
+    const T = (s) => {
+      const t = String(s || '');
+      if (lang !== 'en' || !t) return t;
+      if (EN[t]) return EN[t];
+      for (const [re, fn] of EN_RE) { const m = re.exec(t); if (m) return fn(m, T); }
+      return t.includes('、') ? t.split('、').map((x) => EN[x] || x).join(', ') : t;
+    };
+    const attrs = (d) => Object.keys(d).filter((k) => d[k] !== undefined && d[k] !== '').map((k) => ` data-${k}="${esc(d[k])}"`).join('');
+    /** d：v、k 等 data 参数；o：{ cls, off, title, on（按下）, open（展开）, check（勾选） } */
+    const btn = (act, label, d, o) => {
+      const p = d || {};
+      const c = o || {};
+      const aria = (c.on === undefined ? '' : ` aria-pressed="${c.on ? 'true' : 'false'}"`) + (c.open === undefined ? '' : ` aria-expanded="${c.open ? 'true' : 'false'}"`) + (c.check === undefined ? '' : ` role="checkbox" aria-checked="${c.check ? 'true' : 'false'}"`);
+      return `<button type="button" class="${c.cls || 'chip-xs'}" data-act="${act}"${attrs(p)} data-opp-key="${esc([act, p.v, p.k].join('|'))}"${aria}${c.title ? ` title="${esc(c.title)}"` : ''}${c.off ? ' disabled' : ''}>${label}</button>`;
+    };
+    const check = (act, on, html, d) => btn(act, `<i aria-hidden="true"></i><span>${html}</span>`, d, { cls: 'opp-check', check: on });
+    const input = (field, value, label, o) => {
+      const c = o || {};
+      return `<input class="cp-seq-inp seq-inp opp-inp" type="${c.type || 'text'}" data-opp-field="${field}"${c.enter ? ` data-opp-enter="${c.enter}" data-opp-key="${field}"` : ''} maxlength="${c.max || 300}" value="${esc(value || '')}" placeholder="${esc(c.ph || label)}" aria-label="${esc(label)}">`;
+    };
+    const area = (field, value, label, o) => {
+      const c = o || {};
+      return `<textarea class="cp-seq-inp set-textarea opp-ta" data-opp-field="${field}" rows="${c.rows || 3}" maxlength="${c.max || 4000}" placeholder="${esc(c.ph || label)}" aria-label="${esc(label)}">${esc(value || '')}</textarea>`;
+    };
+    /** options：[[值, 文字]]；doing 为改完立即执行的动作 */
+    const select = (o) => `<select class="cp-seq-inp opp-sel"${o.field ? ` data-opp-field="${o.field}"` : ` data-opp-do="${o.doing}" data-opp-key="${esc([o.doing, 'sel', o.k].join('|'))}"`}${o.k ? ` data-k="${esc(o.k)}"` : ''} aria-label="${esc(o.label)}">${o.options.map(([v, t]) => `<option value="${esc(v)}"${v === o.value ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+    const pairs = (map) => Object.keys(map).map((k) => [k, typeof map[k] === 'string' ? T(map[k]) : map[k][lang]]);
+    const tag = (text, cls) => `<span class="cp-tag opp-tag${cls ? ` ${cls}` : ''}">${esc(text)}</span>`;
+    const link = (url, text) => (/^https?:\/\//.test(String(url || '')) ? `<a class="rp-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text));
+    const short = (s, n) => { const c = [...String(s || '').replace(/\s+/g, ' ').trim()]; return c.length > n ? `${c.slice(0, n).join('')}…` : c.join(''); };
+    const note = (text, kind) => (text ? `<div class="cp-note opp-note${kind === 'err' ? ' err' : ''}" role="status">${esc(lang === 'en' ? noteEn(text, T) : text)}</div>` : '');
+    const md = (text) => `data:text/markdown;charset=utf-8,${encodeURIComponent(String(text || '')).replace(/'/g, '%27')}`;
+    const M = (s) => (lang === 'en' ? String(s || '').replace(MEASURE_RE, (m) => EN_MEASURE[m]) : s);
+    return Object.assign({}, h, { lang, T, M, btn, check, input, area, select, pairs, tag, link, short, note, md });
+  }
+
+  const EN_FX = {
+    disabled: 'Public data from FxTwitter is off.', no_permission: 'Access to FxTwitter is not granted. Allow it in the extension settings.', bad_op: 'This kind of read is not supported.', bad_params: 'Invalid request; nothing was sent.', bad_target: 'Invalid post ID or username; nothing was sent.', bad_cursor: 'Invalid page marker; nothing was sent.',
+    own_target: 'This is your own account or post, so it is never looked up outside.', owner_unknown: 'Your own account is not confirmed yet, so nothing is looked up outside.', target_unknown: 'The author is not confirmed, so nothing was sent. Open the post on X first.',
+    rate_limited: 'The service asked to wait. Requests are paused.', busy: 'The per-minute limit on this device is reached. Try again later.', timeout: 'Timed out.', server: 'The service had an error.', forbidden: 'The service refused this request. Stopped; your login is never used instead.', redirected: 'The service asked for a redirect. Stopped.',
+    not_json: 'The reply was not data (possibly a check page). Stopped.', bad_shape: 'The reply had an unexpected structure. Stopped.', bad_status: 'The service returned an error status.', wrong_entity: 'The reply was for something else and was discarded.', not_found: 'This does not exist or was deleted.', private: 'This account is private.', unavailable: 'Not available right now.', no_new: 'Nothing newer. The last result is kept.',
+    cancelled: 'Cancelled.', network: 'Could not reach the service.', stopped: 'This read kept failing and is paused. Try later, or paste instead.', too_large: 'Too large to read.', empty: 'Nothing here.', bad_json: 'Not valid JSON.', has_secrets: 'It contains login credentials, so it was not imported. Remove them first.', untrusted_sender: 'Request from an unknown source was refused.',
+  };
+
+  /** 错误提示按编码出英文：先找出它是哪条编码 */
+  function noteEn(text, T) {
+    const code = Object.keys(EN_ERR).find((c) => OP().errorText(c) === text);
+    if (code) return EN_ERR[code];
+    const fx = FX() && Object.keys(EN_FX).find((c) => FX().errorText(c) === text);
+    return fx ? EN_FX[fx] : T(text);
+  }
+
+  /* ---------- 入口按钮 ---------- */
+
+  const toggle = (on, h) => {
+    const x = helpers(h);
+    return x.btn('opp-toggle', x.L('选题机会', 'Topic ideas'), {}, { cls: `pill-f opp-tab${on ? ' on' : ''}`, on, title: x.L('把已读的热点按同一件事归到一起，看缺什么、你能补什么。只在本机整理，不联网、不调用 AI', 'Groups posts you have already read by event and shows what is missing and what you can add. Runs on this device; no network, no AI') });
+  };
+
+  const rowButton = (state, id, h) => {
+    const x = helpers(h);
+    return x.btn('opp-add', state.picked ? x.L('已加入', 'Added') : `+ ${x.L('研究', 'Research')}`, { v: id, src: 'radar' }, { off: state.picked, title: x.L('加入研究：只放进选题机会，不影响热点排序与兴趣学习', 'Add to research. Does not change the hot list or what it learns') });
+  };
+
+  const benchmarkButton = (handle, h) => {
+    const x = helpers(h);
+    return `<div class="opp-bm">${x.btn('opp-bm', x.L('从已读帖子中找选题', 'Find topics in posts already read'), { v: handle }, { cls: 'mini-act' })}</div>`;
+  };
+
+  /* ---------- 列表 ---------- */
+
+  const per1k = (r) => (r >= 100 ? Math.round(r) : r.toFixed(1));
+
+  function growthText(g, x) {
+    const { L } = x;
+    if (!g) return '';
+    const rate = `${x.fmtCount(Math.round(g.perHour))}/h`;
+    if (g.kind !== 'interval') return L(`累计均速 ${rate}（只有一次读数）`, `Average ${rate} since posting (one reading)`);
+    const trend = { faster: L('，比上一段快', ', faster than before'), slower: L('，比上一段慢', ', slower than before'), steady: L('，与上一段相近', ', about the same as before') }[g.trend] || '';
+    return L(`近 ${Math.round(g.minutes)} 分钟 +${x.fmtCount(g.delta)}，${rate}${trend}`, `+${x.fmtCount(g.delta)} in ${Math.round(g.minutes)}m, ${rate}${trend}`);
+  }
+
+  const savesText = (s, x) => (s ? x.L(`每千次浏览收藏 ${per1k(s.rate)}（${x.fmtCount(s.bookmarks)}/${x.fmtCount(s.views)}，${x.fmtAgo(s.at, x.now)}读到${s.low ? '，样本少' : ''}）`, `${per1k(s.rate)} saves per 1k views (${x.fmtCount(s.bookmarks)}/${x.fmtCount(s.views)}, read ${x.fmtAgo(s.at, x.now)}${s.low ? ', small sample' : ''})`) : x.L('收藏率 —', 'Save rate —'));
+
+  function questionText(q, x) {
+    const { L } = x;
+    if (!q || !q.read) return L('读者问题：还没读取评论', 'Questions: comments not read');
+    if (!q.groups.length) return L(`已读 ${q.sample} 条评论，没有具体追问`, `${q.sample} comments read, no specific questions`);
+    return q.askers === null ? L(`${q.groups.length} 个问题（匿名材料，共读 ${q.sample} 条）`, `${q.groups.length} question(s) (anonymous, ${q.sample} read)`) : L(`${q.askers} 位读者在问 ${q.groups.length} 件事（共读 ${q.sample} 条）`, `${q.askers} reader(s) asking ${q.groups.length} thing(s) (${q.sample} read)`);
+  }
+
+  function clueText(ev, x) {
+    const c = OP().CLUES[ev.clue.kind] || OP().CLUES.single;
+    return `${c[x.lang]}${ev.clue.label ? `：${x.T(ev.clue.label)}` : ''}`;
+  }
+
+  function nextStep(ev, q, x) {
+    const { L } = x;
+    if (ev.conflicts.some((c) => c.kind === 'conflict')) return [L('先核实有分歧的数字', 'Verify the conflicting figure'), 'claims'];
+    if (!q || !q.read) return [L('看看读者问了什么', 'See what readers ask'), 'questions'];
+    if (q.groups.some((g) => g.state !== 'answered')) return [L('回答还没说清的问题', 'Answer an open question'), 'gain'];
+    if (ev.roots <= 1) return [L('找一条独立来源', 'Find an independent source'), 'sources'];
+    return [L('写下你能补充什么', 'Write what you can add'), 'gain'];
+  }
+
+  const rootsText = (ev, x) => x.L(`来源根 ${ev.roots}${ev.unclear ? ` · 待辨别 ${ev.unclear}` : ''}`, `${ev.roots} origin(s)${ev.unclear ? ` · ${ev.unclear} unclear` : ''}`);
+  const authorsText = (ev, x) => x.L(`${ev.authors} 位作者${ev.anonymous ? ` · 匿名 ${ev.anonymous}` : ''}`, `${ev.authors} author(s)${ev.anonymous ? ` · ${ev.anonymous} anonymous` : ''}`);
+  const conflictCount = (ev) => ev.conflicts.filter((c) => c.kind === 'conflict').length;
+
+  function card(row, sort, x) {
+    const { L, esc } = x;
+    const { ev, questions: q } = row;
+    const n = conflictCount(ev);
+    const metric = { growth: growthText(ev.growth, x) || L('增长：没有读数', 'Growth: no reading'), saves: savesText(ev.saves, x) }[sort] || '';
+    const links = ev.members.slice(0, 3).map((m) => x.link(m.source.url, m.source.author ? `@${m.source.author}` : L('手动材料', 'Pasted'))).join(' ');
+    return `<div class="opp-card">
+      ${x.btn('opp-open', esc(ev.title), { v: ev.representativeId }, { cls: 'opp-title' })}
+      <div class="opp-meta">${row.saved ? x.tag(L('已保存', 'Saved'), 'ok') : ''}${n ? x.tag(L(`${n} 处数字有冲突`, `${n} conflicting figure(s)`), 'warn') : ''}<span>${authorsText(ev, x)} · ${rootsText(ev, x)}</span></div>
+      <div class="opp-meta">${esc(clueText(ev, x))}</div>
+      <div class="opp-meta">${esc(questionText(q, x))}${metric ? `<br>${esc(metric)}` : ''}</div>
+      <div class="opp-meta">${links}${ev.members.length > 3 ? ` +${ev.members.length - 3}` : ''}</div>
+      <div class="opp-next">${L('下一步', 'Next')}${L('：', ': ')}${esc(nextStep(ev, q, x)[0])}</div>
+    </div>`;
+  }
+
+  function savedCard(e, x) {
+    const claims = OP().claimViews(e);
+    return `<div class="opp-card">
+      ${x.btn('opp-open', x.esc(e.topic || x.L('未命名事件', 'Untitled')), { v: e.representativeId }, { cls: 'opp-title' })}
+      <div class="opp-meta">${x.tag(x.L('已保存', 'Saved'), 'ok')}<span>${x.L(`${e.members.length} 条来源 · ${claims.length} 条主张 · ${x.fmtAgo(e.updatedAt, x.now)}更新`, `${e.members.length} source(s) · ${claims.length} claim(s) · updated ${x.fmtAgo(e.updatedAt, x.now)}`)}</span></div>
+    </div>`;
+  }
+
+  function importForm(o, x) {
+    const { L } = x;
+    return `<div class="rp-form">
+      <p class="set-hint">${L('粘贴公告、网页摘录或自己的记录；也可以粘贴脱敏后的帖子 JSON。只在本机解析，不联网。', 'Paste a notice, an excerpt or your own notes, or a sanitised post JSON. Parsed on this device; nothing is sent.')}</p>
+      ${x.area('o:import', o.f.import, L('材料正文或 JSON', 'Text or JSON'), { rows: 5, max: 400000 })}
+      <div class="opp-row">${x.input('o:importUrl', o.f.importUrl, L('出处链接（选填）', 'Source link (optional)'), { max: 500 })}${x.input('o:importDate', o.f.importDate, L('发布日期，如 2026-12-20', 'Date, e.g. 2026-12-20'), { max: 30 })}</div>
+      <div class="rp-form-foot">${x.btn('opp-import-open', L('取消', 'Cancel'), {}, { cls: 'mini-act' })}${x.btn('opp-import', L('加入', 'Add'), {}, { cls: 'mini-act solid' })}</div>
+    </div>`;
+  }
+
+  function topBar(v, x) {
+    const { L } = x;
+    const { o } = v;
+    const list = o.view === 'list';
+    return `<div class="sub-bar"><div class="pill-filters">${x.btn('opp-toggle', L('‹ 热点榜', '‹ Hot list'), {}, { cls: 'pill-f' })}${list ? '' : x.btn('opp-back', L('全部机会', 'All ideas'), {}, { cls: 'pill-f' })}</div>
+      <div class="opp-tools">${x.btn('opp-import-open', L('导入', 'Import'), {}, { cls: 'mini-act', open: Boolean(o.importOpen) })}${x.btn('opp-rules', L('改稿规则', 'Rules'), {}, { cls: 'mini-act' })}${x.btn('opp-settings', L('设置', 'Settings'), {}, { cls: 'mini-act' })}</div></div>
+      ${o.importOpen ? importForm(o, x) : ''}${o.loadError && o.loadError !== 'unavailable' ? x.note(OP().errorText(o.loadError), 'err') : ''}${o.noteAt === 'page' ? x.note(o.note, o.noteKind) : ''}${o.undo ? `<div class="opp-meta">${x.btn('opp-undo', L('撤销刚才的整理', 'Undo last change'), {}, { cls: 'rp-link' })}</div>` : ''}${o.fx ? `<div class="opp-meta">${L('正在读取公开资料…', 'Reading public data…')} ${x.btn('opp-fx-cancel', L('取消', 'Cancel'), {}, { cls: 'rp-link' })}</div>` : ''}`;
+  }
+
+  function listPage(v, x) {
+    const { L, esc } = x;
+    const { o, list } = v;
+    const sorts = { default: L('默认', 'Default'), growth: L('增长', 'Growth'), saves: L('收藏', 'Saves'), questions: L('问题', 'Questions') };
+    const pills = OP().SORTS.map((s) => x.btn('opp-sort', sorts[s], { v: s }, { cls: `pill-f${o.sort === s ? ' on' : ''}`, on: o.sort === s })).join('');
+    const bm = o.bm ? `<div class="opp-meta">${x.tag(`@${o.bm}`)}${L('近 30 天已读到的帖子已放进来', 'Posts read in the last 30 days are included')} ${x.btn('opp-bm-clear', L('移除', 'Remove'), {}, { cls: 'rp-link' })}${v.flags.fx ? ` ${x.btn('opp-bm-fx', o.bmPages[`statuses:${o.bm}`] && o.bmPages[`statuses:${o.bm}`].cursor ? L('再读一页公开帖子', 'Load more posts') : L('补充公开帖子', 'Load public posts'), { v: 'statuses' }, { off: Boolean(o.fx) })} ${x.btn('opp-bm-fx', L('补充公开文章', 'Load public articles'), { v: 'articles' }, { off: Boolean(o.fx) })}` : ''}</div>` : '';
+    const live = o.more ? list.live : list.live.slice(0, 10);
+    const old = list.history.length + list.stored.length + list.removed.length;
+    const status = L(`${list.sources} 条已读材料整理成 ${list.live.length + list.history.length} 件事 · ${list.ranked ? '按智能初筛的范围' : '智能初筛没打开，只用当前热点与手选的'}`, `${list.sources} posts grouped into ${list.live.length + list.history.length} events · ${list.ranked ? 'smart filter range' : 'smart filter is off; using the visible list and your picks'}`);
+    return `<div class="pill-filters opp-sorts">${pills}</div><div class="sub-status">${esc(status)}</div>${bm}
+      ${live.length ? live.map((r) => card(r, o.sort, x)).join('') : `<div class="empty-card">${L('近 24 小时还没有可整理的材料。刷一会儿时间线，在帖子上点「+ 研究」，或用「导入」粘贴材料。', 'Nothing from the last 24 hours yet. Scroll the timeline, use “+ Research” on a post, or paste material with Import.')}</div>`}
+      ${list.live.length > 10 ? x.btn('opp-more', o.more ? L('收起', 'Show fewer') : L(`查看其余 ${list.live.length - 10} 件`, `Show ${list.live.length - 10} more`), {}, { cls: 'rp-fold', open: o.more }) : ''}
+      ${old ? x.btn('opp-history', L(`手动保留与超过 24 小时的（${old}）`, `Kept and older than 24h (${old})`), {}, { cls: 'rp-fold', open: o.history }) : ''}
+      ${old && o.history ? `${list.history.map((r) => card(r, o.sort, x)).join('')}${list.stored.map((e) => savedCard(e, x)).join('')}${list.removed.length ? `<div class="opp-meta">${L('已移出：', 'Removed: ')}</div>${list.removed.slice(0, 20).map((s) => `<div class="opp-line"><span>${esc(x.short(s.text, 40))}</span>${x.btn('opp-restore', L('恢复', 'Restore'), { v: s.id }, { cls: 'rp-link' })}</div>`).join('')}` : ''}` : ''}`;
+  }
+
+  /* ---------- 详情 ---------- */
+
+  const section = (v, id, title, badge, body, x) => {
+    const open = Boolean(v.o.sec[id]);
+    return `<div class="opp-sec">${x.btn('opp-sec', `<b>${title}</b>${badge ? `<em>${badge}</em>` : ''}`, { v: id }, { cls: 'opp-sec-h', open })}${open ? `<div class="opp-sec-b">${body}</div>` : ''}</div>`;
+  };
+
+  function sourceRow(v, m, x) {
+    const { L, esc } = x;
+    const { ev, w } = v.detail;
+    const s = m.source;
+    const off = Boolean(v.o.fx);
+    const own = v.detail.isOwn(s);
+    const cls = { conflict: 'warn', complement: 'ok' }[m.relation] || '';
+    const ex = s.excerpt;
+    const art = ex ? `<div class="opp-meta">${L(`长文摘录：全文读到 ${ex.read} 字，选了第 ${ex.from + 1} 字起的 ${ex.chosen} 字${ex.unread ? '；接口只给了预览' : ''}`, `Article: ${ex.read} characters read, ${ex.chosen} selected from ${ex.from + 1}${ex.unread ? '; preview only' : ''}`)} ${ex.next !== null ? x.btn('opp-article', L('选下一段', 'Next part'), { v: s.id, k: 'next' }, { cls: 'rp-link' }) : ''}${ex.from > 0 ? x.btn('opp-article', L('回到开头', 'Back to start'), { v: s.id, k: 'first' }, { cls: 'rp-link' }) : ''}</div>` : '';
+    const fx = v.flags.fx && !own && /^\d+$/.test(s.id) ? `${x.btn('opp-fx', L('补全原帖', 'Load post'), { v: s.id, k: 'status' }, { off })}${x.btn('opp-fx', L('补全串文', 'Load thread'), { v: s.id, k: 'thread' }, { off })}` : '';
+    return `<div class="opp-item">
+      <div class="opp-meta">${x.tag(OP().RELATIONS[m.relation][x.lang], cls)}${own ? x.tag(L('你自己的帖子', 'Your post')) : ''}<b>${x.link(s.url, s.author ? `@${s.author}` : L('手动材料', 'Pasted'))}</b> <span>${s.publishedAt ? x.fmtAgo(s.publishedAt, x.now) : L('时间未知', 'Time unknown')}${s.partial ? L(' · 可能不完整', ' · may be incomplete') : ''}</span></div>
+      <div class="opp-text">${esc(x.short(s.text, 220))}</div>
+      <div class="opp-meta">${esc([m.why ? x.T(m.why) : '', m.root.known ? '' : L('来源独立性待辨别', 'Independence unclear')].filter(Boolean).join(' · '))}</div>${art}
+      <div class="opp-acts">${fx}${ev.memberIds.length > 1 ? x.btn('opp-split', L('拆成单独一件', 'Split out'), { v: s.id }) : ''}${x.btn('opp-remove', L('移出研究', 'Remove'), { v: s.id })}</div>
+    </div>${w.thread.length && s.id === ev.representativeId ? `<div class="opp-meta">${L(`已带上串文 ${w.thread.length} 条`, `${w.thread.length} thread post(s) included`)}</div>` : ''}`;
+  }
+
+  function sourcesBody(v, x) {
+    const { L, esc } = x;
+    const { ev, others, saved } = v.detail;
+    const merge = v.o.mergeOpen ? (others.length ? `<div class="opp-pick">${others.map((e) => x.btn('opp-merge', esc(x.short(e.title, 40)), { v: e.representativeId })).join('')}</div>` : `<div class="opp-meta">${L('没有别的事件可以合并。', 'No other events to merge.')}</div>`) : '';
+    return `${ev.members.map((m) => sourceRow(v, m, x)).join('')}
+      <div class="opp-acts">${x.btn('opp-merge-open', L('合并另一件', 'Merge another'), {}, { open: v.o.mergeOpen })}${saved ? x.btn('opp-event-del', v.o.armed === 'event' ? L('再点一次确认删除', 'Click again to delete') : L('删除保存的研究', 'Delete saved research'), {}) : x.btn('opp-event-save', L('保存这件事', 'Save event'), {})}</div>${merge}
+      <div class="opp-meta">${L('保存时只留短摘录、链接和你的整理，不存全文与评论原文。', 'Saving keeps short excerpts, links and your edits, not full text or comments.')}</div>`;
+  }
+
+  function gapItem(g, x) {
+    const { L, esc } = x;
+    const who = { author: L('作者', 'Author'), reader: L('读者', 'Reader'), source: L('材料', 'Source') };
+    const count = g.askerCount !== null && g.askerCount !== undefined ? L(`${g.askerCount} 位读者${g.anonymous ? ` + 匿名 ${g.anonymous} 条` : ''}`, `${g.askerCount} reader(s)${g.anonymous ? ` + ${g.anonymous} anonymous` : ''}`) : L(`匿名 ${g.anonymous} 条，不计人数`, `${g.anonymous} anonymous, people not counted`);
+    return `<div class="opp-item">
+      <div class="opp-q">${esc(g.question)}</div>
+      <div class="opp-meta">${x.tag(x.T(OP().COMMENT_KINDS[g.kind]))}${g.ai ? x.tag('AI') : ''}<span>${count} · ${esc(g.refs.join(' '))}</span></div>
+      ${g.scene && g.scene.length ? `<div class="opp-meta">${L('场景', 'Situation')}${L('：', ': ')}${esc(g.scene.join(L('、', ', ')))}</div>` : ''}
+      ${g.answers.map((a) => `<div class="opp-meta">${L('已有回答', 'Answer')}（${who[a.by]}）：${esc(a.text)}</div>`).join('')}
+      ${g.missing ? `<div class="opp-meta">${L('还缺', 'Missing')}${L('：', ': ')}${esc(x.T(g.missing))}</div>` : ''}
+      <div class="opp-meta">${L('下一步', 'Next')}${L('：', ': ')}${esc(x.T(g.next))}</div>
+      <label class="opp-lbl">${L('回答状态', 'Answer')} ${x.select({ doing: 'opp-gap', k: g.id, value: g.state, label: L('回答状态', 'Answer state'), options: x.pairs(OP().ANSWER_STATES) })}</label>
+    </div>`;
+  }
+
+  function questionsBody(v, x) {
+    const { L, esc } = x;
+    const { ev, w, analysis: a, gaps, own } = v.detail;
+    // 翻页跟着上次读的那条：补全数据后代表帖可能换成别的
+    const reading = w.conv && w.conv.cursor && ev.members.some((m) => m.source.id === w.conv.id) ? w.conv.id : '';
+    const head = reading || ev.representativeId;
+    const canFx = v.flags.fx && !v.detail.isOwn(ev.members[0].source) && /^\d+$/.test(head);
+    const read = `<div class="opp-acts">${x.btn('opp-read-local', L('用本机已读到的评论', 'Use comments already read'), {})}${canFx ? x.btn('opp-fx', reading ? L('再读一页公开评论', 'Load more comments') : L('补充公开评论', 'Load public comments'), { v: head, k: 'conversation' }, { off: Boolean(v.o.fx) }) : ''}</div>
+      ${own ? `<div class="opp-meta">${L('含有你自己的帖子：它的评论只用本机已读到的或你粘贴的，不会对外查询。', 'Includes your own post: its comments come only from this device or your paste, never from outside.')}</div>` : ''}
+      ${x.area('w:paste', w.f.paste, L('或把评论贴到这里，每行一条', 'Or paste comments here, one per line'), { rows: 3, max: 40000, ph: L('或把评论贴到这里，每行一条；写成「@用户名：内容」可以区分不同的人', 'Or paste comments, one per line; “@name: text” tells people apart') })}
+      <div class="opp-acts">${x.btn('opp-read-paste', L('读入粘贴的评论', 'Read pasted comments'), {})}</div>`;
+    if (!a.read) return `<div class="opp-meta">${L('还没有读取评论。', 'Comments have not been read yet.')}</div>${gaps.map((g) => gapItem(g, x)).join('')}${read}`;
+    const kinds = Object.assign({}, OP().COMMENT_KINDS);
+    const list = w.kindsOpen ? a.comments.filter((c) => !c.isAuthor).slice(0, 60).map((c) => `<div class="opp-line"><span>${esc(c.ref)} ${c.author ? `@${esc(c.author)} ` : ''}${esc(x.short(c.text, 60))}</span>${x.select({ doing: 'opp-kind', k: c.ref, value: c.kind, label: L(`${c.ref} 的类别`, `Type of ${c.ref}`), options: x.pairs(kinds) })}</div>`).join('') : '';
+    return `<div class="opp-meta">${L(`已读 ${a.sample} 条评论，${a.ignored} 条致谢、广告或表情不计入。`, `${a.sample} comments read; ${a.ignored} thanks, ads or emoji not counted.`)}</div>
+      ${gaps.length ? gaps.map((g) => gapItem(g, x)).join('') : `<div class="empty-card">${L('本次已读评论没有发现具体追问', 'No specific questions in the comments read')}</div>`}
+      ${a.more ? `<div class="opp-meta">${L(`还有 ${a.more} 个问题没列出，可以在下面改类别来调整。`, `${a.more} more not listed; adjust types below.`)}</div>` : ''}
+      ${x.btn('opp-kinds', L('逐条看评论并改类别', 'Review comments and change types'), {}, { cls: 'rp-fold', open: w.kindsOpen })}${list}${read}`;
+  }
+
+  const stageText = (c, x) => (c.stage === 'all' ? x.L('全项目', 'whole project') : c.stage ? x.L(`${c.stage} 期`, `phase ${c.stage}`) : x.L('没写范围', 'no scope given'));
+
+  function conflictRow(ev, c, x) {
+    const { L, esc } = x;
+    const by = (ref) => { const m = ev.members.find((y) => y.source.id === ref); return m && m.source.author ? `@${m.source.author}` : L('手动材料', 'pasted'); };
+    const label = { conflict: L('同一范围，数字不同', 'Same scope, different figures'), scope: L('范围不同，可以同时成立', 'Different scopes; both can be true'), unclear: L('有一边没写范围，待辨别', 'One side gives no scope') }[c.kind];
+    return `<div class="opp-item"><div class="opp-meta">${x.tag(label, c.kind === 'conflict' ? 'warn' : '')}<b>${esc(x.M(c.measure))}</b></div>${[c.a, c.b].map((s) => `<div class="opp-meta">${esc(s.raw)}（${stageText(s, x)}，${esc(by(s.ref))}）「${esc(x.short(s.clause, 70))}」</div>`).join('')}</div>`;
+  }
+
+  const STATE_CLS = { confirmed: 'ok', supported: '', pending: '', conflict: 'warn', expired: 'warn' };
+
+  function evidenceForm(v, x) {
+    const { L } = x;
+    const { ev, w } = v.detail;
+    const { f } = w;
+    return `<div class="rp-form">
+      <div class="opp-meta">${L('用已读材料作依据：', 'Use material already read:')}</div><div class="opp-pick">${ev.members.map((m) => x.btn('opp-ev-src', x.esc(m.source.author ? `@${m.source.author}` : x.short(m.source.text, 12)), { v: m.source.id })).join('')}</div>
+      <div class="opp-meta">${L('或自己打开原文，把看到的内容摘下来：', 'Or open the original yourself and copy what you see:')}</div>
+      ${x.area('w:evText', f.evText, L('原文摘录，或你的实测记录', 'Excerpt, or your own test record'), { rows: 3, max: OP().LIMITS.excerptLen })}
+      ${x.input('w:evUrl', f.evUrl, L('原文链接（原始公告必填）', 'Link (required for an original notice)'), { max: 500 })}
+      <div class="opp-row">${x.select({ field: 'w:evKind', value: f.evKind || 'official', label: L('依据类型', 'Evidence type'), options: x.pairs(OP().EVIDENCE_KINDS) })}${x.select({ field: 'w:evStance', value: f.evStance || 'support', label: L('支持还是反驳', 'Supports or refutes'), options: [['support', L('支持', 'Supports')], ['refute', L('反驳', 'Refutes')]] })}</div>
+      <div class="opp-row">${x.input('w:evDate', f.evDate, L('日期，如 2026-12-20', 'Date, e.g. 2026-12-20'), { max: 30 })}${x.input('w:evLimits', f.evLimits, L('条件与限制（实测必填）', 'Conditions and limits (required for tests)'), { max: 120 })}</div>
+      <div class="rp-form-foot">${x.btn('opp-ev-open', L('取消', 'Cancel'), { v: w.evidenceFor }, { cls: 'mini-act' })}${x.btn('opp-ev-add', L('加入依据', 'Add evidence'), {}, { cls: 'mini-act solid' })}</div>
+    </div>`;
+  }
+
+  function claimItem(v, c, x) {
+    const { L, esc } = x;
+    const { w, claims } = v.detail;
+    const { claim } = c;
+    const sc = claim.scope;
+    const scope = [sc.place, sc.stage, sc.date, sc.version, String(claim.value).includes(sc.unit) ? '' : sc.unit].filter(Boolean).join(' · ');
+    const st = OP().CLAIM_STATES[c.state];
+    const rows = c.rows.filter((r) => r.excerpt).map(({ stance, excerpt: e }) => `<div class="opp-ev">
+        <div class="opp-meta">${x.tag(stance === 'refute' ? L('反驳', 'Refutes') : L('支持', 'Supports'), stance === 'refute' ? 'warn' : '')}${x.select({ doing: 'opp-ev-kind', k: e.id, value: e.kind, label: L('依据类型', 'Evidence type'), options: x.pairs(OP().EVIDENCE_KINDS) })}${e.url || e.author ? x.link(e.url, e.author ? `@${e.author}` : L('出处', 'Source')) : ''}${e.at ? ` ${new Date(e.at).toISOString().slice(0, 10)}` : ''} ${x.btn('opp-ev-del', L('去掉', 'Remove'), { v: e.id, k: claim.id }, { cls: 'rp-link' })}</div>
+        <div class="opp-text">${esc(e.text)}</div>${e.limits ? `<div class="opp-meta">${L('条件与限制', 'Limits')}${L('：', ': ')}${esc(e.limits)}</div>` : ''}</div>`).join('');
+    const rivals = c.rivals.map((id) => claims.find((y) => y.claim.id === id)).filter(Boolean);
+    const okTip = L('你确认：证据看得到、适用范围、日期和口径都对得上', 'You confirm the evidence, scope, date and measure all match');
+    return `<div class="opp-item">
+      <div class="opp-meta">${x.tag(st[x.lang], STATE_CLS[c.state])}<b>${esc(x.M(claim.statement))}</b></div>
+      ${scope ? `<div class="opp-meta">${L('适用范围', 'Scope')}${L('：', ': ')}${esc(scope)}</div>` : ''}
+      <div class="opp-meta">${esc(x.T(c.why))}${L('。', '. ')}${esc(x.T(st.use))}</div>
+      <div class="opp-meta">${L(`支持 ${c.support} 份 · 反驳 ${c.refute} 份（同一来源只算一份）`, `${c.support} supporting · ${c.refute} refuting (one per origin)`)}${c.missing ? L(` · ${c.missing} 份依据已删除`, ` · ${c.missing} removed`) : ''}</div>${rows}
+      <div class="opp-acts">
+        ${c.state === 'confirmed' ? x.btn('opp-claim-undo', L('撤销核对', 'Undo check'), { v: claim.id }) : c.rows.length && c.state !== 'conflict' && !claim.revisedBy ? x.btn('opp-claim-ok', L('我已核对', 'I checked this'), { v: claim.id, k: c.sig }, { cls: 'chip-xs pri', title: okTip }) : ''}
+        ${c.rows.length ? rivals.map((r) => x.btn('opp-claim-ok', L(`以这条为准，修订「${esc(r.claim.value)}」`, `This one supersedes "${esc(r.claim.value)}"`), { v: claim.id, k: c.sig, revises: r.claim.id }, { title: okTip })).join('') : ''}
+        ${x.btn('opp-ev-open', L('添加依据', 'Add evidence'), { v: claim.id }, { open: w.evidenceFor === claim.id })}${x.btn('opp-claim-del', L('删除', 'Delete'), { v: claim.id })}
+      </div>${w.evidenceFor === claim.id ? evidenceForm(v, x) : ''}
+    </div>`;
+  }
+
+  function claimsBody(v, x) {
+    const { L, esc } = x;
+    const { ev, w, claims, drafts, gate } = v.detail;
+    const f = w.f;
+    const form = w.claimOpen ? `<div class="rp-form">${x.input('w:statement', f.statement, L('要核实的那句话', 'The statement to verify'), { max: 200 })}
+      <div class="opp-row">${x.input('w:measure', f.measure, L('指标，如 投资额', 'Measure, e.g. investment'), { max: 20 })}${x.input('w:value', f.value, L('数值，如 2 亿美元', 'Value, e.g. $200M'), { max: 40 })}</div>
+      <div class="opp-row">${x.input('w:place', f.place, L('地域', 'Place'), { max: 40 })}${x.input('w:stage', f.stage, L('阶段或范围，如 一期', 'Stage or scope'), { max: 40 })}</div>
+      <div class="opp-row">${x.input('w:date', f.date, L('日期', 'Date'), { max: 40 })}${x.input('w:version', f.version, L('版本', 'Version'), { max: 40 })}${x.input('w:unit', f.unit, L('单位', 'Unit'), { max: 40 })}</div>
+      <div class="rp-form-foot">${x.btn('opp-claim-new', L('取消', 'Cancel'), {}, { cls: 'mini-act' })}${x.btn('opp-claim-add', L('加入', 'Add'), {}, { cls: 'mini-act solid' })}</div></div>` : '';
+    return `${gate.why ? `<div class="cp-note ${gate.blocked ? 'err' : 'opp-warn'}">${esc(x.T(gate.why))}</div>` : ''}
+      ${ev.conflicts.map((c) => conflictRow(ev, c, x)).join('')}
+      ${claims.map((c) => claimItem(v, c, x)).join('') || `<div class="opp-meta">${L('还没有要核实的主张。', 'No claims yet.')}</div>`}
+      ${drafts.length ? `<div class="opp-meta">${L('材料里出现的数字，点一下开始核实：', 'Figures in the material. Click one to verify:')}</div><div class="opp-pick">${drafts.map((d, i) => x.btn('opp-claim-pick', `${esc(d.measure ? x.M(d.statement) : d.statement)}${d.roots > 1 ? L(`（${d.roots} 个来源）`, ` (${d.roots} origins)`) : ''}`, { v: i })).join('')}</div>` : ''}
+      <div class="opp-acts">${x.btn('opp-claim-new', L('自己写一条', 'Write one'), {}, { open: w.claimOpen })}</div>${form}
+      <div class="opp-meta">${L('链接能打开、转发多、有认证或 AI 有把握，都不算核对。只有你确认才会标「已核对」；不核对也可以去掉这条，写别的部分。', 'A working link, many reposts, a badge or a confident AI is not a check. Only you can mark a claim as checked; or drop it and write the rest.')}</div>`;
+  }
+
+  function angleItem(v, a, x) {
+    const { L, esc } = x;
+    const { w, gate } = v.detail;
+    const fmt = OP().FORMATS[a.format] || OP().FORMATS.post;
+    const outline = w.outlineFor === a.id ? `${x.area('w:outline', w.outline, L('长文提纲', 'Outline'), { rows: 12, max: 20000 })}<div class="opp-acts">${x.btn('opp-outline-copy', L('复制 Markdown', 'Copy Markdown'), {})}<a class="chip-xs" download="outline.md" href="${x.md(w.outline)}">${L('导出 Markdown', 'Export Markdown')}</a></div>` : '';
+    return `<div class="opp-item">
+      <div class="opp-meta">${x.tag(fmt[x.lang])}${a.mine ? x.tag(L('你的角度', 'Yours'), 'ok') : ''}<b>${esc(x.T(a.title))}</b></div>
+      <div class="opp-text">${esc(x.T(a.infoGain))}</div>${a.nextStep ? `<div class="opp-meta">${L('下一步', 'Next')}${L('：', ': ')}${esc(x.T(a.nextStep))}</div>` : ''}
+      <div class="opp-acts">${x.btn('opp-write', a.format === 'article' ? L('用提纲写长文', 'Draft from outline') : L('用这个角度写', 'Write this'), { v: a.id }, { cls: 'chip-xs pri', off: gate.blocked })}${a.format === 'article' ? '' : x.btn('opp-write', L('改写成长文提纲', 'As an article outline'), { v: a.id, k: 'article' }, { off: gate.blocked })}${x.btn('opp-outline', L('看提纲', 'Outline'), { v: a.id }, { open: w.outlineFor === a.id })}${a.mine ? x.btn('opp-angle-del', L('删除', 'Delete'), { v: a.id }) : ''}</div>${outline}
+    </div>`;
+  }
+
+  function gainBody(v, x) {
+    const { L, esc } = x;
+    const { w, increment, angles, verdict, needs, gate } = v.detail;
+    const started = w.inc.type || w.inc.added || w.inc.known;
+    return `<div class="opp-q">${L('读者已经知道什么，看完我的内容能多知道什么？', 'What do readers already know, and what more will they know after reading mine?')}</div>
+      ${x.area('i:known', w.inc.known, L('读者已经知道', 'Readers already know'), { rows: 2, max: 300 })}
+      ${x.area('i:added', w.inc.added, L('看完能多知道', 'They will also learn'), { rows: 2, max: 400 })}
+      <div class="opp-pick" role="group" aria-label="${L('增量类型', 'What kind')}">${OP().GAIN_TYPES.map((t) => x.btn('opp-gain', t[x.lang], { v: t.id }, { cls: `chip-xs${w.inc.type === t.id ? ' pri' : ''}`, on: w.inc.type === t.id })).join('')}</div>
+      ${x.area('w:own', w.own, L('我的材料：实测记录、数据、步骤（只留在这个页面）', 'My material: tests, data, steps (stays on this page)'), { rows: 3, max: 4000 })}
+      ${started ? (increment.ok ? `<div class="opp-meta">${x.tag(L('增量成立', 'Adds something'), 'ok')}</div>` : `<div class="opp-meta">${L('还缺', 'Still needed')}${L('：', ': ')}${esc(increment.lacks.map(x.T).join(L('；', '; ')))}</div>`) : ''}
+      <div class="opp-acts">${x.btn('opp-gain-save', L('保存说明与角度', 'Save note and angles'), {})}</div>
+      ${gate.why ? `<div class="cp-note ${gate.blocked ? 'err' : 'opp-warn'}">${esc(x.T(gate.why))}</div>` : ''}
+      ${angles.map((a) => angleItem(v, a, x)).join('')}
+      ${verdict === 'ready' ? '' : `<div class="empty-card">${verdict === 'watch' ? L('继续观察：现在写只是换一种说法。', 'Keep watching: writing now would only reword it.') : L('还缺材料，先不急着写。', 'More material is needed before writing.')} ${L('需要', 'Needed')}${L('：', ': ')}${esc(needs.map(x.T).join(L('；', '; ')))}</div>`}
+      <div class="opp-row">${x.input('w:angleTitle', w.f.angleTitle, L('自己写一个角度', 'Write your own angle'), { max: 120, enter: 'opp-angle-add' })}${x.select({ field: 'w:angleFormat', value: w.f.angleFormat || 'post', label: L('体裁', 'Format'), options: x.pairs(OP().FORMATS) })}${x.btn('opp-angle-add', L('加入', 'Add'), {})}</div>`;
+  }
+
+  const DROP_PART = { sourceGroups: ['来源分组', 'Source group'], gaps: ['读者问题', 'Question'], claims: ['主张', 'Claim'], angles: ['角度', 'Angle'] };
+  /** 「gaps[2]：…」→「读者问题第 2 项：…」 */
+  function dropText(text, x) {
+    const m = /^(\w+)\[(\d+)\]：([\s\S]*)$/.exec(text);
+    const part = m && DROP_PART[m[1]];
+    return part ? x.L(`${part[0]}第 ${m[2]} 项：${m[3]}`, `${part[1]} ${m[2]}: ${x.T(m[3])}`) : x.T(text);
+  }
+
+  function aiResult(v, x) {
+    const { L, esc } = x;
+    const { ai } = v.detail.w;
+    const r = ai.result;
+    if (!r) return '';
+    const REL = { same_origin: L('互相转述', 'Same origin'), complement: L('互相补充', 'Complement'), conflict: L('有分歧', 'Conflict'), uncertain: L('看不出', 'Unclear') };
+    const name = (ref) => { const id = ai.refs.S.get(ref); const m = v.detail.ev.members.find((y) => y.source.id === id); return m && m.source.author ? `@${m.source.author}` : ref; };
+    const take = (k, i) => x.btn('opp-ai-take', L('采用', 'Use'), { v: i, k });
+    return `<div class="opp-ai">${ai.cached ? `<div class="opp-meta">${L('材料没变，用的是刚才的结果，没有再次调用。', 'Material unchanged: showing the previous result, no new call.')}</div>` : ''}
+      ${r.sourceGroups.map((g) => `<div class="opp-meta">${x.tag(REL[g.relation], g.relation === 'conflict' ? 'warn' : '')}${esc(g.refs.map(name).join(' '))} ${esc(g.reason)}</div>`).join('')}
+      ${r.gaps.map((g, i) => `<div class="opp-item"><div class="opp-q">${esc(g.question)}</div><div class="opp-meta">${esc(OP().ANSWER_STATES[g.answerState][x.lang])}${g.missing ? ` · ${L('还缺', 'Missing')}${L('：', ': ')}${esc(g.missing)}` : ''}</div><div class="opp-acts">${take('gap', i)}</div></div>`).join('')}
+      ${r.claims.map((k, i) => `<div class="opp-item"><div class="opp-text">${esc(k.statement)}</div><div class="opp-meta">${esc(k.checkNext)}</div><div class="opp-acts">${take('claim', i)}</div></div>`).join('')}
+      ${r.angles.map((a, i) => `<div class="opp-item"><div class="opp-meta">${x.tag(OP().FORMATS[a.format][x.lang])}<b>${esc(a.title)}</b></div><div class="opp-text">${esc(a.infoGain)}</div><div class="opp-acts">${take('angle', i)}</div></div>`).join('')}
+      ${r.gaps.length + r.claims.length + r.angles.length ? `<div class="opp-meta">${L('AI 只提建议；采用的主张从「待核实」开始。', 'Suggestions only. Adopted claims start as “To verify”.')}</div>` : `<div class="opp-meta">${L('AI 没有给出合格的建议。', 'No usable suggestions.')}</div>`}</div>`;
+  }
+
+  function aiBody(v, x) {
+    const { L, esc } = x;
+    const { w, preview: p, analysis } = v.detail;
+    const { ai } = w;
+    if (!ai.open || !p) return `<div class="opp-meta">${L('先看会发送什么，再决定要不要发。', 'See what would be sent before deciding.')}</div><div class="opp-acts">${x.btn('opp-ai-open', L('分析这组选题', 'Analyse this topic'), {}, { cls: 'chip-xs pri' })}</div>${aiResult(v, x)}`;
+    const rd = ai.readiness;
+    const busy = ai.status === 'loading';
+    const comments = analysis.read ? analysis.comments.filter((c) => c.kind !== 'noise').slice(0, 60) : [];
+    return `<div class="rp-form">
+      <div class="opp-meta">${L(`将发送：来源 ${p.sources}/${p.sourcesTotal} 段、评论 ${p.comments} 条${p.commentsTotal > p.comments ? `（选了 ${p.commentsTotal} 条，超出的不发）` : ''}${p.own ? '、你的材料' : ''}，约 ${p.chars} 字，预计调用 ${p.calls} 次。`, `Will send ${p.sources}/${p.sourcesTotal} source(s), ${p.comments} comment(s)${p.commentsTotal > p.comments ? ` (${p.commentsTotal} selected; the rest are left out)` : ''}${p.own ? ', your material' : ''}; about ${p.chars} characters, ${p.calls} call.`)}</div>
+      <div class="opp-meta">${p.truncated.length ? L(`截断或不完整：${p.truncated.join('、')}`, `Truncated or partial: ${p.truncated.join(', ')}`) : L('没有截断。', 'Nothing truncated.')} ${L('账号名、链接、邮箱已去掉，不带你的账号与战略。', 'Handles, links and emails are removed; your account and strategy are not included.')}</div>
+      <div class="opp-meta">${L('渠道', 'Channel')}${L('：', ': ')}${esc(rd ? (rd.ready ? rd.channel || L('扩展设置里的模型', 'Model from settings') : (x.lang === 'en' ? 'Not configured or turned off (Settings → AI model)' : rd.reason || '还没有配置')) : L('读取中…', 'Checking…'))}</div>
+      ${x.btn('opp-ai-src', L('查看来源内容', 'View source text'), {}, { cls: 'rp-fold', open: Boolean(ai.srcOpen) })}${ai.srcOpen ? v.detail.ev.members.slice(0, 12).map((m) => `<div class="opp-text">${esc(x.short(OP().redact(m.source.text), 160))}</div>`).join('') : ''}
+      ${comments.length ? `<div class="opp-meta">${L('要发送的评论：', 'Comments to send:')}</div>${comments.map((c) => x.check('opp-ai-comment', p.chosen.has(c.ref), `${esc(c.ref)} ${esc(x.short(OP().redact(c.text), 60))}`, { v: c.ref })).join('')}` : ''}
+      ${w.own.trim() ? x.check('opp-ai-own', w.ownOn, L('带上「我的材料」（先确认没有能认出你的内容）', 'Include “My material” (check it does not identify you)'), {}) : ''}
+      ${x.input('w:direction', w.direction, L('补充方向（选填，不要写身份信息）', 'Direction (optional; no personal details)'), { max: 200 })}
+      ${ai.error ? `<div class="cp-note err" role="status">${esc(x.T(ai.error))}</div>` : ''}
+      <div class="opp-acts">${busy ? `<span class="opp-meta">${L('分析中…', 'Analysing…')}</span>${x.btn('opp-ai-cancel', L('取消', 'Cancel'), {})}` : x.btn('opp-ai-run', L('发送并分析', 'Send and analyse'), {}, { cls: 'chip-xs pri', off: !rd || !rd.ready })}${x.btn('opp-ai-copy', L('复制提示词，自己去问', 'Copy prompt instead'), {}, { off: busy })}${x.btn('opp-ai-open', L('收起', 'Close'), {})}</div>
+      ${ai.relayRefs ? `${x.area('a:reply', ai.reply, L('把回复贴回来', 'Paste the reply'), { rows: 4, max: 40000 })}<div class="opp-acts">${x.btn('opp-ai-submit', L('读入回复', 'Read reply'), {})}</div>` : ''}
+    </div>${ai.dropped.length ? `<div class="opp-meta">${L('没有采用的部分', 'Rejected parts')}${L('：', ': ')}${esc(ai.dropped.slice(0, 5).map((t) => dropText(t, x)).join(L('；', '; ')))}</div>` : ''}${aiResult(v, x)}`;
+  }
+
+  function ownBody(v, x) {
+    const { L, esc } = x;
+    const { ownPost: p, ownChoices, w } = v.detail;
+    if (p) return `<div class="opp-item"><div class="opp-text">${esc(x.short(p.text, 100) || p.id)}</div><div class="opp-acts"><button type="button" class="chip-xs pri" data-act="seq-open" data-id="${esc(p.id)}">${L('续写这条', 'Follow up')}</button>${x.btn('opp-own-clear', L('解除关联', 'Unlink'), {})}</div></div>`;
+    return `<div class="opp-meta">${L('发布后，把这件事和你自己的帖子连起来，方便以后续写。别人的帖子不能作为续篇的原帖。', 'After publishing, link this to your own post so you can follow up later. Other people’s posts cannot be a follow-up’s original.')}</div>
+      ${ownChoices.map((c) => `<div class="opp-line"><span>${esc(x.short(c.text, 44) || c.id)}</span>${x.btn('opp-own-pick', L('是这条', 'This one'), { v: c.id })}</div>`).join('')}
+      <div class="opp-row">${x.input('w:ownRef', w.f.ownRef, ownChoices.length ? L('或粘贴自己帖子的链接', 'Or paste a link to your post') : L('粘贴自己帖子的链接', 'Paste a link to your post'), { enter: 'opp-own-find' })}${x.btn('opp-own-find', L('核对', 'Check'), {})}</div>`;
+  }
+
+  function detailPage(v, x) {
+    const { L, esc } = x;
+    const { ev, saved, analysis, claims, angles } = v.detail;
+    const open = claims.filter((c) => c.unresolved).length;
+    const n = conflictCount(ev);
+    return `<div class="opp-head"><div class="opp-title">${esc(ev.title)}</div>
+      <div class="opp-meta">${saved ? x.tag(L('已保存', 'Saved'), 'ok') : ''}${authorsText(ev, x)} · ${rootsText(ev, x)} · ${esc(clueText(ev, x))}</div>
+      <div class="opp-meta">${esc([growthText(ev.growth, x), savesText(ev.saves, x)].filter(Boolean).join(' · '))}</div>
+      <div class="opp-next">${L('下一步', 'Next')}${L('：', ': ')}${esc(nextStep(ev, analysis, x)[0])}</div></div>
+      ${section(v, 'sources', L('来源', 'Sources'), String(ev.members.length), sourcesBody(v, x), x)}
+      ${section(v, 'questions', L('分析读者问题', 'Reader questions'), analysis.read ? String(analysis.groups.length) : L('未读取', 'not read'), questionsBody(v, x), x)}
+      ${section(v, 'claims', L('主张与证据', 'Claims & evidence'), n ? L(`${n} 处冲突`, `${n} conflict(s)`) : open ? L(`${open} 条待解决`, `${open} open`) : claims.length ? String(claims.length) : '', claimsBody(v, x), x)}
+      ${section(v, 'gain', L('我能补充什么', 'What I can add'), angles.length ? String(angles.length) : '', gainBody(v, x), x)}
+      ${v.flags.ai ? section(v, 'ai', L('AI 分析（可选）', 'AI analysis (optional)'), '', aiBody(v, x), x) : ''}
+      ${section(v, 'own', L('我后来发的帖子', 'My published post'), v.detail.ownPost ? '1' : '', ownBody(v, x), x)}`;
+  }
+
+  /* ---------- 改稿规则 ---------- */
+
+  function ruleForm(f, h) {
+    const x = helpers(h);
+    const { L, esc } = x;
+    const rel = f.related;
+    const dup = rel ? `<div class="cp-note opp-warn">${rel.similar.map((r) => `<div>${L('已有近似的规则', 'Similar rule')}${L('：', ': ')}${esc(r.text)} ${x.btn('opp-rule-merge', L('用这条更新它', 'Update it with this'), { v: r.id }, { cls: 'rp-link' })}</div>`).join('')}${rel.conflicts.map((c) => `<div>${L('与这条矛盾', 'Conflicts with')}${L('：', ': ')}${esc(c.rule.text)}（${esc(x.T(c.why))}）</div>`).join('')}${x.btn('opp-rule-keep', L('两条都留', 'Keep both'), {}, { cls: 'rp-link' })}</div>` : '';
+    const langs = [['', L('不限语言', 'Any language')], ['zh', '中文'], ['en', 'English'], ['ja', '日本語'], ['ko', '한국어']];
+    return `<div class="rp-form opp-rule-form"><div class="opp-q">${f.editing ? L('修改规则', 'Edit rule') : L('记一条改稿规则', 'Add a writing rule')}</div>
+      ${x.input('r:text', f.text, L('规则，如：出现月租金时注明管理费是否另计', 'Rule, e.g. with monthly rent, say whether fees are extra'), { max: 160 })}
+      ${x.input('r:trigger', f.trigger, L('触发词，如 月租+美元（+ 为同时出现）', 'Trigger words, e.g. rent+usd (+ means both)'), { max: 160 })}
+      ${x.input('r:exception', f.exception, L('例外：句子里有这些词就不提示', 'Exception: skip when the sentence has these words'), { max: 160 })}
+      ${x.input('r:suggestion', f.suggestion, L('提示时给出的建议（选填）', 'Suggestion to show (optional)'), { max: 200 })}
+      <div class="opp-pick" role="group" aria-label="${L('问题类型', 'Type')}">${Object.keys(OP().RULE_TYPES).map((k) => x.btn('opp-rule-type', x.T(OP().RULE_TYPES[k]), { v: k }, { cls: `chip-xs${f.type === k ? ' pri' : ''}`, on: f.type === k })).join('')}</div>
+      <div class="opp-row">${x.select({ field: 'r:lang', value: f.lang, label: L('语言', 'Language'), options: langs })}${x.select({ field: 'r:format', value: f.format, label: L('体裁', 'Format'), options: [['', L('不限体裁', 'Any format')]].concat(x.pairs(OP().FORMATS)) })}${x.input('r:topic', f.topic, L('主题词（选填）', 'Topic words (optional)'), { max: 80 })}</div>
+      ${f.diff ? `<div class="opp-meta">${L('刚才的改动', 'Your edit')}${L('：', ': ')}「${esc(f.diff.before)}」→「${esc(f.diff.after)}」 ${f.example ? '' : x.btn('opp-rule-example', L('存为例子（会去掉账号与链接）', 'Keep as example (handles and links removed)'), {}, { cls: 'rp-link' })}</div>` : ''}
+      ${f.example ? `<div class="opp-meta">${L('例子', 'Example')}${L('：', ': ')}${esc(f.example)}</div>` : ''}${dup}
+      <div class="rp-form-foot">${x.btn('opp-rule-cancel', L('取消', 'Cancel'), {}, { cls: 'mini-act' })}${x.btn('opp-rule-save', L('保存规则', 'Save rule'), {}, { cls: 'mini-act solid' })}</div></div>`;
+  }
+
+  function rulesPage(v, x) {
+    const { L, esc } = x;
+    const { o, rules } = v;
+    const name = { zh: '中文', en: 'English', ja: '日本語', ko: '한국어' };
+    const list = rules.slice().sort((a, b) => b.updatedAt - a.updatedAt).map((r) => `<div class="opp-item${r.enabled ? '' : ' off'}">
+        <div class="opp-meta">${x.tag(x.T(OP().RULE_TYPES[r.type]))}<b>${esc(r.text)}</b></div>
+        <div class="opp-meta">${L('触发', 'Trigger')}${L('：', ': ')}${esc(r.trigger)}${r.exception ? ` · ${L('例外', 'Exception')}${L('：', ': ')}${esc(r.exception)}` : ''}</div>
+        <div class="opp-meta">${esc([r.lang ? name[r.lang] : '', r.format ? OP().FORMATS[r.format][x.lang] : '', r.topic].filter(Boolean).join(' · ') || L('这个账号的所有草稿', 'All drafts of this account'))}${r.example ? `<br>${esc(r.example)}` : ''}</div>
+        <div class="opp-acts">${x.btn('opp-rule-toggle', r.enabled ? L('停用', 'Disable') : L('启用', 'Enable'), { v: r.id, k: r.enabled ? '0' : '1' })}${x.btn('opp-rule-edit', L('修改', 'Edit'), { v: r.id })}${x.btn('opp-rule-del', o.armed === `rule:${r.id}` ? L('再点一次确认删除', 'Click again to delete') : L('删除', 'Delete'), { v: r.id })}</div>
+      </div>`).join('');
+    return `<div class="opp-head"><div class="opp-title">${L('改稿规则', 'Writing rules')}</div><div class="opp-meta">${L('只用于这个账号，存在本机，不同步。写稿时最多提示 3 条，由你决定要不要改；不会自动学习。', 'For this account only, stored on this device, not synced. At most 3 reminders while drafting; you decide. Nothing is learned automatically.')}</div></div>
+      ${o.undoRule ? `<div class="opp-meta">${L('已删除一条规则', 'Rule deleted')} ${x.btn('opp-rule-undo', L('撤销', 'Undo'), {}, { cls: 'rp-link' })}</div>` : ''}
+      ${o.rule && o.rule.where === 'page' ? ruleForm(o.rule, x) : `<div class="opp-acts">${x.btn('opp-rule-new', L('记一条改稿规则', 'Add a rule'), {}, { cls: 'chip-xs pri' })}</div>`}
+      ${list || `<div class="empty-card">${L('还没有规则。', 'No rules yet.')}</div>`}`;
+  }
+
+  /** 热点页切到「选题机会」后的整页 */
+  function page(v, h) {
+    const x = helpers(h);
+    const body = v.loading ? `<div class="empty-card">${x.L('正在读取本机的研究记录…', 'Loading saved research…')}</div>` : v.o.view === 'rules' ? rulesPage(v, x) : v.detail ? detailPage(v, x) : listPage(v, x);
+    return `<div class="opp-page">${topBar(v, x)}${body}</div>`;
+  }
+
+  /* ---------- 写稿面板 ---------- */
+
+  /** 面板上半部：从哪个角度写、将发送的材料、本地提纲 */
+  function copilotHead(cv, h) {
+    const x = helpers(h);
+    const { L, esc } = x;
+    const r = cv.research;
+    if (!r) return '';
+    const fmt = OP().FORMATS[r.formatIntent][x.lang];
+    const on = cv.items.filter((i) => i.on).length;
+    if (cv.coarse) return `<div class="opp-cp" data-opp-research="1"><div class="opp-meta">${x.tag(fmt, 'ok')}<b>${esc(x.T(r.angle.title))}</b></div><div class="opp-meta">${L('粗鄙流不带研究材料与改稿规则，只写进你自己填的思路；没核实的数字仍会标出来。', 'Coarse Satire does not receive the research material or rules, only your own direction. Unverified figures are still marked.')}</div></div>`;
+    const items = cv.open ? cv.items.map((i) => x.check('opp-cp-item', i.on, `<b>${esc(x.T(OP().ITEM_LABELS[i.kind]))}</b> ${esc(x.short(i.text, 90))}`, { v: i.id })).join('') : '';
+    return `<div class="opp-cp" data-opp-research="1">
+      <div class="opp-meta">${x.tag(fmt, 'ok')}<b>${esc(x.T(r.angle.title))}</b> ${x.btn('opp-cp-back', L('回到研究', 'Back to research'), { v: 'gain' }, { cls: 'rp-link' })}</div>
+      ${cv.gate.why ? `<div class="cp-note ${cv.gate.blocked ? 'err' : 'opp-warn'}">${esc(x.T(cv.gate.why))} ${x.btn('opp-cp-back', L('去核实', 'Verify'), { v: 'claims' }, { cls: 'rp-link' })}</div>` : ''}
+      ${r.increment.length ? `<div class="opp-meta">${L('这次的补充还缺', 'What you add still lacks')}${L('：', ': ')}${esc(r.increment.map(x.T).join(L('；', '; ')))}</div>` : ''}
+      ${x.btn('opp-cp-items', L(`将发送的材料（${on}/${cv.items.length}）`, `Material to send (${on}/${cv.items.length})`), {}, { cls: 'rp-fold', open: cv.open })}
+      ${items}${cv.open ? `<div class="opp-meta">${L('除了上面的原帖，只发送勾选的；点生成按钮之后才会调用 AI。原来的写稿设置（分身、战略、语言）照常使用。', 'Besides the post above, only ticked items are sent, and only after you press the generate button. Your usual drafting settings still apply.')}</div>` : ''}
+      ${r.formatIntent === 'article' ? `<div class="opp-meta">${L('长文提纲（可直接改，不需要 AI）', 'Article outline (editable, no AI needed)')}</div>${x.area('c:outline', r.outline, L('长文提纲', 'Article outline'), { rows: 10, max: 20000 })}
+        <div class="opp-acts">${x.btn('opp-cp-outline-copy', L('复制 Markdown', 'Copy Markdown'), {})}<a class="chip-xs" download="outline.md" data-opp-md="outline" href="${x.md(r.outline)}">${L('导出 Markdown', 'Export Markdown')}</a></div>` : ''}
+    </div>`;
+  }
+
+  /** 会随打字变化的提示：规则命中、没核实的地方、材料里找不到的数字 */
+  function copilotLive(cv, h) {
+    const x = helpers(h);
+    const { L, esc } = x;
+    const hits = cv.hits.map(({ rule, hit }) => `<div class="opp-item"><div class="opp-meta">${x.tag(x.T(OP().RULE_TYPES[rule.type]))}<b>${esc(rule.text)}</b></div>
+      <div class="opp-meta">「${esc(hit.snippet)}」${rule.suggestion && rule.suggestion !== rule.text ? ` → ${esc(rule.suggestion)}` : ''}</div>
+      <div class="opp-acts">${x.check('opp-cp-rule-use', cv.chosen.includes(rule.id), L('写稿时带上这条', 'Send with the draft request'), { v: rule.id })}${x.btn('opp-cp-rule-skip', L('这次忽略', 'Ignore once'), { v: rule.id })}</div></div>`).join('');
+    const loose = cv.research && (cv.loose.numbers.length || cv.loose.links.length) ? `<div class="cp-note opp-warn">${L('材料里找不到，发布前自己核对', 'Not in the material; check before posting')}${L('：', ': ')}${esc(cv.loose.numbers.concat(cv.loose.links).join(L('、', ', ')))}</div>` : '';
+    return `${hits ? `<div class="opp-meta">${L('写前检查', 'Pre-writing check')}</div>${hits}` : ''}${loose}${cv.research && cv.hasDraft && cv.problem ? `<div class="cp-note err" role="status">${esc(cv.problem)}</div>` : ''}`;
+  }
+
+  /** 草稿下方：提示、检查清单、采用与复制 */
+  function copilotFoot(cv, cp, h) {
+    const x = helpers(h);
+    const { L } = x;
+    const r = cv.research;
+    const live = `<div class="opp-live" data-opp-live="1">${copilotLive(cv, x)}</div>`;
+    const rule = cv.rule ? `${x.note(cv.note, cv.noteKind)}${ruleForm(cv.rule, x)}` : cv.hasDraft ? `${x.note(cv.note, cv.noteKind)}<div class="opp-acts">${x.btn('opp-cp-rule', L('记一条改稿规则', 'Add a writing rule'), {}, { cls: 'rp-link' })}</div>` : '';
+    if (!r || !cv.hasDraft) return live + rule;
+    const checks = OP().AUTHOR_CHECKS.map((c, i) => x.check('opp-cp-check', Boolean(r.checks[i]), x.esc(c[x.lang]), { v: i })).join('');
+    const sync = cv.sync ? L('采用后，这一稿的正文会按你的设置同步到自己的服务器；研究材料不会。', 'Once adopted, this draft’s text syncs per your settings; research material does not.') : L('采用后，这一稿的正文存进本机草稿；研究材料不会存进去。', 'Once adopted, this draft’s text is saved on this device; research material is not.');
+    const md = r.formatIntent === 'article' ? `<a class="chip-xs" download="draft.md" data-opp-md="draft" href="${x.md(String((cp.drafts || [])[Number(cp.draftIdx) || 0] || ''))}">${L('导出 Markdown', 'Export Markdown')}</a>` : '';
+    return `${live}${x.btn('opp-cp-checks', L('发布前自己看一遍', 'Before you post'), {}, { cls: 'rp-fold', open: Boolean(r.checksOpen) })}${r.checksOpen ? checks : ''}
+      <div class="opp-meta">${sync}</div>
+      <div class="opp-acts">${x.btn('opp-cp-adopt', cv.adopted ? L('已采用', 'Adopted') : L('采用这一稿', 'Adopt this draft'), {}, { cls: `chip-xs${cv.adopted ? '' : ' pri'}`, off: cv.adopted })}${x.btn('opp-cp-copy', r.copied === 'ok' ? L('已复制', 'Copied') : r.copied === 'err' ? L('没能复制，重试', 'Copy failed, retry') : L('复制', 'Copy'), {})}${md}</div>${rule}`;
+  }
+
+  /* ---------- 续篇面板 ---------- */
+
+  function sequelWrite(sv, h) {
+    const x = helpers(h);
+    const { L, esc } = x;
+    const { box } = sv;
+    const G = { case: L('案例', 'Case'), qa: L('回答提问', 'Answer'), fix: L('订正', 'Correction'), data: L('数据', 'Data') };
+    if (!box.open) return `<div class="opp-seq">${x.btn('opp-seq-toggle', L('用读者反馈和实践记录找续写方向', 'Find a direction from feedback and your records'), {}, { cls: 'rp-fold', open: false })}</div>`;
+    return `<div class="opp-seq">${x.btn('opp-seq-toggle', L('收起反馈与记录', 'Hide feedback and records'), {}, { cls: 'rp-fold', open: true })}
+      ${x.note(sv.note, sv.noteKind)}${sv.window.recheck ? `<div class="opp-meta">${L('发布不到两小时，可以手动看看本机已读到的评论。', 'Posted under two hours ago; you can review comments already read.')}</div>` : ''}
+      ${x.area('s:feedback', box.feedback, L('粘贴评论，每行一条', 'Paste comments, one per line'), { rows: 3, max: 40000 })}
+      <div class="opp-acts">${x.btn('opp-seq-local', L('整理评论（含本机已读到的）', 'Sort comments (including those already read)'), {})}</div>
+      ${sv.checklist.slice(0, 6).map((c) => `<div class="opp-line"><span>${x.tag(G[c.value])}${esc(x.T(c.ask))}：${esc(x.short(c.text, 60))}${c.askers > 1 ? `（${L(`${c.askers} 人`, `${c.askers} people`)}）` : ''}</span>${x.btn('opp-seq-use', L('用这个', 'Use'), { v: c.id })}</div>`).join('') || `<div class="opp-meta">${L(`已读 ${sv.read} 条，没有具体反馈。也可以直接选补充类型，或只记笔记。`, `${sv.read} read, no specific feedback. You can still choose what to add, or just take notes.`)}</div>`}
+      ${x.area('s:records', box.records, L('我的实践记录：日期、做法、结果、失败（不保存）', 'My records: dates, steps, results, failures (not saved)'), { rows: 3, max: 6000 })}
+      ${sv.records.length ? `<div class="opp-meta">${L('或选几条自己的帖子当材料：', 'Or use some of your posts:')}</div>${sv.records.map((p) => x.check('opp-seq-record', Boolean(box.picked[p.id]), esc(x.short(p.text, 50)), { v: p.id })).join('')}` : ''}
+      ${sv.directions.length ? `<div class="opp-meta">${L('可以往这两个方向写：', 'Possible directions:')}</div>${sv.directions.map((d, i) => `<div class="opp-item"><div class="opp-meta">${x.tag(OP().DIRECTIONS[d.id][x.lang])}</div><div class="opp-meta">${L('沿用', 'Keeps')}${L('：', ': ')}${esc(x.T(d.keep).replace(/^沿用/, ''))}</div><div class="opp-meta">${L('新增', 'Adds')}${L('：', ': ')}${esc(x.T(d.gain))}</div><div class="opp-meta">${L('还缺', 'Needs')}${L('：', ': ')}${esc(x.T(d.lack))}</div><div class="opp-acts">${x.btn('opp-seq-dir', L('按这个写', 'Use this'), { v: i })}</div></div>`).join('')}` : `<div class="opp-meta">${L('还没有新反馈或新材料。只换标题不建议再发一条。', 'No new feedback or material yet. A new title alone is not worth another post.')}</div>`}
+      ${sv.window.revise ? `<div class="opp-row">${x.input('s:before', box.before, L('原说法', 'Original wording'), { max: 120 })}${x.input('s:after', box.after, L('改成', 'Changed to'), { max: 120 })}${x.btn('opp-seq-v2', L('记为当天订正', 'Record as a correction'), {})}</div>` : ''}
+      <div class="opp-acts">${x.btn('opp-seq-material', L('放进本次素材', 'Add to material'), {})}${x.btn('opp-seq-outline', L('整理成长文提纲', 'Turn into an outline'), {})}</div>
+      ${box.outline ? `${x.area('s:outline', box.outline, L('长文提纲', 'Article outline'), { rows: 10, max: 20000 })}<div class="opp-acts">${x.btn('opp-seq-copy', L('复制 Markdown', 'Copy Markdown'), {})}<a class="chip-xs" download="outline.md" href="${x.md(box.outline)}">${L('导出 Markdown', 'Export Markdown')}</a></div>` : ''}
+    </div>`;
+  }
+
+  function sequelReview(sv, h) {
+    const x = helpers(h);
+    return `<div class="opp-seq">${sv.rule || sv.ruled ? x.note(sv.note, sv.noteKind) : ''}${sv.rule ? ruleForm(sv.rule, x) : `<div class="opp-acts">${x.btn('opp-seq-rule', x.L('记一条改稿规则', 'Add a writing rule'), {}, { cls: 'rp-link' })}</div>`}</div>`;
+  }
+
+  const api = { toggle, rowButton, benchmarkButton, page, copilotHead, copilotLive, copilotFoot, sequelWrite, sequelReview, translate: (s) => helpers({ L: (zh, en) => en, esc: String, lang: 'en' }).T(s) };
+  if (isNode) module.exports = api;
+  else root.XP = Object.assign(root.XP || {}, { opportunityView: api });
+})(typeof globalThis !== 'undefined' ? globalThis : this);

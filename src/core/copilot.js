@@ -326,8 +326,10 @@
   }
 
   function buildDraftPrompt(opts) {
-    const base = buildDraftPromptBody(opts);
     const o = opts || {};
+    /* 选题机会：用户勾选的研究材料与改稿规则（opportunity.js promptBlock）；没有时与原来相同 */
+    const body = buildDraftPromptBody(opts);
+    const base = o.research ? `${body}\n\n${o.research}` : body;
     if (!o.recommend) return base;
     const src = o.sourceTweet || {};
     const isReply = o.mode === 'reply' || Boolean(src.isReply);
@@ -1049,7 +1051,9 @@
     /* X Creator OS：关了「专业视角」、在「语言」一行选了语言时生成的草稿单独缓存（默认或不传时键与上游相同） */
     const withEx = o.expertise === false ? `${key}|x:off` : key;
     const lang = String(o.lang || '').trim();
-    return lang && lang !== 'auto' ? `${withEx}|l:${lang}` : withEx;
+    const base = lang && lang !== 'auto' ? `${withEx}|l:${lang}` : withEx;
+    /* 选题机会带来的稿：体裁、研究材料与改稿规则的版本（哈希，不含文字）；没有时键不变 */
+    return base + [['f', o.formatIntent], ['r', o.researchRev], ['w', o.rulesRev]].map(([k, v]) => (v ? `|${k}:${v}` : '')).join('');
   }
 
   function recordAdoptedDraft(acct, meta, now) {

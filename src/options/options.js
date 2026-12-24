@@ -19,6 +19,7 @@
   const Upstream = XP.store; // 上游的存储：面板设置与账号数据
   const Plan = XP.chatgptPlan;
   const SyncPanel = XP.syncPanel;
+  const FX_PERMISSION = XP.xcosFx ? XP.xcosFx.PERMISSION : ''; // 本页只用这个域名声明，请求一律在后台
   const store = XS && typeof chrome !== 'undefined' && chrome.storage ? XS.createStore(chrome.storage.local) : null;
 
   const state = {
@@ -31,6 +32,7 @@
     messages: null,
     aiStatus: null,
     hasKey: false,
+    fxGranted: false, // 是否已授权访问 api.fxtwitter.com
     modelList: null, // { origin, at, models: [{ id, created, ownedBy }] }，只在本页内存中保留
     chatgptModels: null, // { at, models: [{ id, name }] }，ChatGPT 账号可用的模型，只在本页内存中保留
     callbackUrl: '', // 手动粘贴的登录回调网址（只在本页内存中）
@@ -1383,6 +1385,103 @@
 
   /* ---------- 数据与隐私 ---------- */
 
+  /* ---------- 选题机会（docs/ARCHITECTURE.md §7.25） ---------- */
+
+  async function refreshFxGranted() {
+    try {
+      state.fxGranted = Boolean(FX_PERMISSION && chrome.permissions && await chrome.permissions.contains({ origins: [FX_PERMISSION] }));
+    } catch (e) { state.fxGranted = false; }
+  }
+
+  /** 收回域名授权：后台收到撤权通知后取消在途与排队的请求 */
+  async function dropFxPermission() {
+    try { await chrome.permissions.remove({ origins: [FX_PERMISSION] }); } catch (e) { /* 没有授权过，或包含在更大的授权里 */ }
+    await refreshFxGranted();
+  }
+
+  function opportunityCard() {
+    const cfg = state.config;
+    const o = cfg.opportunity || {};
+    const row = (title, desc, control) => h('div', { class: 'row' }, [
+      h('div', { class: 'info' }, [h('div', { class: 'title', text: title }), h('div', { class: 'desc', text: desc })]),
+      control,
+    ]);
+    const save = async (patch, done) => {
+      try {
+        state.config = await Safety.save({ opportunity: patch });
+        setStatus(done);
+      } catch (e) {
+        setStatus(`保存失败：${(e && e.message) || e}`, true);
+      }
+      render();
+    };
+
+    async function onMain(checked) {
+      if (checked) return save({ enabled: true }, '已开启选题机会：到 X 页面的「热点」里打开');
+      // 关掉总入口时，联网与 AI 两个开关一起关，下次要重新打开
+      await save({ enabled: false, fx: false, ai: false }, '已关闭选题机会');
+      return dropFxPermission().then(render);
+    }
+
+    function onFx(checked) {
+      if (!checked) {
+        save({ fx: false }, '已关闭，并收回该域名的授权').then(dropFxPermission).then(render);
+        return;
+      }
+      // permissions.request 必须在用户点击的同步阶段调用；只申请这一个域名
+      const grant = FX_PERMISSION && chrome.permissions && chrome.permissions.request ? chrome.permissions.request({ origins: [FX_PERMISSION] }) : Promise.resolve(false);
+      Promise.resolve(grant).then(async (granted) => {
+        await refreshFxGranted();
+        if (granted) await save({ fx: true }, '已开启：只在你点击时查询');
+        else {
+          setStatus('没有授权访问 api.fxtwitter.com，保持关闭', true);
+          render();
+        }
+      }, (e) => {
+        setStatus(`授权失败：${(e && e.message) || e}`, true);
+        render();
+      });
+    }
+
+    const own = h('input', { type: 'text', value: (o.own || []).map((x) => `@${x}`).join(' '), placeholder: '例如 @my_second @my_old_name', autocomplete: 'off', spellcheck: 'false' });
+    const onOwn = () => {
+      const parts = own.value.split(/[\s,，、]+/).filter(Boolean);
+      const bad = parts.filter((x) => !/^@?[A-Za-z0-9_]{1,15}$/.test(x));
+      if (bad.length) return setStatus(`账号名不对：${bad.slice(0, 3).join('、')}`, true);
+      return save({ own: parts }, '已保存自己的账号名单');
+    };
+
+    async function onClearPart(scope) {
+      const what = scope === 'rules' ? '所有账号的改稿规则' : '所有账号的选题研究（收集的帖子、评论、主张与证据、角度和手动整理）';
+      if (!window.confirm(`清除${what}？\n\n只清这一项，其他数据不动。不可撤销。`)) return;
+      const removed = await store.clear({ scope });
+      setStatus(removed.length ? `已清除 ${removed.length} 个账号的数据` : '没有可清除的数据');
+    }
+
+    const fxOn = Boolean(o.enabled && o.fx);
+    return h('section', { class: 'card', id: 'opportunity' }, [
+      h('h2', { text: '选题机会' }),
+      h('p', { class: 'hint', text: '在「热点」里多一个「选题机会」视图：把说同一件事的帖子合在一起，整理读者还在问什么、哪些说法要先核实、你能多写什么，再交给原来的写稿面板。三个开关分开，默认全关；后两个不开也能用。' }),
+      row('在「热点」里显示「选题机会」', '只用已经读到的帖子、你点「加入研究」的帖子和你粘贴的内容，全部在本机处理。打开、滚动、排序和切换账号都不会联网，也不会调用 AI。关闭后入口消失，原来的热点榜与写稿不受影响。需要上面的总开关打开。',
+        toggle(o.enabled, onMain)),
+      row('用 FxTwitter 补充公开资料', '开启后，在「选题机会」里点「补充」时才查询：一条公开帖子、它的作者串、评论，或某位作者最近的帖子与长文。只查别人的公开内容，请求里不带你的账号、登录信息、Cookie、战略或草稿；自己的帖子不能查。',
+        toggle(fxOn, onFx, !o.enabled)),
+      fxOn && !state.fxGranted ? h('div', { class: 'notice' }, ['浏览器里已经没有 api.fxtwitter.com 的授权，点「补充」不会发出请求。 ', h('button', { type: 'button', class: 'btn', text: '重新授权', onclick: () => onFx(true) })]) : null,
+      h('div', { class: 'notice', text: 'FxTwitter 是第三方服务（api.fxtwitter.com），不是 X 官方。它仍然能看到你的 IP 地址、查询时间，以及你查了哪条帖子或哪位作者。关闭开关、收回授权、切换账号或清除数据时，正在进行和排队的查询会一起取消。' }),
+      row('用 AI 分析选题', '开启后，「选题机会」里出现「分析这组选题」。发送前会列出要发的内容、评论条数、用哪个模型和预计调用几次，点确认才发。不开也可以把内容复制到自己常用的 AI，再把结果贴回来。',
+        toggle(o.enabled && o.ai, (checked) => save({ ai: checked }, checked ? '已开启：只在你点击时分析' : '已关闭 AI 分析'), !o.enabled)),
+      h('div', { class: 'grid' }, [
+        field('自己的其他账号', own, { wide: true, hint: '填了之后，这些账号的帖子也不会被拿去查询。本插件已经知道的自有账号不用填。名单只留在本机，不进备份，也不同步。' }),
+      ]),
+      h('div', { class: 'btns' }, [
+        h('button', { type: 'button', class: 'btn', text: '保存账号名单', onclick: onOwn }),
+        h('button', { type: 'button', class: 'btn danger', text: '清除选题研究', onclick: () => onClearPart('research') }),
+        h('button', { type: 'button', class: 'btn danger', text: '清除改稿规则', onclick: () => onClearPart('rules') }),
+      ]),
+      h('p', { class: 'hint', text: '选题研究与改稿规则只存在本机，不进备份、账号包和云端同步。只有你在写稿面板点「采用这一稿」之后，那一稿的文字才按原来的草稿规则保存；已连接云端同步时会一起同步。' }),
+    ]);
+  }
+
   function renderPrivacy() {
     const cfg = state.config;
     const rows = Safety.SAFETY_FEATURES.map((f) => h('div', { class: 'row' }, [
@@ -1411,8 +1510,8 @@
 
     async function onClear(scope) {
       const text = scope === 'all'
-        ? '清除全部 X Creator OS 数据（账号战略、评估缓存、决策记录、续写记录、自动保存的未发布草稿、当日用量）？API Key、ChatGPT 登录与开关设置保留。'
-        : '清除所有账号的评估缓存、决策记录与续写记录（续篇草稿与已确认的关联），以及自动保存的未发布草稿？账号战略保留。';
+        ? '清除全部 X Creator OS 数据（账号战略、评估缓存、决策记录、续写记录、选题研究、改稿规则、自动保存的未发布草稿、当日用量）？API Key、ChatGPT 登录与开关设置保留。'
+        : '清除所有账号的评估缓存、决策记录、续写记录（续篇草稿与已确认的关联）与选题研究，以及自动保存的未发布草稿？账号战略与改稿规则保留。';
       const synced = (await readRaw([XP.xcosSync.CONN_KEY]))[XP.xcosSync.CONN_KEY];
       const undo = synced
         ? '已连接云端同步：云端和其他电脑上的这些数据也会一起清除。清错了可以在「云端同步 → 历史版本」撤销。'
@@ -1469,6 +1568,7 @@
           h('button', { type: 'button', class: 'btn danger', text: '清除全部 X Creator OS 数据', onclick: () => onClear('all') }),
         ]),
       ]),
+      opportunityCard(),
       h('section', { class: 'card' }, [
         h('h2', { text: '后端服务' }),
         syncPanel.switchRow(() => go('sync')),
@@ -1664,6 +1764,7 @@
     await syncPanel.load();
     await reloadStrategies();
     await refreshAiStatus();
+    await refreshFxGranted();
     state.setupHint = await detectSetupHint();
     render();
   }

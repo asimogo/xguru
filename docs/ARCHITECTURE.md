@@ -116,6 +116,10 @@
 | `src/content/feed-marks.js` | 内容脚本 / Node | 「智能初筛」的时间线标分（§7.16）：记住主页两条时间线与帖子页的推文（只在内存，≤800 条）、按帖子放标记、点按钮回传反馈 |
 | `src/content/feed-fold.js` | 内容脚本 / Node | 「智能初筛」的时间线折叠（§7.16）：判断折不折（`decide`）、收成一行与展开、X 重建帖子时在绘制前折好（`refold`）；记录只在内存 |
 | `src/core/radar-learn.js` | 内容脚本 / 后台 / 设置页 / Node | 「智能初筛」的学习排序（§7.16）：反馈记录、取词、贝叶斯词权重、加减分、两台电脑的合并；后台与设置页只用到合并；纯函数 |
+| `src/core/xcos-opportunity.js` | 内容脚本 / 后台 / Node | 「选题机会」的研究逻辑（§7.25）：来源归一、按事件分组、读者问题、主张与证据、增量检查、AI 请求与回复校验、改稿规则、写操作（`applyOp` / `applyRuleOp`）；纯函数 |
+| `src/core/xcos-fx.js` | 后台 / 设置页 / 内容脚本 / Node | FxTwitter 公开资料（§7.25）：固定地址与请求选项、限速与重试、响应解析、脱敏导入。只有后台创建请求器；页面里只用解析与错误文案 |
+| `src/content/opportunity.js` | 内容脚本 / Node | 「选题机会」的页内状态与操作：分组、评论、证据、交给写稿面板、续篇与规则；账号或开关变化时清掉内存并取消任务 |
+| `src/content/opportunity-view.js` | 内容脚本 / Node | 「选题机会」的 HTML（列表、详情、规则、写稿面板与续篇面板里的部分），全部转义 |
 | `src/core/strategy.js` | 内容脚本 / 设置页 / Node | 战略 Schema、五个阶段、觀筑先生预设、校验、版本号、导入导出、提示词摘要 |
 | `src/core/content-judge.js` | 内容脚本 / 设置页 / Node | L0 初筛、评估提示词、AI 输出校验、本地约束与最终评分、缓存键；手动转交的提示词合成与回复解析（`buildRelayPrompt` / `parseRelayReply`） |
 | `src/core/decision-log.js` | 内容脚本 / 设置页 / Node | 评估缓存、决策记录、已处理状态、导出（JSON / CSV）与脱敏 |
@@ -219,6 +223,9 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:sync-kick` | 内容脚本、设置页 | 叫后台看看其他电脑有没有新内容；没有连接时什么都不做。不带参数，也不返回内容 |
 | `xcos:sync` | 仅设置页 | 云端同步的操作 `op`：`connect`、`now`、`disconnect`、`keys`（API Key 同步开关）、`code`（取回连接码）、`history`、`restore` |
 | `xcos:growth-op` | 内容脚本、设置页 | 续写与回看的唯一写入入口：检查账号名与功能开关（关闭时只接受 `clear` 与 `merge`），按存储键排队，读 `xcos:growth:<handle>` 与 `acct:<handle>.posts` 核对帖子归属后执行 `growth.applyOp`，有变化才写入；返回 `{ ok, code, changed, state, counts }`。`merge`（导入，不核对帖子归属，见 §7.9）只接受本扩展页面 |
+| `xcos:opp-op` | 内容脚本 | 选题研究与改稿规则的唯一写入入口：`{ handle, store: 'events' \| 'rules', op }`。功能关闭时只接受 `clear`；按存储键排队，关联自己的帖子时用 `acct:<handle>.posts` 核对归属。返回 `{ ok, code, changed, state }` |
+| `xcos:fx-read` | 内容脚本 | 读一次公开资料：`{ handle, op, params, known, requestId }`，多一个字段就拒绝。`op` 只有 `status`、`thread`、`conversation`、`statuses`、`articles`；地址由后台重新拼出。请求前后各核对一次开关、权限与账号数据 |
+| `xcos:fx-abort` | 内容脚本 | 取消一次（`requestId`）或一个账号的全部读取 |
 
 调用方式为「ChatGPT 账号」时：`xcos:ai-chat` 依次检查已登录（内存中有令牌，或打开了「记住登录」且本机保存了续期令牌）、已授权订阅额度（`chatgpt.tokens.use.direct`）、本次会话未被判定为不符合条件、已选模型、已授权 api.openai.com 与每日预算，然后用 `chatgpt-plan.runResponses` 调用 `POST https://api.openai.com/v1/responses`（Bearer 访问令牌，快过期时先刷新，401 时强制刷新一次再试；内存中没有令牌时用本机保存的续期令牌换取），返回 `channel: 'chatgpt'`；额度用完时返回 `chatgpt_usage_limit` 与 `manageUsageUrl`。`xcos:ai-models` 改为 `GET https://api.openai.com/v1/models`。`xcos:ai-status` 增加 `chatgpt` 对象（是否登录、是否只是记住的登录（`restorable`，查询状态不发网络请求）、「记住登录」开关、是否授权订阅额度、令牌到期时间、是否有进行中的登录、最近错误、所选模型、权限），邮箱只返回给设置页。
 
@@ -245,6 +252,8 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 | `xcos:chatgptSaved` | 后台 | 只在用户打开「记住登录」（`ai.chatgptRemember`，默认关闭）后存在：续期令牌、`client_id`、账号 `sub`、授权范围、保存时间；**不含访问令牌与 ID 令牌**；浏览器重启或扩展重载后用它换取新的访问令牌；刷新令牌轮换时覆盖；关闭开关、退出登录、换用其他账号、续期被拒时删除；不进备份与导出 |
 | `xcos:onboardDismissed` | 内容脚本（`main.js`） | 上游首次引导弹窗的关闭时间；存在时不再弹出（所有账号通用） |
 | `xcos:growth:<handle 小写>` | 后台（`xcos:growth-op`） | 续写与回看：已确认的关联（按续篇 ID）与草稿；不含评论、素材与 AI 回复；进备份，随「清除评估、决策、续写与草稿」删除。结构见 [GROWTH_ENGINE.md](GROWTH_ENGINE.md) §4 |
+| `xcos:opportunity:<handle 小写>` | 后台（`xcos:opp-op`） | 选题研究：保存的事件（≤30）、每件最多 12 段短摘录（每段 ≤300 字）、主张与核对记录、角度、拆分与合并的决定。只在本机：不进备份、账号包与云端同步。设置页可以单独清除（§7.25） |
+| `xcos:writing-rules:<handle 小写>` | 后台（`xcos:opp-op`） | 改稿规则（≤100）。只在本机，同上；「清除评估、决策、续写与草稿」不删它，单独清除或「清除全部」才删 |
 | `xcos:draft:<handle 小写>:<id>` | 内容脚本（`main.js`） | 自动保存的写稿草稿，一份一个键：各方向正文、所选参数、切换过的版本、参考推文的公开内容；不含账号战略与提示词。保留 7 天，每个账号最多 20 份；不进备份，随「清除评估、决策、续写与草稿」删除（§7.11） |
 | `xcos:sync` | 后台 | 云端同步的连接与状态：服务地址、设备标识与名称、上次同步时间、待送出的项数、错误说明；不含密钥。存在就表示已连接 |
 | `xcos:syncSecret` | 后台 | 连接码里的密钥。能读写云端的全部内容，不进备份与同步，断开时删除 |
@@ -256,7 +265,7 @@ main.js injectFeedDecorations ─xcosCall('decorate', targets)─▶ 每条推�
 
 ### 7.5 内容脚本加载顺序
 
-`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `tz.js` → `account-owner.js` … `estimate.js` → `xweb-tweet.js` → `radar.js` → `page-posts.js` … `ai-brain.js`）→ `text-match.js` → `bait.js` → `reply-review.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `xcos-drafts.js` → `xcos-voices.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `radar-learn.js` → `prefilter.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `feed-marks.js` → `feed-fold.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `qr.js` → `share.js` → `xcos-quote.js` → `xcos-fill.js` → `main.js` → `creator-os.js`。`sequel.js` 在第一次被调用时才读取 `XP.sequelHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
+`manifest.json` 中 x.com 隔离环境脚本的顺序：上游 core 模块（… `tz.js` → `account-owner.js` … `estimate.js` → `xweb-tweet.js` → `radar.js` → `page-posts.js` … `ai-brain.js`）→ `text-match.js` → `bait.js` → `reply-review.js` → `strategy.js` → `content-judge.js` → `decision-log.js` → `xcos-store.js` → `xcos-draft.js` → `xcos-coarse.js` → `xcos-drafts.js` → `xcos-voices.js` → `growth.js` → `xcos-velocity.js` → `xcos-author.js` → `xcos-markdown.js` → `xcos-reply-parent.js` → `reply-guard.js` → `radar-learn.js` → `prefilter.js` → `xcos-opportunity.js` → `xcos-fx.js` → `store.js` → `log.js` → `styles.js` → `view.js` → `feed-marks.js` → `feed-fold.js` → `xcos-view.js` → `growth-view.js` → `sequel.js` → `opportunity-view.js` → `opportunity.js` → `qr.js` → `share.js` → `xcos-quote.js` → `xcos-fill.js` → `main.js` → `creator-os.js`。`sequel.js` 与 `opportunity.js` 在第一次被调用时才读取 `XP.sequelHost`、`XP.opportunityHost`，因此可以先于 `main.js` 加载。`creator-os.js` 最后加载，此时 `main.js` 已设置好 `XP.xcosHost`。
 
 ### 7.6 帮我写稿、爆款拆解、评论区巡检、风格卡与爆款公式（Phase 2 先行项）
 
@@ -682,3 +691,40 @@ X 的 `contentPageQuery` 常常不给最近一天的帖子，即使请求的 `to
 - **合并**（`board`，只在 `view.buildModel` 里用）：正式数据没有的补上；正式数据停在更早（最近一次同步没带回来，`isStale`）、页面上的数字又更新更大的，改用页面上的。最近一次同步带回来的，一律用正式数字。
 - **标记**：补上的行带 `page: true`、`rate: null`。面板写「公开浏览量 · 互动 —」，海报的单位写「公开浏览」，爆款公式的提示词写「互动率 未知」，发送范围写明条数。按互动率排序时不列（`m.topUnrated` 是条数）。榜单里有这种行时，`maybeRefreshTopFormula` 不自动解读。
 - 关闭 X Creator OS、或登录已换成别的账号（§7.23）时不记；关闭时榜单与上游相同。
+
+### 7.25 选题机会
+
+热点页里的一个视图：把已读到的帖子按同一件事归到一起，看读者还缺什么、哪些数字没核实、自己能补什么，再交给写稿面板；发布后从评论里找下一篇，把改稿教训存成规则。默认关闭。
+
+**三个开关**（`xcos:config` 的 `opportunity`，设置页「数据与隐私 → 选题机会」）：`enabled` 总开关；`fx` 允许读 FxTwitter；`ai` 允许「分析这组选题」。后两个依赖总开关，也都不是离线使用的前提。设置缺失、损坏或版本看不懂时按关闭处理（`safety.normalizeOpportunity`、`xcos-opportunity.flags`）。`own` 是自己的其他账号，只用来在本机拦住对外查询。
+
+**原来的榜单不变**：参与整理的材料取自 `prefilter.candidates`，它与 `buildView` 用同一份比较范围（最多 120 条），只读；`buildView` 的 120 / 40 / 15、权重、时间线折叠都没有改。智能初筛关闭时取原榜看得见的那些。
+
+| 步骤 | 做法 |
+|---|---|
+| 分组 | 只有同一份具体文档、同一条被引用的帖子，或「同一具体名称 + 同一动作 / 版本 / 阶段」才算同一件事；只碰上「越南」「AI」、同域名、同作者不算。每条都和代表帖核对，A 像 B、B 像 C 不会把 A 和 C 连起来。结果与到达顺序无关。人工拆分、合并、移出优先，可以撤销 |
+| 排序 | 默认按原来的相关性与初筛分。「增长」只比同一条帖子、同一来源、至少相隔 5 分钟的两次读数；「收藏」是每千次浏览的收藏数，缺一个数就显示「—」并排在后面；「问题」按已读样本里的提问人数 |
+| 读者问题 | 只读本机已有的回复、粘贴的评论，或点「补充公开评论」取回的。区分已回答、部分回答、样本里没看到、上下文不足；匿名评论只数条数，没读取与读到零条分开写 |
+| 主张与证据 | 状态从「待核实」开始，只有用户点「已核对」才变；核对记录绑定当时的证据与范围，改动或删除依据后自动失效。转述同一份公告的多条只算一份依据 |
+| 增量 | 翻译、换词、拼接转述不算；「亲测」要有自己的记录 |
+
+**交给写稿面板**：`openResearchDraft` 打开原有面板，材料放在 `ui.copilot.research`，不进素材、思路与草稿。面板列出「将发送的材料」，默认只勾角度，勾了才进提示词（`promptBlock`）。草稿缓存键多出体裁、材料与规则的哈希（`keyParts`）；没用到这些时键与原来相同。
+- 没点「采用这一稿」不写草稿键；采用后只存那一稿的正文（`adoptedView`），按原有设置同步，面板上会先说明。
+- `fillProblem` 在填入前再算一次：原帖被拦截或已选跳过、「先核实」还没核对、稿里有没核实的数字、回复找不到原帖、长文提纲，都不能填。模型改写、换语言或接回缓存时丢掉的【待核实】会补回来（`guardDrafts`）。
+- 粗鄙流有自己的提示词，不带研究材料与规则。
+- 写稿仍沿用原有设置，包括分身、战略与语言；研究分析则不带这些。
+
+**研究分析（可选）**：点「分析这组选题」先列出会发送多少段来源、多少条评论、有没有截断、用哪个模型、调用几次；再点一次才发送。最多 6 段来源、20 条评论，账号名、链接、邮箱、电话先去掉。走原有的 `xcos:ai-chat`，也可以复制提示词自己去问，回复要带同一个编号。返回内容逐项校验：编号不存在、带链接、超长的部分丢掉并说明；提问人数、核实状态由本机重算。
+
+**FxTwitter 公开资料**：只有用户点按钮才读，只由后台发出。
+- 地址固定为 `https://api.fxtwitter.com/2/…` 的五种读取；`GET`，`credentials: 'omit'`、`referrerPolicy: 'no-referrer'`、`redirect: 'error'`、`cache: 'no-store'`，只写一个 `Accept`。
+- 自己的账号（各账号数据、战略、续写记录里的名字，加上设置里填的）、数字 ID、帖子编号只在本机用来拦截；归属不明的也不发。返回的评论里有本人的，解析时去掉。
+- 同时最多 2 个、每分钟 10 个、15 秒超时；相同目标合并；429 按 `Retry-After` 暂停；5xx 与超时只重试一次；403、网页、跳转、结构不对就停。不会改用登录态。
+- 关开关、收回权限、切换账号、清除数据都会取消在途请求；响应交回前再核对一次。正文只在内存里，用户点保存才留短摘录。
+- 也可以粘贴文字或脱敏后的 JSON（`parseImport`），不联网；带 Cookie、令牌等字段的整份拒绝。
+
+**改稿规则**：用户写下或确认后才生效，不自动学习，也不写进「智能初筛」的反馈。按语言、体裁、主题匹配，每次最多提示 3 条；选中才进提示词。停用、删除后马上失效，已经选中的也不再带。
+
+**没有启用的部分**：五倍表现提示（`outlierOf`）只有纯函数和测试。现有来源都没有逐帖的指标截至时间，界面不显示倍数。
+
+**停用与回退**：关掉总开关，入口撤下，在途任务取消，写稿的提示词与缓存键恢复原样；已保存的研究与规则留在本机，可在设置页分别清除。彻底移除：删掉上面四个新文件，并撤销 `main.js`、`view.js`、`styles.js`、`creator-os.js`、`xcos-view.js`、`growth-view.js`、`background.js`、`prefilter.js`（`candidates`）、`copilot.js`、`safety.js`、`account-owner.js`、`xcos-store.js`、`xcos-pack.js`、`xcos-sync-items.js`、`options.*`、`manifest.json` 里的挂钩。

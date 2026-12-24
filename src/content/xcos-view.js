@@ -220,7 +220,8 @@
     }).join('')}</table>`;
   }
 
-  function renderAngles(ev) {
+  /** research：打开了「选题机会」时为 { gainNotes }，在角度下面多一行增量说明与入口；没打开时为空，面板与原来一样 */
+  function renderAngles(ev, research) {
     const angles = ev.originalAngles || [];
     if (!angles.length) return '<p class="muted">AI 认为没有足够实质的原创切入角度。</p>';
     const fmt = { reply: '回复', quote: '引用', post: '主帖', article: '长文' };
@@ -230,7 +231,9 @@
       <div class="a-acts">
         <button type="button" class="lnk" data-act="draft-angle" data-idx="${idx}" title="打开「帮我写稿」面板并预填这个角度；点「开始写稿」后才会调用 AI，草稿只在你点「填入」时写进编辑器">用这个角度写稿</button>
         <button type="button" class="lnk" data-act="copy-angle" data-idx="${idx}">复制角度</button>
-      </div>
+      </div>${research ? `
+      <textarea class="note gain" rows="2" data-role="gain-note" data-idx="${idx}" maxlength="300" aria-label="增量说明" placeholder="读者已经知道什么，看完我的内容能多知道什么？">${esc((research.gainNotes || {})[idx] || '')}</textarea>
+      <div class="a-acts"><button type="button" class="lnk" data-act="opp-angle" data-idx="${idx}" title="带着这个角度和说明进入选题机会：补问题、证据与自己的材料，再决定写不写">补上依据再写</button></div>` : ''}
     </li>`).join('')}</ol>`;
   }
 
@@ -242,7 +245,7 @@
     return `建议${label}${ev.advice ? `：${ev.advice}` : ''}`;
   }
 
-  function renderEvaluation(ev, showDetails, handled) {
+  function renderEvaluation(ev, showDetails, handled, research) {
     const tier = TIERS[ev.tier] || { label: '', hint: '' };
     const done = ev.engage && handled;
     const changed = ev.engage && !done && ev.aiRecommendedAction && ev.aiRecommendedAction !== ev.recommendedAction;
@@ -262,9 +265,9 @@
           <div class="act">${esc(conclusionOf(ev, handled))}${alts.length ? `<span class="muted"> · 备选：${esc(alts.join('、'))}</span>` : ''}</div>${changed ? `<div class="muted">AI 原本建议「${esc(ACTION_LABELS[ev.aiRecommendedAction])}」，已由本地规则调整</div>` : ''}</div>
       </div>
       ${ev.needsHumanJudgment ? '<p class="warn">信息不足或置信度低：需要你人工判断。</p>' : ''}
-      ${ev.requiresFactCheck ? '<p class="warn">推文含待核实的事实主张，参与前请先核实。</p>' : ''}
+      ${ev.requiresFactCheck ? '<p class="warn">推文含待核实的事实主张，参与前请先核实。</p>' : ''}${research && (ev.requiresFactCheck || ev.recommendedAction === 'VERIFY_FIRST') ? '<div class="btns"><button type="button" class="btn" data-act="opp-claims">打开「主张与证据」</button></div>' : ''}
       <div class="lbl">理由</div>${list(ev.reasons)}
-      <div class="lbl">原创切入角度</div>${renderAngles(ev)}
+      <div class="lbl">原创切入角度</div>${renderAngles(ev, research)}
       <div class="lbl">内容潜力</div>
       <p>${esc(potential)}${ev.followUpTopic ? `；可延伸选题：${esc(ev.followUpTopic)}` : ''}</p>
       <p>${ev.researchAuthor ? `建议研究作者${ev.researchAuthorReason ? `：${esc(ev.researchAuthorReason)}` : ''}` : '暂不需要研究作者'}</p>
@@ -366,6 +369,9 @@
         parts.push(`<div class="lbl">这次评估准吗？</div><div class="btns"><button type="button" class="btn" data-act="feedback-accurate">判断准确</button><button type="button" class="btn" data-act="feedback-open">标记误判</button></div>`);
       }
     }
+    if (s.research) {
+      parts.push(`<div class="lbl">选题机会</div><div class="btns"><button type="button" class="btn" data-act="opp-add">加入研究</button><button type="button" class="btn" data-act="opp-ask">分析读者问题</button>${ev ? '<button type="button" class="btn" data-act="opp-rule">记一条改稿规则</button>' : ''}</div>`);
+    }
     parts.push('<p class="muted">选择与反馈只保存在本机，用于复盘；不会在 X 上执行任何操作，回复、引用、发帖都由你本人完成。</p>');
     return `<section class="blk">${parts.join('')}</section>`;
   }
@@ -414,7 +420,7 @@
     }
     if (manual && s.relay) sections.push(renderRelay(s));
     if (s.evaluation) {
-      sections.push(renderEvaluation(s.evaluation, s.showDetails, s.handled));
+      sections.push(renderEvaluation(s.evaluation, s.showDetails, s.handled, s.research));
     } else if (manual) {
       if (!s.relay) sections.push(`<section class="blk">${renderRelayStart(s)}</section>`);
     } else {
@@ -585,6 +591,7 @@
     a.btn { text-decoration: none; display: inline-block; }
     .note.prompt { min-height: 120px; font-size: 11.5px; color: var(--muted); }
     .note.reply { min-height: 96px; }
+    .note.gain { min-height: 38px; }
     button:focus-visible, summary:focus-visible { outline: 2px solid var(--pri); outline-offset: 1px; }
   `;
 

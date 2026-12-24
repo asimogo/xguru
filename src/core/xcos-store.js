@@ -22,6 +22,9 @@
   const DATA_PREFIX = 'xcos:data:';
   const GROWTH_PREFIX = 'xcos:growth:';
   const DRAFT_PREFIX = 'xcos:draft:';
+  /** 「选题机会」的研究记录与改稿规则：只在本机，不进备份、账号包与云端同步 */
+  const RESEARCH_PREFIX = 'xcos:opportunity:';
+  const RULES_PREFIX = 'xcos:writing-rules:';
   const USAGE_KEY = 'xcos:usage';
   const AI_KEY = 'xcos:aiKey';
   const CONFIG_KEY = 'xcos:config';
@@ -124,12 +127,20 @@
      * 本地备份：战略、各账号数据与续写记录、全局配置，以及上游面板的设置、对标账号与黑名单（xcos-upstream.js）。
      * 不含 API Key 与登录信息；不含自动保存的草稿（只留 7 天）和上游的统计数据（会重新同步）。
      */
+    /** 「选题机会」的开关与自有账号名单只在本机设置，不写进备份 */
+    function configForBackup(cfg) {
+      if (!cfg || typeof cfg !== 'object') return cfg || null;
+      const out = Object.assign({}, cfg);
+      delete out.opportunity;
+      return out;
+    }
+
     async function exportBackup(now) {
       const all = (await area.get(null)) || {};
       const out = {
         format: BACKUP_FORMAT,
         exportedAt: new Date(Number(now) || Date.now()).toISOString(),
-        config: all[CONFIG_KEY] || null,
+        config: configForBackup(all[CONFIG_KEY]),
         strategies: [],
         data: {},
         growth: {},
@@ -144,13 +155,18 @@
     }
 
     /**
-     * 清除 X Creator OS 数据。scope: 'data'（评估、决策、续写记录与自动保存的草稿）| 'all'（再加战略与用量）。
+     * 清除 X Creator OS 数据。scope: 'data'（评估、决策、续写记录、选题研究与自动保存的草稿）| 'all'（再加战略、改稿规则与用量）；
+     * 'research' 只清选题研究，'rules' 只清改稿规则。
      * API Key 与全局配置只有 includeKey / includeConfig 为 true 时才清除。
      */
     async function clear(opts) {
       const o = opts || {};
       const all = (await area.get(null)) || {};
       const keys = Object.keys(all).filter((key) => {
+        if (o.scope === 'research') return key.startsWith(RESEARCH_PREFIX);
+        if (o.scope === 'rules') return key.startsWith(RULES_PREFIX);
+        if (key.startsWith(RESEARCH_PREFIX)) return true;
+        if (o.scope === 'all' && key.startsWith(RULES_PREFIX)) return true;
         if (key.startsWith(DATA_PREFIX) || key.startsWith(GROWTH_PREFIX) || key.startsWith(DRAFT_PREFIX)) return true;
         if (o.scope === 'all' && (key.startsWith(STRATEGY_PREFIX) || key === USAGE_KEY)) return true;
         if (o.includeKey && key === AI_KEY) return true;
@@ -180,6 +196,8 @@
     DATA_PREFIX,
     GROWTH_PREFIX,
     DRAFT_PREFIX,
+    RESEARCH_PREFIX,
+    RULES_PREFIX,
     USAGE_KEY,
     AI_KEY,
     CONFIG_KEY,

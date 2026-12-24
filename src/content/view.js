@@ -2632,7 +2632,33 @@
     </div>`;
   }
 
+  /**
+   * X Creator OS「选题机会」（opportunity.js 给数据，opportunity-view.js 拼画面）。没加载、没打开时为 null，画面与原来逐字相同。
+   * 出错时只影响它自己的部分：ask 返回 null，html 返回空串。
+   */
+  function oppUi(now) {
+    const XP = root.XP || {};
+    const OV = XP.opportunityView;
+    const ctl = OV && XP.opportunityUi && typeof XP.opportunityUi.get === 'function' ? XP.opportunityUi.get() : null;
+    if (!ctl || !ctl.enabled()) return null;
+    const h = { L, esc, fmtAgo, fmtCount, lang: LANG, now: now || Date.now() };
+    const quiet = (fn, none) => { try { return fn(); } catch (e) { return none; } };
+    return { ask: (name, ...args) => quiet(() => ctl[name](...args), null), html: (name, ...args) => quiet(() => OV[name](...args, h), '') };
+  }
+
+  /** 草稿下方的那一块：live 为 true 时只要随打字变化的提示（main.js 局部更新用） */
+  function renderOppFoot(cp, ui, live) {
+    const opp = oppUi();
+    const cv = opp && opp.ask('copilotView', cp);
+    return cv ? (live ? opp.html('copilotLive', cv) : opp.html('copilotFoot', cv, cp)) : '';
+  }
+
   function renderRadarTab(m, ui) {
+    const opp = oppUi(m.now);
+    const page = opp && opp.ask('pageView');
+    if (page && page.on) {
+      return opp.html('page', page) || `<div class="empty-card warn">${L('选题机会暂时显示不出来，热点榜不受影响。', 'Topic ideas could not be shown. The hot list is not affected.')} <button type="button" class="chip-xs" data-act="opp-toggle">${L('返回热点榜', 'Back to the hot list')}</button></div>`;
+    }
     const s = m.settings || {};
     const filter = s.radarFilter || 'all';
     const smart = m.radar && m.radar.smart;
@@ -2660,7 +2686,7 @@
       ['all', L('全部', 'All')],
       ['match', L('高匹配', 'Best Match')],
       ['fast', L('高流速', 'Fastest')],
-    ].map(([k, lb]) => `<button type="button" class="pill-f${filter === k ? ' on' : ''}" data-act="radar-filter" data-v="${k}">${lb}</button>`).join('');
+    ].map(([k, lb]) => `<button type="button" class="pill-f${filter === k ? ' on' : ''}" data-act="radar-filter" data-v="${k}">${lb}</button>`).join('') + (page ? opp.html('toggle', false) : '');
 
     const toolbar = `<div class="sub-bar">
       <div class="pill-filters">${filters}</div>
@@ -2699,7 +2725,7 @@
           <div class="cp-row-foot">
             <span class="cp-row-tags">${smart ? renderPrefilterVotes(t, m, i) : ''}${t.isHighMatch ? `<span class="cp-tag">${L('高匹配', 'Match')}</span>` : ''}</span>
             <div class="cp-row-btns">
-              ${isBm ? '' : `<button type="button" class="chip-xs" data-act="bm-quick-add" data-v="${esc(t.authorHandle)}" title="${L('加入对标账号', 'Add to Watchlist')}">+ ${L('对标', 'Watch')}</button>`}
+              ${isBm ? '' : `<button type="button" class="chip-xs" data-act="bm-quick-add" data-v="${esc(t.authorHandle)}" title="${L('加入对标账号', 'Add to Watchlist')}">+ ${L('对标', 'Watch')}</button>`}${page ? opp.html('rowButton', opp.ask('rowState', t.id) || {}, t.id) : ''}
               <button type="button" class="chip-xs pri" data-act="copilot-open" data-src="radar" data-v="${esc(t.id)}">${ICONS.sparkle}<span>${L('借势写', 'Draft')}</span></button>
             </div>
           </div>${smart ? renderPrefilterSimilar(t, ui) : ''}
@@ -3032,7 +3058,7 @@
           <button type="button" class="seg${sortBy === 'views' ? ' on' : ''}" data-act="bm-sort" data-v="views">${L('曝光', 'Views')}</button>
           <button type="button" class="seg${sortBy === 'velocity' ? ' on' : ''}" data-act="bm-sort" data-v="velocity">${L('流速', 'Velocity')}</button>
         </span>
-      </div>`;
+      </div>${(() => { const opp = oppUi(m.now); return opp && opp.ask('session') ? opp.html('benchmarkButton', target.handle) : ''; })()}`;
 
       if (target.lastError && !detail.top.length) {
         return `${header}${styleCardHtml}${controls}<div class="empty-card warn">${esc(target.lastError)}</div>`;
@@ -3584,7 +3610,9 @@
     if (cp.mode === 'sequel') {
       // X Creator OS 续写与回看（growth-view.js）
       const GV = root.XP && root.XP.growthView;
-      return GV ? GV.renderSequelParts(m, ui, { L, esc, fmtCount, lang: LANG, engineNote: (kind, extra) => renderCopilotXcosEngineNote(m, kind, extra) }) : null;
+      const opp = oppUi(m.now);
+      const sv = opp && opp.ask('sequelView', cp.sequel);
+      return GV ? GV.renderSequelParts(m, ui, { L, esc, fmtCount, lang: LANG, engineNote: (kind, extra) => renderCopilotXcosEngineNote(m, kind, extra), research: (part) => (sv ? opp.html(part, sv) : '') }) : null;
     }
     const src = cp.source || {};
     const isReplyMode = cp.mode === 'reply' || Boolean(src && src.isReply);
@@ -3747,7 +3775,11 @@
     const langView = !isCoarse && cp.outLang && Array.isArray(cp.outLang.options) && cp.outLang.options.length ? cp.outLang : null;
     const langPickNow = langView && langView.pick !== 'auto' ? langView.pick : null;
     const pendingLang = Boolean(cp.generatedTemplateId && !coarseGen && langView && (cp.generatedLangPick || null) !== langPickNow);
-    const pendingParamsChange = pendingVoiceSwitch || pendingTplSwitch || pendingTopicChange || pendingIdeaChange || pendingCoarseOpts || pendingExpertise || pendingLang;
+    /* X Creator OS「选题机会」：研究材料、写前检查与采用状态；没打开时 cv 为 null */
+    const opp = oppUi(m.now);
+    const cv = opp && opp.ask('copilotView', cp);
+    const pendingOpp = Boolean(cv && cv.changed);
+    const pendingParamsChange = pendingVoiceSwitch || pendingTplSwitch || pendingTopicChange || pendingIdeaChange || pendingCoarseOpts || pendingExpertise || pendingLang || pendingOpp;
 
     let headline;
     if (isPreGen) {
@@ -3924,6 +3956,8 @@
         : L('已关闭专业视角，点击重新生成', 'Expertise off — regenerate');
     } else if (pendingCoarseOpts && !pendingIdeaChange) {
       pendingBarText = L('粗鄙流设置已更新，点击重新生成', 'Coarse Satire options changed — regenerate');
+    } else if (pendingOpp && !pendingIdeaChange) {
+      pendingBarText = L('勾选的材料或规则有变化，点击重新生成', 'Selected material or rules changed — regenerate');
     } else {
       pendingBarText = isReplyMode
         ? L('回复思路已更新，点击重新生成', 'Reply angle updated — regenerate')
@@ -4117,7 +4151,7 @@
       ${tplRowHtml}
       ${cp.restoredAt && items.length && !cp.loading ? `<div class="cp-restored" data-xcos-restored="1"><span>${esc(L(`已恢复${fmtAgo(cp.restoredAt, m.now)}的草稿`, `Restored draft from ${fmtAgo(cp.restoredAt, m.now)}`))}</span><button type="button" class="cp-mute-act" data-act="copilot-draft-fresh" title="${esc(L('从头开始写；这份草稿仍保留在「未发布草稿」里', 'Start over; this draft stays under Unpublished drafts'))}">${L('重新写', 'Start over')}</button></div>` : ''}
       ${isCoarse ? renderCoarseOptions(coOpts, Boolean(cp.loading), cp.outLang) : ''}
-      ${pendingBar}`;
+      ${cv ? opp.html('copilotHead', cv) : ''}${pendingBar}`;
     /* X Creator OS：「专业视角」开关放在小精灵设定右侧（它和小精灵设定一样决定用什么身份写，不属于思路方向）；只对这次面板有效 */
     const expertiseHtml = expView && expView.label
       ? `<button type="button" class="cp-expertise${expView.on ? ' on' : ''}" data-act="copilot-expertise" data-xcos-expertise="${expView.on ? 'on' : 'off'}" aria-pressed="${expView.on ? 'true' : 'false'}" title="${esc(expView.title || '')}">${esc(expView.label)}</button>`
@@ -4140,7 +4174,7 @@
     const pubBtnLabel = cp.publishing && !cp.quoteFilling
       ? (isReplyMode ? L('正在回复…', 'Replying…') : L('正在发布…', 'Posting…'))
       : (isReplyMode ? L('一键回复', '1-Click Reply') : L('一键 X 发布', '1-Click Post'));
-    const actionDisabled = !activeText || cp.loading || cp.publishing;
+    const actionDisabled = !activeText || cp.loading || cp.publishing || Boolean(cp.research && (!cv || cv.problem)); // 研究入口判断不了时不让填入
     const safetyApi = root.XP && root.XP.safety;
     const showPublishBtn = !safetyApi || typeof safetyApi.allows !== 'function' || safetyApi.allows('autoPublishClick');
     const isLowFreq = Boolean(m && m.settings && m.settings.copilotPeekFreq === 'low');
@@ -4155,6 +4189,7 @@
         <button type="button" class="cp-mm-item is-off" role="menuitem" data-act="copilot-peek-off"><b>${L('关闭自动弹出', 'Turn off auto-pop')}</b><span>${L('之后仍可随时点推文旁入口', 'Still available on tweets anytime')}</span></button>
       </div>` : ''}
     </div>`;
+    if (cv && !cp.loading) bodyHtml += `<div class="opp-foot" data-opp-foot="1">${opp.html('copilotFoot', cv, cp)}</div>`; // 选题机会：将发送的材料、写作前检查
     const footHtml = isPreGen
       ? `<div class="cp-foot">
           <div class="cp-foot-left">
@@ -4171,7 +4206,7 @@
           </div>
           <div class="cp-foot-sub">
             ${muteBtnHtml}
-            ${items.length && !cp.loading ? renderSaveState(cp.saveState) : ''}
+            ${items.length && !cp.loading && !(cp.research && cp.research.adopted === null) ? renderSaveState(cp.saveState) : ''}
             ${pendingParamsChange
               ? `<button type="button" class="cp-mute-act" data-act="copilot-tpl-regen"${cp.loading || cp.publishing ? ' disabled' : ''}>${L('重新生成', 'Regenerate')}</button>`
               : `<button type="button" class="cp-mute-act" data-act="copilot-regen"${cp.loading || cp.publishing ? ' disabled' : ''}>${L('换个角度', 'New angle')}</button>`}
@@ -5344,7 +5379,7 @@
     return 'mounted';
   }
 
-  const api = { MASCOT_MINI_SVG, SCHOLAR_MASCOT_SVG, VELOCITY_MASCOT_SVGS, PRO_MASCOT_SVG, PRO_MASCOT_MINI_SVG, PRO_PERK_SPIRITS, AI_ENGINE_SPIRITS, PRO_PAY_LOGOS, FLAG_SVGS, renderGrokQuotaBoxInner, renderVelocityBadgeInner, feedMarkText, renderFeedMark, renderFoldBar, renderVelocityPopover, buildModel, render, renderVoicePicker, voiceSuggestView, renderCopilotBubble, renderCopilotParts, setXcosNoteOpen, isXcosNoteOpen, renderReplyGuardPeek, renderReplyGuardModal, renderReplyGuardSettingsModal, renderPackImportPreview, renderExposureModal, renderExposureModalInner, patchOverlayShell, resetOverlayShell, clampFloatingPos, fmtCount, fmtMoney, fmtDay, fmtAgo, esc, extUrl, LINKS, STORE_ID, reviewUrl, resolveLang, setLang, resolveTimezone, setTimezone, getTimezone, L, brandName };
+  const api = { MASCOT_MINI_SVG, SCHOLAR_MASCOT_SVG, VELOCITY_MASCOT_SVGS, PRO_MASCOT_SVG, PRO_MASCOT_MINI_SVG, PRO_PERK_SPIRITS, AI_ENGINE_SPIRITS, PRO_PAY_LOGOS, FLAG_SVGS, renderGrokQuotaBoxInner, renderVelocityBadgeInner, feedMarkText, renderFeedMark, renderFoldBar, renderVelocityPopover, buildModel, render, renderVoicePicker, voiceSuggestView, renderCopilotBubble, renderCopilotParts, renderOppFoot, setXcosNoteOpen, isXcosNoteOpen, renderReplyGuardPeek, renderReplyGuardModal, renderReplyGuardSettingsModal, renderPackImportPreview, renderExposureModal, renderExposureModalInner, patchOverlayShell, resetOverlayShell, clampFloatingPos, fmtCount, fmtMoney, fmtDay, fmtAgo, esc, extUrl, LINKS, STORE_ID, reviewUrl, resolveLang, setLang, resolveTimezone, setTimezone, getTimezone, L, brandName };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { view: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

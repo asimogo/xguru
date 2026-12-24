@@ -59,7 +59,7 @@
 
   /* ---------- 改了 @用户名 ---------- */
 
-  const COPIED = { strategy: 'xcos:strategy:', data: 'xcos:data:', growth: 'xcos:growth:' };
+  const COPIED = { strategy: 'xcos:strategy:', data: 'xcos:data:', growth: 'xcos:growth:', research: 'xcos:opportunity:', rules: 'xcos:writing-rules:' };
   const DRAFT = 'xcos:draft:';
   /** 新名下已经有一部分内容时，这几项逐个字段补 */
   const NESTED = new Set(['benchmarks', 'copilot', 'replyGuard', 'updated']);

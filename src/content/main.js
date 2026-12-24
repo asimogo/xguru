@@ -58,6 +58,12 @@
         return acct && same(handle) && same(acct.handle) && PF.engageOn(acct) ? acct : null;
       },
       refreshPanel: () => renderSoon(),
+      /* 选题机会（opportunity.js）：评估面板里的入口；没打开时 on() 为 false，按钮不出现 */
+      research: {
+        on: () => Boolean(oppCall('enabled')),
+        open: (facts, o) => oppCall('openFrom', facts, o),
+        rule: (seed) => oppCall('ruleFrom', seed),
+      },
     },
   });
   /** 当前账号处理过的帖子（creator-os.js）；拿不到时为 null，筛选照旧 */
@@ -105,6 +111,104 @@
     }
   }
 
+  /* X Creator OS · 选题机会（opportunity.js，docs/ARCHITECTURE.md §7.25）：研究只在内存与后台的单独键里；
+     交给写稿面板的材料挂在 ui.copilot.research，不进素材、思路与草稿记录 */
+  window.XP.opportunityHost = {
+    getHandle: () => handle,
+    getAcct: () => acct,
+    getUi: () => ui,
+    render: () => renderCopilotUi(),
+    lang: () => V.resolveLang(settings && settings.lang),
+    creator: (name, ...args) => xcosCall(name, ...args),
+    copy: (text) => copyTextToClipboard(text),
+    saveDraft: (cp) => saveDraftNow(cp),
+    syncOn: () => Boolean(ui.cloud),
+    dayOf: (ms) => (TZ && typeof TZ.dayKey === 'function' ? TZ.dayKey(ms, currentTz()) : new Date(ms).toDateString()),
+    showPanel: async () => {
+      ui.collapsed = false;
+      ui.showSettings = false;
+      settings = await S.saveSettings({ collapsed: false, panelTab: 'radar' });
+      renderSoon();
+    },
+    openDraft: (o) => openResearchDraft(o),
+  };
+
+  function oppCall(name, ...args) {
+    const mod = window.XP && window.XP.opportunityUi;
+    const ctl = mod && typeof mod.get === 'function' ? mod.get() : null;
+    if (!ctl || typeof ctl[name] !== 'function') return undefined;
+    const failed = (e) => {
+      logEvent('warn', 'opportunity.hook_error', { hook: name, kind: String((e && e.name) || 'Error').slice(0, 40) }); // 只记类型：出错信息里可能带材料
+      return undefined;
+    };
+    try {
+      const r = ctl[name](...args);
+      return r && typeof r.catch === 'function' ? r.catch(failed) : r;
+    } catch (e) {
+      return failed(e);
+    }
+  }
+
+  /** 选题机会交过来的写稿：与普通入口用同一个面板，材料单独挂上。不补抓上下文，不接回旧草稿，也不自动开始 */
+  function openResearchDraft(o) {
+    if (!o || !o.research || !C) return false;
+    if (o.source && o.source.id) {
+      if (!openDraftFromXcos(o.source, { mode: o.mode, templateId: o.templateId, target: o.target, fresh: true })) return false;
+    } else openCopilotForSource(o.source, '', { mode: 'post', freeWrite: true, topic: o.freeTopic || '', noContextFetch: true, startFresh: true });
+    if (!ui.copilot || !ui.copilot.open) return false;
+    ui.copilot.research = o.research;
+    renderCopilotUi();
+    return true;
+  }
+
+  /** 这一稿现在能不能填入。普通写稿总是可以；带研究材料时由 opportunity.js 判断，判断不了就不填 */
+  function researchBlock(cp, text) {
+    if (!cp || !cp.research) return '';
+    const why = oppCall('fillProblem', cp, text);
+    return typeof why === 'string' ? why : V.L('暂时核对不了研究材料，请先复制文字，刷新页面后重试', 'The research material cannot be checked right now. Copy the text and reload the page');
+  }
+
+  /** 补回没核实的标记：写稿返回、换写法、接回缓存之后都经过这里 */
+  function guardResearchDrafts(cp, fresh) {
+    if (!cp || !cp.research || !Array.isArray(cp.drafts) || !cp.drafts.length) return;
+    const next = oppCall('guardDrafts', cp, cp.drafts);
+    if (!Array.isArray(next)) return;
+    cp.drafts = next;
+    if (fresh || !cp.userEdited) cp.text = next[Number(cp.draftIdx) || 0] || cp.text; // 手改过的正文不动，填入前会再核对
+  }
+
+  function oppKeyParts(cp) {
+    const k = oppCall('keyParts', cp);
+    return k && Object.keys(k).length ? k : null;
+  }
+
+  /** 重绘之后把键盘焦点放回同一个按钮；按钮没了依次找：撤销、返回列表、刚才打开的那张卡片、这一页的第一个按钮 */
+  let oppFocus = '';
+  let oppListTop = 0;
+  let oppListKey = '';
+  function keepOppFocus(scope) {
+    const el = scope && scope.activeElement;
+    const key = (el && el.dataset && el.dataset.oppKey) || oppFocus;
+    oppFocus = '';
+    if (!key) return () => {};
+    return () => {
+      if (scope.activeElement) return;
+      const at = (k) => (k ? [...scope.querySelectorAll('[data-opp-key]')].find((x) => x.dataset.oppKey === k) : null);
+      const next = at(key) || scope.querySelector('.opp-page [data-act="opp-undo"]') || scope.querySelector('.opp-page [data-act="opp-back"]') || at(oppListKey) || scope.querySelector('.opp-page [data-opp-key], .opp-cp [data-opp-key]');
+      if (next) next.focus({ preventScroll: true });
+    };
+  }
+
+  /** 改稿时更新下方的提示与「填入」按钮；整块重绘会打断输入。whole 为换了一条草稿：采用状态也要换 */
+  function syncOppLive(rootShadow, whole) {
+    const cp = ui.copilot;
+    const box = rootShadow && rootShadow.querySelector(whole ? '[data-opp-foot]' : '[data-opp-live]');
+    if (!cp || !box || typeof V.renderOppFoot !== 'function') return;
+    box.innerHTML = V.renderOppFoot(cp, ui, !whole);
+    const md = !whole && rootShadow.querySelector('[data-opp-md="draft"]');
+    if (md) md.href = `data:text/markdown;charset=utf-8,${encodeURIComponent(cp.text || '')}`;
+  }
+
   /** 与信息流「帮我写稿 / 帮我评价」按钮相同：推文仍在页面上时按 DOM 重新提取素材（含回复上下文），否则用面板里的事实 */
   function openDraftFromXcos(src, o) {
     const opts = o || {};
@@ -129,7 +233,7 @@
       idea: opts.idea || '',
       replyTargetEl: target ? target.tweetContainer : null,
       noContextFetch: true,
-      startFresh: Boolean(opts.templateId),
+      startFresh: Boolean(opts.templateId || opts.fresh),
     });
     return true;
   }
@@ -525,6 +629,7 @@
     handle = h;
     xcosCall('setHandle', h);
     sequelCall('onHandle', h);
+    oppCall('onHandle', h);
     ui.radarSmart = newRadarSmart();
     if (acct) FM.forget(); // 第一次认出账号时不清：直接打开帖子页时，推文可能先到
     logEvent('info', 'handle.set', { handle: h, fromCache: !!fromCache });
@@ -1982,7 +2087,7 @@
     const list = Array.isArray(cp.drafts) ? cp.drafts : [];
     if (!list.length) return '';
     const isReplyMode = cp.mode === 'reply' || Boolean(cp.source && cp.source.isReply);
-    const key = C.buildDraftCacheKey({
+    const key = C.buildDraftCacheKey(Object.assign({
       mode: isReplyMode ? 'reply' : 'post',
       voiceHandle: cp.generatedVoiceHandle || '',
       templateId: cp.generatedTemplateId,
@@ -1990,7 +2095,7 @@
       topic: cp.generatedTopic || '',
       expertise: cp.generatedExpertise === false ? false : undefined,
       lang: cp.generatedLangPick || undefined,
-    });
+    }, cp.generatedOpp));
     if (!cp.draftCache || typeof cp.draftCache !== 'object') cp.draftCache = {};
     cp.draftCache[key] = {
       drafts: list.slice(),
@@ -2008,6 +2113,7 @@
       coarseResult: XC && cp.generatedTemplateId === XC.STYLE_ID && cp.coarse ? cp.coarse.result : null,
       coarseGenKey: XC && cp.generatedTemplateId === XC.STYLE_ID && cp.coarse ? cp.coarse.genKey : '',
     };
+    if (cp.generatedOpp) cp.draftCache[key].generatedOpp = cp.generatedOpp;
     return key;
   }
 
@@ -2016,7 +2122,7 @@
     if (!cp || !C || !cp.draftCache) return false;
     const isReplyMode = cp.mode === 'reply' || Boolean(cp.source && cp.source.isReply);
     const exp = copilotExpertise(cp);
-    const key = C.buildDraftCacheKey({
+    const key = C.buildDraftCacheKey(Object.assign({
       mode: isReplyMode ? 'reply' : 'post',
       voiceHandle: cp.voiceHandle || '',
       templateId: cp.templateId,
@@ -2024,7 +2130,7 @@
       topic: cp.topic || '',
       expertise: exp && !exp.on ? false : undefined,
       lang: copilotLangPick(cp) || undefined,
-    });
+    }, oppKeyParts(cp)));
     const hit = cp.draftCache[key];
     if (!hit || !Array.isArray(hit.drafts) || !hit.drafts.length) return false;
     applyCachedDraft(cp, hit);
@@ -2044,6 +2150,10 @@
     cp.generatedTopic = hit.generatedTopic || '';
     cp.generatedExpertise = typeof hit.generatedExpertise === 'boolean' ? hit.generatedExpertise : null;
     cp.generatedLangPick = hit.generatedLangPick || null;
+    cp.generatedOpp = hit.generatedOpp || null;
+    if (cp.research) cp.research.adopted = null; // 换了一版稿，要重新点「采用」
+    guardResearchDrafts(cp, true);
+    cp.firstDrafts = cp.drafts.slice();
     cp.error = '';
     cp.needWarmup = false;
     cp.userEdited = false;
@@ -2088,9 +2198,12 @@
     }
     const owner = cp && (cp.savedHandle || handle);
     if (!owner || cp.draftClosed || !draftsOn()) return;
+    /* 选题机会交来的稿：没点「采用」之前不写入草稿（草稿可能同步到自己的服务器）；采用后也只写那一稿 */
+    const body = cp.research ? oppCall('adoptedView', cp) || null : cp;
+    if (!body) return;
     const now = Date.now();
     let entry = null;
-    if (DR.isSavable(cp)) entry = DR.buildEntry(cp, cacheCurrentCopilotDraft(cp), { id: cp.savedId || DR.newId(now), handle: owner, now });
+    if (DR.isSavable(body)) entry = DR.buildEntry(body, cacheCurrentCopilotDraft(body), { id: cp.savedId || DR.newId(now), handle: owner, now });
     else if (leaving && cp.savedEntry) entry = Object.assign({}, cp.savedEntry); // 正在重新生成：保留上一次写好的
     if (!entry) return;
     const reopen = Boolean(leaving && cp.open && !cp.filledAt);
@@ -2258,6 +2371,10 @@
     /* 多版本：模型推荐的那版标「推荐」，并切过去（粗鄙流一次给全，生成中没有可点选的卡片） */
     cp.rec = copilotRecFrom(d, d.drafts.length);
     applyCopilotPick(cp);
+    if (cp.research) cp.research.adopted = null;
+    cp.generatedOpp = null; // 粗鄙流不带研究材料与改稿规则
+    guardResearchDrafts(cp, true);
+    cp.firstDrafts = cp.drafts.slice();
   }
 
   /**
@@ -2979,6 +3096,7 @@
     cp.rec = null;
     cp.draftIdx = 0;
     cp.reason = '';
+    if (cp.research) cp.research.adopted = null;
     renderCopilotUi();
 
     let voicePayload = { mode: 'self' };
@@ -3035,6 +3153,8 @@
     /* 「专业视角」开关：没有开关（上游引擎、未配置战略）时为 null，照旧 */
     const expView = copilotExpertise(cp);
     cp.generatedExpertise = expView ? expView.on : null;
+    /* 选题机会：勾选的材料与选中的改稿规则接在提示词里；都没有时提示词与原来相同 */
+    cp.generatedOpp = oppKeyParts(cp);
     /* 面板「语言」一行：选了语言时以选定为准，默认跟随原推 */
     cp.generatedLangPick = copilotLangPick(cp);
 
@@ -3052,6 +3172,7 @@
       angleHint: !!angleHint,
       idea: ideaClean,
       topic: topicClean,
+      research: oppCall('promptBlock', cp) || '',
       customPrompt: (settings && settings.copilotPersona) || '',
       outputLang: outLang ? XD.promptLanguage(outLang, lang, { expertise: cp.generatedExpertise !== false }) : null,
       recommend: recOn,
@@ -3071,6 +3192,7 @@
           const keepIdx = Math.max(0, Math.min(parsed.drafts.length - 1, Number(ui.copilot.draftIdx) || 0));
           ui.copilot.draftIdx = keepIdx;
           ui.copilot.text = parsed.drafts[keepIdx] || parsed.drafts[0];
+          guardResearchDrafts(ui.copilot);
         }
       },
     });
@@ -3094,6 +3216,8 @@
         const keepIdx = Math.max(0, Math.min(parsed.drafts.length - 1, Number(ui.copilot.draftIdx) || 0));
         ui.copilot.draftIdx = keepIdx;
         if (!ui.copilot.userEdited) ui.copilot.text = parsed.drafts[keepIdx] || parsed.drafts[0];
+        guardResearchDrafts(ui.copilot);
+        ui.copilot.firstDrafts = ui.copilot.drafts.slice(); // 「记一条改稿规则」用来找出改了哪一句
         applyCopilotPick(ui.copilot);
         cacheCurrentCopilotDraft();
         onDraftGenerated(ui.copilot);
@@ -3876,6 +4000,7 @@
           filterTimezonePicker(shadow, ev.target.value);
           return;
         }
+        if (onOppInput(ev.target)) return;
         if (ev.target && ev.target.dataset && ev.target.dataset.rp) {
           ui.radarSmart.draft[ev.target.dataset.rp] = ev.target.value;
           return;
@@ -3928,6 +4053,7 @@
           if (btn) btn.click();
           return;
         }
+        if (onOppKey(ev)) return;
         if (onQuickVoiceKey(ev, shadow)) return;
         if ((ev.key === 'Enter' || ev.key === ' ') && t && t.getAttribute && t.getAttribute('role') === 'button' && t.dataset.act) {
           ev.preventDefault();
@@ -4013,6 +4139,7 @@
     const keepTop = oldContent ? oldContent.scrollTop : 0;
     const pageY = window.scrollY;
     hideTip();
+    const refocus = keepOppFocus(shadow);
     const isModalWrapNow = Boolean(wrap.firstElementChild && wrap.firstElementChild.classList && wrap.firstElementChild.classList.contains('ob-backdrop'));
     const isModalNext = /^\s*<div[^>]*\bclass="[^"]*\bob-backdrop\b/.test(html);
     if (isModalWrapNow && isModalNext && typeof V.patchOverlayShell === 'function') {
@@ -4028,7 +4155,13 @@
     if (isFloatingHost()) applyPos();
     const newContent = wrap.querySelector('.content');
     if (newContent && keepTop) newContent.scrollTop = keepTop;
+    const oppSec = newContent && ui.opp && ui.opp.scrollTo && newContent.querySelector(`.opp-sec-h[data-v="${ui.opp.scrollTo}"]`);
+    if (oppSec) {
+      ui.opp.scrollTo = '';
+      newContent.scrollTop += oppSec.getBoundingClientRect().top - newContent.getBoundingClientRect().top;
+    }
     if (window.scrollY !== pageY) window.scrollTo(window.scrollX, pageY);
+    refocus();
     if (ui.exposureModal) renderExposureModal(model);
     if (ui.replyGuard && (ui.replyGuard.modalOpen || ui.replyGuard.settingsModalOpen)) renderRgModalPortal(model);
     renderCopilotPortal(model);
@@ -4060,7 +4193,8 @@
         d.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
       const fillBtn = bubble.querySelector('[data-act="copilot-fill"]');
-      if (fillBtn) fillBtn.disabled = !String(ui.copilot.text || '').trim() || ui.copilot.loading;
+      if (fillBtn) fillBtn.disabled = !String(ui.copilot.text || '').trim() || ui.copilot.loading || Boolean(researchBlock(ui.copilot, ui.copilot.text));
+      syncOppLive(scope, true);
       if (scrollCard && cards[targetIdx] && typeof cards[targetIdx].scrollIntoView === 'function') {
         const car = cards[targetIdx].parentElement;
         const isStack = Boolean(car && car.classList && car.classList.contains('stack'));
@@ -4083,8 +4217,24 @@
     return true;
   }
 
+  /** 选题机会的输入框：改内存，不重绘；下拉框与回车会失去焦点，记下来重绘后放回去 */
+  function onOppInput(t) {
+    if (!t || !t.dataset || !(t.dataset.oppField || t.dataset.oppDo)) return false;
+    if (t.dataset.oppDo) oppFocus = t.dataset.oppKey || '';
+    oppCall('onInput', t);
+    return true;
+  }
+
+  function onOppKey(ev) {
+    const t = ev.target;
+    if (!t || !t.dataset || !t.dataset.oppEnter || ev.key !== 'Enter' || ev.isComposing) return false;
+    oppFocus = t.dataset.oppKey || '';
+    return Boolean(oppCall('onKey', ev));
+  }
+
   function handleCopilotInput(rootShadow, t) {
     if (!t || !t.classList || !ui.copilot) return;
+    if (onOppInput(t)) return;
     if (t.dataset && t.dataset.seqField) {
       sequelCall('onInput', t, rootShadow);
       return;
@@ -4100,7 +4250,8 @@
       ui.copilot.draftClosed = false;
       scheduleDraftSave();
       const fillBtn = rootShadow.querySelector('[data-act="copilot-fill"]');
-      if (fillBtn) fillBtn.disabled = !t.value.trim() || ui.copilot.loading;
+      if (fillBtn) fillBtn.disabled = !t.value.trim() || ui.copilot.loading || Boolean(researchBlock(ui.copilot, t.value));
+      syncOppLive(rootShadow);
     } else if (t.classList.contains('cp-topic-inp')) {
       ui.copilot.topic = t.value;
       const clrBtn = rootShadow.querySelector('.cp-topic-clr');
@@ -4113,6 +4264,7 @@
         if (isPanelAllowed() && handle && acct && settings) renderSoon();
         else renderCopilotPortal();
       }
+      syncOppLive(rootShadow);
     } else if (t.classList.contains('cp-idea-inp')) {
       ui.copilot.idea = t.value;
       const clrBtn = rootShadow.querySelector('.cp-idea-clr');
@@ -4121,6 +4273,7 @@
         if (isPanelAllowed() && handle && acct && settings) renderSoon();
         else renderCopilotPortal();
       }
+      syncOppLive(rootShadow);
     } else if (t.classList.contains('cp-persona-inp')) {
       ui.copilot.personaDraft = t.value;
       const cnt = rootShadow.querySelector('.cp-p-cnt');
@@ -4275,13 +4428,14 @@
     });
     const stopHotkeys = (ev) => {
       const t = ev.target;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') && ev.key !== 'Escape') {
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') && ev.key !== 'Escape') {
         ev.stopPropagation();
       }
     };
     copilotShadow.addEventListener('keydown', (ev) => {
       stopHotkeys(ev);
       const t = ev.target;
+      if (onOppKey(ev)) return;
       if (t && t.dataset && t.dataset.seqField) {
         sequelCall('onKey', ev, copilotShadow);
       } else if (t && t.classList && t.classList.contains('cp-topic-inp') && !ev.isComposing && ev.key === 'Enter') {
@@ -4471,7 +4625,9 @@
     const ideaSlot = existingBubble.querySelector('.cp-slot-idea');
     const personaSlot = existingBubble.querySelector('.cp-slot-persona');
     const mainSlot = existingBubble.querySelector('.cp-slot-main');
-    if (headSlot && parts.headHtml !== copilotLastHead && !(activeEl && activeEl.classList && (activeEl.classList.contains('cp-quick-voice-inp') || activeEl.classList.contains('bm-style-inp')))) {
+    const refocus = keepOppFocus(copilotShadow);
+    const inOutline = Boolean(activeEl && activeEl.dataset && activeEl.dataset.oppField && headSlot && headSlot.contains(activeEl));
+    if (headSlot && parts.headHtml !== copilotLastHead && !inOutline && !(activeEl && activeEl.classList && (activeEl.classList.contains('cp-quick-voice-inp') || activeEl.classList.contains('bm-style-inp')))) {
       const prevStrip = headSlot.querySelector('.cp-voice-strip');
       const keepVoiceLeft = prevStrip ? prevStrip.scrollLeft : 0;
       const prevTplStrip = headSlot.querySelector('.cp-tpl-voice-row');
@@ -4515,6 +4671,7 @@
       }
       revealCopilotPick(cw);
     }
+    refocus();
     const cardSlot = existingBubble.querySelector('.cp-cast-card');
     if (cardSlot) {
       const nextCardHtml = parts.castCardHtml || '';
@@ -5605,6 +5762,18 @@
       await sequelCall('onAction', act, Object.assign({}, b.dataset));
       return;
     }
+    if (act && act.startsWith('opp-')) {
+      // 选题机会：由 opportunity.js 处理并自行重绘；换页时从头显示，返回列表时回到原来的位置
+      ev.preventDefault();
+      const box = () => shadow && shadow.querySelector('.content');
+      const top = box() ? box().scrollTop : 0;
+      await oppCall('onAction', act, Object.assign({}, b.dataset));
+      if (['opp-open', 'opp-toggle', 'opp-back', 'opp-rules'].includes(act) && box()) {
+        if (act === 'opp-open') { oppListTop = top; oppListKey = b.dataset.oppKey || ''; }
+        box().scrollTop = act === 'opp-back' ? oppListTop : 0;
+      }
+      return;
+    }
     if (act === 'collapse' || act === 'expand') {
       ui.collapsed = act === 'collapse';
       await positionSave;
@@ -6681,6 +6850,13 @@
       const list = Array.isArray(ui.copilot.drafts) ? ui.copilot.drafts : [];
       const textToFill = String(list[ui.copilot.draftIdx] || ui.copilot.text || '').trim();
       if (!textToFill) return;
+      const blocked = researchBlock(ui.copilot, textToFill);
+      if (blocked) {
+        ui.copilot.fillNote = blocked;
+        ui.copilot.fillNoteKind = 'err';
+        renderCopilotUi();
+        return;
+      }
       const src = ui.copilot.source || {};
       const isReply = ui.copilot.mode === 'reply' || Boolean(src && src.isReply);
       /* X Creator OS：引用短评直接引用原推（xcos-quote.js）；关闭时与上游相同 */

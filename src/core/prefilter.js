@@ -611,6 +611,26 @@
     return out;
   }
 
+  /** 参与比较的候选（最多 compare.total 条）：去重与名额截断之前的那一步 */
+  function compareSet(acct, now, opts) {
+    const { blocked, handled } = opts || {};
+    const ctx = contextOf(acct, now, blocked, handled);
+    const byId = new Map(R().radarTweets(acct).reverse().map((t) => [String(t.id), t]));
+    return { ctx, byId, compared: shortlist([...byId.values()], ctx, true) };
+  }
+
+  /**
+   * 「选题机会」用的候选：与名单同一批比较范围，不折叠、不按 40/15 截断，只读。
+   * 点过 ✕ 的（含同一份稿）不给；初筛关闭时返回 null，由调用方改用原榜看得见的那些。
+   */
+  function candidates(acct, now, opts) {
+    if (!acct || !readPrefs(acct).enabled) return null;
+    const { ctx, compared } = compareSet(acct, now, opts);
+    const { votes } = ctx.learn;
+    return compared.filter((e) => !((votes[e.id] || {}).v < 0) && !isRejected(e.doc || docOf(e.tweet), votes))
+      .map((e) => ({ tweet: e.tweet, score: e.score, tier: tierOf(e.score), group: e.group }));
+  }
+
   /**
    * 智能初筛的名单。关闭时返回 null。
    * home 首屏、more 其余入选的、low 低分折叠的（探索位的低分留在原处）；ranked 是去重后的全部，供「高匹配 / 高流速」筛选；
@@ -619,10 +639,8 @@
    */
   function buildView(acct, now, opts) {
     if (!acct || !readPrefs(acct).enabled) return null;
-    const { blocked, handled, adviceOf } = opts || {};
-    const ctx = contextOf(acct, now, blocked, handled);
-    const byId = new Map(R().radarTweets(acct).reverse().map((t) => [String(t.id), t]));
-    const compared = shortlist([...byId.values()], ctx, true);
+    const { adviceOf } = opts || {};
+    const { ctx, byId, compared } = compareSet(acct, now, opts);
     const done = [...byId.keys()].filter((id) => isDone(id, ctx)).map((id) => evaluate(byId.get(id), ctx)).filter(Boolean)
       .sort((a, b) => ctx.handled[b.id].at - ctx.handled[a.id].at);
     const groups = dedupe(compared);
@@ -653,7 +671,7 @@
   }
 
   const api = {
-    CONFIG, readPrefs, savePrefs, engageOn, feedOn, foldOn, handledPosts, twinOf, comparable, rate, isRejected, parseTopics, contextOf, evaluate, totalOf, tierOf, isBait, normalizeText, simhash, hamming, docOf, relate, dedupe, vote, updateExtra, buildView, filterView,
+    CONFIG, readPrefs, savePrefs, engageOn, feedOn, foldOn, handledPosts, twinOf, comparable, rate, isRejected, parseTopics, contextOf, evaluate, totalOf, tierOf, isBait, normalizeText, simhash, hamming, docOf, relate, dedupe, vote, updateExtra, buildView, candidates, filterView,
   };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { prefilter: api });

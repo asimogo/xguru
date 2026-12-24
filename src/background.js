@@ -1064,6 +1064,154 @@
     });
   }
 
+  /* ---------- X Creator OS · 选题机会（docs/ARCHITECTURE.md §7.25）：研究记录按账号串行写入，公开资料只在后台请求 ---------- */
+
+  function loadOpportunityModules() {
+    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try { return { opp: require('./core/xcos-opportunity.js'), fx: require('./core/xcos-fx.js') }; } catch (e) { return {}; }
+    }
+    if (typeof importScripts === 'function') {
+      try {
+        if (!(root.XP && root.XP.textMatch)) importScripts('core/text-match.js');
+        importScripts('core/xcos-opportunity.js', 'core/xcos-fx.js');
+      } catch (e) { /* 缺失时选题研究不可写、公开资料不可读，其他功能照常 */ }
+    }
+    return { opp: root.XP && root.XP.opportunity, fx: root.XP && root.XP.xcosFx };
+  }
+
+  const { opp: Opp, fx: Fx } = loadOpportunityModules();
+
+  /**
+   * msg = { handle, store: 'events' | 'rules', op }。本人帖子的归属以存储中的 acct:<handle>.posts 为准。
+   * 空间不足时让出可以重建的部分再试一次；仍不够就如实返回，原有内容不变。功能关闭时只允许清除。
+   */
+  async function handleOppOp(msg, d) {
+    const area = localAreaOf(d);
+    if (!Opp || !area) return { ok: false, code: 'unavailable' };
+    const rules = msg.store === 'rules';
+    const key = rules ? Opp.rulesKey(msg.handle) : Opp.storageKey(msg.handle);
+    if (!key || (!rules && msg.store !== 'events')) return { ok: false, code: 'bad_handle' };
+    const op = msg.op && typeof msg.op === 'object' ? msg.op : {};
+    if (op.type !== 'clear' && !Opp.flags(await readSafetyConfig(area)).on) return { ok: false, code: 'disabled' };
+    return growthQueued(key, async () => {
+      const acctKey = `acct:${Opp.hk(msg.handle)}`;
+      const needPosts = !rules && op.type === 'patch' && op.patch && op.patch.ownPostId;
+      const r = (await area.get(needPosts ? [key, acctKey] : [key])) || {};
+      const posts = needPosts && r[acctKey] && Array.isArray(r[acctKey].posts) ? r[acctKey].posts : [];
+      const now = typeof d.now === 'function' ? d.now() : Date.now();
+      const res = (rules ? Opp.applyRuleOp : Opp.applyOp)(r[key], op, { handle: msg.handle, now, posts });
+      if (res.ok && res.remove) await area.remove(key);
+      else if (res.ok && res.changed) {
+        try { await area.set({ [key]: res.state }); } catch (e) {
+          try {
+            res.state = Opp.slim(res.state, now);
+            await area.set({ [key]: res.state });
+          } catch (e2) { return { ok: false, code: 'quota', changed: false }; }
+        }
+      }
+      return { ok: res.ok, code: res.code || '', changed: !!res.changed, state: res.state };
+    });
+  }
+
+  let fxGeneration = 0; // 开关、权限、账号数据一有变化就加一，迟到的响应据此丢弃
+  let fxClient = null;
+  const fxClientOf = (d) => d.fxClient || (fxClient = fxClient || (Fx ? Fx.createClient({}) : null));
+  const cancelFx = (match, d) => { const c = (d && d.fxClient) || fxClient; return c ? c.cancel(match) : 0; };
+
+  /** 本人的全部账号、数字 ID 与帖子编号：只在本机用来拦住对外查询，不会拼进请求 */
+  async function ownIdentity(area, msgHandle) {
+    const all = (await area.get(null)) || {};
+    const handles = new Set([Opp.hk(msgHandle), Opp.hk(all.lastHandle)]);
+    const ids = new Set();
+    const postIds = new Set();
+    for (const [k, v] of Object.entries(all)) {
+      if (k.startsWith('acct:')) {
+        const h = Opp.hk(k.slice(5));
+        handles.add(h);
+        const a = v && typeof v === 'object' ? v : {};
+        for (const x of [a.handle, a.profile && a.profile.handle]) handles.add(Opp.hk(x));
+        for (const x of [a.userId, a.profile && a.profile.userId]) if (x) ids.add(String(x));
+        for (const list of [a.posts, a.pagePosts]) for (const p of Array.isArray(list) ? list : list && Array.isArray(list.list) ? list.list : []) if (p && p.id) postIds.add(String(p.id));
+      } else if (k.startsWith('xcos:strategy:')) handles.add(Opp.hk(k.slice(14)));
+      else if (k.startsWith('xcos:growth:')) {
+        handles.add(Opp.hk(k.slice(12)));
+        for (const [child, link] of Object.entries((v && v.links) || {})) { postIds.add(child); if (link && link.parentId) postIds.add(String(link.parentId)); }
+      } else if (k.startsWith(Opp.KEY_PREFIX) || k.startsWith(Opp.RULES_PREFIX)) handles.add(Opp.hk(k.split(':').pop()));
+    }
+    const cfg = all['xcos:config'];
+    for (const h of (cfg && cfg.opportunity && Array.isArray(cfg.opportunity.own) && cfg.opportunity.own) || []) handles.add(Opp.hk(h));
+    handles.delete('');
+    return { own: { handles: [...handles], ids: [...ids], postIds: [...postIds] }, all };
+  }
+
+  /** 要查的主页必须是本机「对标」里的外部账号；帖子的作者以页面读到的 X 数据为准，与本机存过的不一致时拒绝 */
+  function fxKnown(msg, own, all) {
+    const k = msg.known && typeof msg.known === 'object' ? msg.known : {};
+    const p = msg.params && typeof msg.params === 'object' ? msg.params : {};
+    if (p.handle) {
+      const want = Opp.hk(p.handle);
+      const listed = Object.entries(all).some(([key, a]) => key.startsWith('acct:') && a && a.benchmarks && Array.isArray(a.benchmarks.list) && a.benchmarks.list.some((b) => b && Opp.hk(b.handle) === want));
+      return { confirmed: listed };
+    }
+    const id = String(p.id || '');
+    let author = Opp.hk(k.author);
+    for (const [key, a] of Object.entries(all)) {
+      if (!key.startsWith('acct:') || !a || !a.radar) continue;
+      const t = [a.radar.items, a.radar.extra].flatMap((x) => (Array.isArray(x) ? x : [])).find((x) => x && String(x.id) === id);
+      if (t && t.authorHandle && author && Opp.hk(t.authorHandle) !== author) author = '';
+    }
+    return { author, authorId: /^\d{1,25}$/.test(String(k.authorId || '')) ? String(k.authorId) : '' };
+  }
+
+  const FX_KEYS = new Set(['type', 'handle', 'op', 'params', 'known', 'requestId']);
+
+  /** 只接受固定几种读取；开关、权限、账号数据在请求前后各核对一次 */
+  async function handleFx(msg, d) {
+    const area = localAreaOf(d);
+    const client = Opp && Fx && area ? fxClientOf(d) : null;
+    if (!client) return { ok: false, code: 'unavailable' };
+    if (Object.keys(msg).some((k) => !FX_KEYS.has(k))) return { ok: false, code: 'bad_params' };
+    const handle = Opp.hk(msg.handle);
+    if (!Opp.storageKey(handle)) return { ok: false, code: 'bad_handle' };
+    const perms = d.permissions || (typeof chrome !== 'undefined' && chrome.permissions);
+    const granted = async () => {
+      if (!perms || typeof perms.contains !== 'function') return false; // 查不到权限时当作没有
+      try { return !!(await perms.contains({ origins: [Fx.PERMISSION] })); } catch (e) { return false; }
+    };
+    const generation = fxGeneration;
+    const { own, all } = await ownIdentity(area, handle);
+    const acctKey = `acct:${handle}`;
+    const had = Boolean(all[acctKey]);
+    const check = async () => {
+      if (generation !== fxGeneration) return 'cancelled';
+      if (!Opp.flags(await readSafetyConfig(area)).fx) return 'disabled';
+      if (!(await granted())) return 'no_permission';
+      if (had && !(await readKey(area, acctKey))) return 'cancelled'; // 账号数据在途中被清除
+      return generation === fxGeneration ? '' : 'cancelled';
+    };
+    const first = await check();
+    if (first) return { ok: false, code: first };
+    return client.run({ op: msg.op, params: msg.params, scope: `${handle}|${generation}`, own, known: fxKnown(msg, own, all), check, requestId: String(msg.requestId || '').slice(0, 80) });
+  }
+
+  function dropFx() {
+    fxGeneration++;
+    cancelFx();
+  }
+
+  if (Fx && typeof chrome !== 'undefined') {
+    if (chrome.permissions && chrome.permissions.onRemoved) chrome.permissions.onRemoved.addListener((p) => { if (!p || !p.origins || p.origins.some((o) => o === Fx.PERMISSION || o === 'https://*/*')) dropFx(); });
+    if (chrome.storage && chrome.storage.onChanged) {
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local') return;
+        const cfg = changes['xcos:config'];
+        const fxOf = (v) => JSON.stringify((v && v.enabled !== false && v.opportunity) || null);
+        if (cfg && fxOf(cfg.oldValue) !== fxOf(cfg.newValue)) return dropFx();
+        if (Object.entries(changes).some(([k, v]) => (k.startsWith('acct:') || k.startsWith(Opp.KEY_PREFIX)) && v.newValue === undefined)) dropFx();
+      });
+    }
+  }
+
   /* ---------- X Creator OS · 云端同步（docs/ARCHITECTURE.md §7.15）：只在后台读写与请求 ---------- */
 
   function loadSyncModule() {
@@ -1163,6 +1311,23 @@
       handleGrowthOp(msg, d).then(sendResponse, (err) => sendResponse({ ok: false, code: 'error', error: (err && err.message) || '续写记录保存失败' }));
       return true;
     }
+    if (msg.type === 'xcos:opp-op' || msg.type === 'xcos:fx-read' || msg.type === 'xcos:fx-abort') {
+      const rt = d.runtime || (typeof chrome !== 'undefined' && chrome.runtime);
+      if (!isTrustedXcosSender(sender, rt)) {
+        sendResponse({ ok: false, code: 'untrusted_sender', error: '拒绝来自未知来源的请求' });
+        return false;
+      }
+      if (msg.type === 'xcos:fx-abort') {
+        const id = String(msg.requestId || '');
+        const handle = Opp ? Opp.hk(msg.handle) : '';
+        // 指定编号时只取消那一次；切换账号时取消那个账号的全部请求
+        const n = !id && !handle ? 0 : cancelFx((e) => (id ? e.id === id : e.scope.split('|')[0] === handle), d);
+        sendResponse({ ok: true, cancelled: n });
+        return false;
+      }
+      (msg.type === 'xcos:fx-read' ? handleFx(msg, d) : handleOppOp(msg, d)).then(sendResponse, () => sendResponse({ ok: false, code: 'error' }));
+      return true;
+    }
     if (msg.type === 'xcos:sync-kick' || msg.type === 'xcos:sync') {
       const rt = d.runtime || (typeof chrome !== 'undefined' && chrome.runtime);
       const engine = d.sync || sync;
@@ -1227,6 +1392,10 @@
     handleXcosAiStatus,
     handleRuntimeMessage,
     handleGrowthOp,
+    handleOppOp,
+    handleFx,
+    ownIdentity,
+    dropFx,
     CHATGPT_MESSAGE_TYPES,
     XCOS_CHATGPT_KEY,
     XCOS_CHATGPT_TOKENS,

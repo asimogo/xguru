@@ -151,6 +151,13 @@
     };
   }
 
+  /** 选题机会（docs/ARCHITECTURE.md §7.25）：三个开关分开，默认全关；own 为自己的其他账号，只用来在本机挡住对外查询 */
+  function normalizeOpportunity(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const own = (Array.isArray(r.own) ? r.own : []).map((x) => String(x || '').trim().replace(/^@+/, '').toLowerCase()).filter((x) => /^[a-z0-9_]{1,15}$/.test(x));
+    return { enabled: r.enabled === true, fx: r.fx === true, ai: r.ai === true, own: [...new Set(own)].slice(0, 30) };
+  }
+
   function normalizeConfig(raw) {
     const r = raw && typeof raw === 'object' ? raw : {};
     const srcSafety = r.safety && typeof r.safety === 'object' ? r.safety : {};
@@ -163,6 +170,7 @@
       ai: normalizeAiConfig(r.ai),
       // 续写与回看（docs/GROWTH_ENGINE.md）：默认开启，只在 X Creator OS 总开关打开时生效
       growth: { enabled: !(r.growth && r.growth.enabled === false) },
+      opportunity: normalizeOpportunity(r.opportunity),
     };
   }
 
@@ -214,6 +222,7 @@
       safety: Object.assign({}, prev.safety, p.safety || {}),
       ai: Object.assign({}, prev.ai, p.ai || {}),
       growth: Object.assign({}, prev.growth, p.growth || {}),
+      opportunity: Object.assign({}, prev.opportunity, p.opportunity || {}),
     });
     await chrome.storage.local.set({ [CONFIG_KEY]: next });
     applyRaw(next);

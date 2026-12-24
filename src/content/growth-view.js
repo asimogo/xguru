@@ -31,6 +31,7 @@
       esc: typeof x.esc === 'function' ? x.esc : escDefault,
       fmtCount: typeof x.fmtCount === 'function' ? x.fmtCount : fmtCountDefault,
       engineNote: typeof x.engineNote === 'function' ? x.engineNote : () => '',
+      research: typeof x.research === 'function' ? x.research : () => '', // 选题机会（opportunity-view.js）：没打开时为空
     };
   }
 
@@ -230,7 +231,7 @@
         <input type="text" class="cp-seq-inp seq-inp" data-seq-field="valueNote" maxlength="${g.MAX_NOTE}" value="${esc(sq.valueNote || '')}" placeholder="${esc(ws.noteOnly ? L('记一句想法，之后再写', 'Jot the idea down for later') : L('一句话说清新增了什么（会保存）', 'One line on what is new (saved)'))}" aria-label="${esc(L('新增内容说明', 'What is new'))}">
       </div>`;
     if (ws.noteOnly) {
-      return `${parentCard(post, sq, x, m)}${kidsHtml}${question}
+      return `${parentCard(post, sq, x, m)}${kidsHtml}${x.research('sequelWrite')}${question}
         <div class="seq-sub">${esc(L('还没有新增价值时只存笔记：不写稿、不调用 AI。想好补什么后再回来。', 'Without something new to add, keep a note only: no draft, no AI. Come back when you have it.'))}</div>
         ${noteHtml(sq, x)}
         <div class="cp-foot-stack"><div class="cp-foot-pri seq-one">
@@ -271,7 +272,7 @@
         ${ai.error ? `<div class="cp-err">${esc(ai.error)}</div>` : ''}
         ${aiCards}
       </div>`;
-    return `${parentCard(post, sq, x, m)}${kidsHtml}${question}${material}${draft}${aiHtml}
+    return `${parentCard(post, sq, x, m)}${kidsHtml}${x.research('sequelWrite')}${question}${material}${draft}${aiHtml}
       <div class="seq-sub" data-seq-needvalue${ws.hasValue ? ' hidden' : ''}>${esc(L('先选这次多给读者什么，才能保存或写稿。', 'Choose what this adds before saving or drafting.'))}</div>
       ${noteHtml(sq, x)}
       <div class="cp-foot-stack">
@@ -371,7 +372,7 @@
         <div class="seq-rv-row"><span>${esc(L('可比较性', 'Comparable?'))}</span><b>${esc(cmpTxt)}</b></div>
       </div>
       <div class="seq-sub">${esc(L('关联只说明这两条是你确认过的原帖与续篇，不代表续篇的数据来自原帖。', 'A link only records that you confirmed these two posts; it does not mean one caused the other’s numbers.'))}</div>
-      ${noteHtml(sq, x)}
+      ${noteHtml(sq, x)}${x.research('sequelReview')}
       <div class="seq-foot-sub"><button type="button" class="cp-mute-act seq-danger" data-act="seq-unlink" data-child="${esc(rv.link.childId)}">${esc(armed ? L('再点一次确认解除', 'Click again to unlink') : L('关联错了？解除关联', 'Wrong link? Unlink'))}</button></div>`;
   }
 
