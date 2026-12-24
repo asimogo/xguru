@@ -171,16 +171,18 @@
   /** 到第 n 个时间点为止，全天的 total 该放开多少：早的先多给，最后一个正好给完 */
   const briefShare = (total, n, plan) => Math.ceil(total * n / plan.times.length);
 
+  const accountNames = (list) => [...new Set(list.map((x) => String(x || '').trim().replace(/^@+/, '').toLowerCase()).filter((x) => /^[a-z0-9_]{1,15}$/.test(x)))].slice(0, 30);
+  /** 开了每日简报的账号。xcos.27 及以前只存一个名字 */
+  const briefAccounts = (o) => accountNames([].concat((o && o.briefFor) || []));
+
   /**
    * 选题工作台（docs/ARCHITECTURE.md §7.25、§7.26）：几个开关分开，默认全关；own 为自己的其他账号，只用来在本机挡住对外查询。
-   * brief 每日简报，briefFor 现在为哪个账号准备，一次一个；次数上限每个账号各算各的。briefItems、briefTimes、briefFx 是用户定的条数、时间点与自动查几条评论。
+   * brief 每日简报，briefFor 开了简报的几个账号：X 上登录哪个就为哪个备，次数上限各算各的。briefItems、briefTimes、briefFx 是用户定的条数、时间点与自动查几条评论，几个账号相同。
    */
   function normalizeOpportunity(raw) {
     const r = raw && typeof raw === 'object' ? raw : {};
-    const names = (list) => list.map((x) => String(x || '').trim().replace(/^@+/, '').toLowerCase()).filter((x) => /^[a-z0-9_]{1,15}$/.test(x));
-    const own = names(Array.isArray(r.own) ? r.own : []);
     const plan = briefPlan(r);
-    return { enabled: r.enabled === true, fx: r.fx === true, ai: r.ai === true, brief: r.brief === true, briefFor: names([r.briefFor])[0] || '', briefItems: plan.items, briefTimes: plan.times, briefFx: plan.fxAll ? 'all' : BRIEF.fx, own: [...new Set(own)].slice(0, 30) };
+    return { enabled: r.enabled === true, fx: r.fx === true, ai: r.ai === true, brief: r.brief === true, briefFor: briefAccounts(r), briefItems: plan.items, briefTimes: plan.times, briefFx: plan.fxAll ? 'all' : BRIEF.fx, own: accountNames(Array.isArray(r.own) ? r.own : []) };
   }
 
   function normalizeConfig(raw) {
@@ -295,6 +297,7 @@
     AI_MODES,
     DEFAULT_CONFIG,
     BRIEF,
+    briefAccounts,
     briefPlan,
     briefShare,
     normalizeBaseUrl,

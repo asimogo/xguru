@@ -62,6 +62,7 @@
   const COPIED = { strategy: 'xcos:strategy:', data: 'xcos:data:', growth: 'xcos:growth:', research: 'xcos:opportunity:', rules: 'xcos:writing-rules:', brief: 'xcos:brief:' };
   const DRAFT = 'xcos:draft:';
   const BRIEF_USAGE = 'xcos:brief-usage'; // 简报当天的次数，一条里按账号分开（xcos-brief.js）
+  const CONFIG = 'xcos:config';
   /** 新名下已经有一部分内容时，这几项逐个字段补 */
   const NESTED = new Set(['benchmarks', 'copilot', 'replyGuard', 'updated']);
 
@@ -91,7 +92,7 @@
   }
 
   /**
-   * 旧名下的战略、评估与决策、续写记录复制到新名下（新名下已有的不动，旧名下的留着），草稿搬过去。
+   * 旧名下的战略、评估与决策、续写记录复制到新名下（新名下已有的不动，旧名下的留着），草稿搬过去；开过每日简报的，名单里换成新名。
    * all 为相关存储键的内容；返回 { set, remove }。acct: 由 fillAccount 处理。
    */
   function renamePatch(all, from, to) {
@@ -107,6 +108,9 @@
     }
     const used = all[BRIEF_USAGE];
     if (plain(used) && plain(used.by) && plain(used.by[a]) && !plain(used.by[b])) set[BRIEF_USAGE] = Object.assign({}, used, { by: { ...used.by, [b]: used.by[a] } }); // 改名不换来更多次数
+    const opp = plain(all[CONFIG]) && all[CONFIG].opportunity;
+    const briefFor = plain(opp) ? [].concat(opp.briefFor || []) : [];
+    if (briefFor.some((x) => low(x) === a)) set[CONFIG] = Object.assign({}, all[CONFIG], { opportunity: Object.assign({}, opp, { briefFor: [...new Set(briefFor.map((x) => (low(x) === a ? b : low(x))))] }) });
     for (const [k, v] of Object.entries(all)) {
       if (!k.startsWith(`${DRAFT}${a}:`) || !plain(v)) continue;
       const next = `${DRAFT}${b}:${k.slice(DRAFT.length + a.length + 1)}`;

@@ -116,7 +116,7 @@
   window.XP.opportunityHost = {
     place: 'x',
     getHandle: () => handle,
-    login: () => detectHandle(),
+    login: () => (loginSwitched() ? '' : detectHandle()), // 别的标签页换过账号：这个旧页面上显示的不算
     getAcct: () => acct,
     getUi: () => ui,
     render: () => renderCopilotUi(),

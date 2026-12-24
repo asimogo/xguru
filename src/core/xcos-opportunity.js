@@ -51,13 +51,13 @@
   const time = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
   const byId = (a, b) => (a.length - b.length) || (a < b ? -1 : a > b ? 1 : 0); // 数字字符串按大小
 
-  /** 选题工作台的几个开关：缺失、损坏时按关闭处理；后面几个依赖第一个。brief 是开了每日简报的那个账号，没开时为空 */
+  /** 选题工作台的几个开关：缺失、损坏时按关闭处理；后面几个依赖第一个。briefFor 是开了每日简报的几个账号，没开时为空 */
   function flags(config) {
     const c = plain(config) ? config : {};
     const o = plain(c.opportunity) ? c.opportunity : {};
     const on = c.enabled !== false && plain(config) && o.enabled === true;
     const ai = on && o.ai === true;
-    return { on, fx: on && o.fx === true, ai, brief: ai && o.brief === true && storageKey(o.briefFor) ? hk(o.briefFor) : '', plan: SF().briefPlan(o) };
+    return { on, fx: on && o.fx === true, ai, briefFor: ai && o.brief === true ? SF().briefAccounts(o) : [], plan: SF().briefPlan(o) };
   }
 
   /* ---------- 选题工作台的地址与收件箱 ---------- */

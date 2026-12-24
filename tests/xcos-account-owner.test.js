@@ -88,6 +88,9 @@ test('改名：旧数据补到新名下，新名下已有的不覆盖', () => {
     'xcos:draft:newname:abc123': { id: 'abc123', handle: 'newname', text: '草稿' },
   });
   assert.deepEqual(remove, ['xcos:draft:oldname:abc123'], '只有草稿是搬过去的，其余旧数据都留着');
+  const cfg = (briefFor) => A.renamePatch({ 'xcos:config': { enabled: true, ai: { model: 'm' }, opportunity: { brief: true, briefFor } } }, 'oldname', 'NewName').set['xcos:config'];
+  assert.deepEqual(cfg(['other', 'oldname']), { enabled: true, ai: { model: 'm' }, opportunity: { brief: true, briefFor: ['other', 'newname'] } }, '每日简报接着为新名字备，别的设置不动');
+  assert.deepEqual([cfg('OldName').opportunity.briefFor, cfg(['newname', 'oldname']).opportunity.briefFor, cfg(['other']), cfg(undefined)], [['newname'], ['newname'], undefined, undefined]);
 });
 
 test('改名：存储适配只在数字 ID 对得上时写入', async () => {

@@ -585,12 +585,12 @@
   /* ---------- 今日简报 ---------- */
 
   /** 没备好的原因，或现在的进度 */
-  function briefStatus(b, x) {
+  function briefStatus(b, x, who) {
     const { L } = x;
     const { run, usage, plan } = b;
     if (b.busy) return L('正在后台准备，好一条出现一条。', 'Preparing in the background. Items appear one by one.');
     const text = {
-      stale_hot: L('热点有一阵没更新了。在 X 上打开「热点」刷新一下，就会接着准备。', 'The hot list is out of date. Refresh it on X and preparation continues.'),
+      stale_hot: L(`@${who} 的热点有一阵没更新了。用这个账号在 X 上打开「热点」刷新一下，就会接着准备。`, `The hot list of @${who} is out of date. Refresh it on X with this account and preparation continues.`),
       no_topic: L('热点里暂时没有值得写的新选题，稍后会自动再看。', 'Nothing worth writing in the hot list right now. It will check again later.'),
       manual_mode: L('现在是手动转交模式，后台不能自动调用 AI。到设置的「AI 模型」里换成 API 或 ChatGPT 账号。', 'AI is in manual mode, so nothing can run in the background. Switch to an API or ChatGPT account in settings.'),
       budget_exhausted: L('「AI 模型」里的每日预算用完了（几个账号共用），明天再备。', 'The daily AI budget, shared by all accounts, is used up. It continues tomorrow.'),
@@ -601,7 +601,7 @@
     }[run.code];
     if (run.status === 'failed') return `${L('AI 这次没有成功', 'The AI call failed')}${run.text ? `${L('：', ': ')}${x.T(run.text)}` : ''}${usage.ai < plan.ai ? L(' 半小时后会自动再试。', ' It retries in half an hour.') : ''}`;
     if (text || run.status || usage.held) return text || '';
-    return b.slots ? L('到时间了。X 页面开着时，5 分钟内会开始准备。', 'It is time. Preparation starts within 5 minutes while an X page is open.') : L(`今天的还没开始。${plan.times[0]} 以后，X 页面开着时会自动准备。`, `Not started yet. It runs after ${plan.times[0]} while an X page is open.`);
+    return b.slots ? L(`到时间了。X 上登录着 @${who} 时，5 分钟内会开始准备。`, `It is time. Preparation starts within 5 minutes while X is open and signed in as @${who}.`) : L(`今天的还没开始。${plan.times[0]} 以后，X 上登录着 @${who} 时会自动准备。`, `Not started yet. It runs after ${plan.times[0]} while X is open and signed in as @${who}.`);
   }
 
   const STAGES = { cold_start: ['冷启动', 'Cold start'], precise_growth: ['精准增长', 'Focused growth'], brand_building: ['专业品牌建设', 'Brand building'], commercial: ['商业转化', 'Commercial'], steady: ['稳定运营', 'Steady'] };
@@ -655,14 +655,15 @@
     const { L, esc } = x;
     const b = v.brief;
     const { left, plan, stats: s } = b;
-    const status = briefStatus(b, x);
+    const who = esc(v.o.handle);
+    const status = briefStatus(b, x, v.o.handle);
     const done = b.items.filter((it) => it.status !== 'new');
     const rare = s.days >= 10 && s.used < s.days;
     const settings = ['manual_mode', 'ai_not_ready', 'budget_exhausted'].includes(b.run.code) && !b.busy ? x.btn('opp-settings', L('打开设置', 'Open settings'), {}) : '';
     const nameOf = (it) => `${it.day === b.day ? '' : it.day === b.yesterday ? L('昨天 ', 'Yesterday ') : `${it.day.slice(5)} `}${it.batch || L('其他', 'Other')}`;
     const groups = [...new Set(left.map(nameOf))].map((name) => [name, left.filter((it) => nameOf(it) === name)]);
     const then = b.usage.held ? L('今天清除过，不再自动备，明天继续。', 'Cleared today, so it resumes tomorrow.') : b.busy ? '' : b.all ? L('今天的几批都备过了。', 'All of today’s batches are done.') : b.next ? L(`下一批在 ${b.next} 以后。`, `The next batch comes after ${b.next}.`) : '';
-    const when = L(`每天 ${plan.items} 条，在 ${plan.times.join('、')} 以后、X 页面开着时自动备好。${then}`, `${plan.items} a day, prepared after ${plan.times.join(', ')} while an X page is open. ${then}`);
+    const when = L(`每天 ${plan.items} 条，在 ${plan.times.join('、')} 以后、X 上登录着 @${who} 时自动备好。${then}`, `${plan.items} a day, prepared after ${plan.times.join(', ')} while X is open and signed in as @${who}. ${then}`);
     return `<div class="wb-head br-head"><h1>${L('今日简报', 'Today’s brief')}</h1>
         ${b.busy || !b.canRun ? '' : x.btn('opp-brief-run', b.items.some((it) => it.day === b.day) ? L(`再找 ${b.ask} 条`, `Find ${b.ask} more`) : L('现在备', 'Prepare now'), {}, { cls: 'mini-act', title: L('用今天剩下的次数准备', 'Uses what is left of today’s calls') })}</div>
       <p class="opp-meta">${when.trim()} ${x.btn('opp-settings', L('改条数和时间', 'Change count and times'), {}, { cls: 'rp-link' })}</p>
@@ -697,7 +698,7 @@
   function topBar(v, x) {
     const { L, esc } = x;
     const { o } = v;
-    const tabs = [['brief', `${L('今日简报', 'Today’s brief')}${v.briefs ? `<em>${v.briefs}</em>` : ''}`], ['ideas', L('选题', 'Topics')], ['sequel', L('续写', 'Follow-ups')], ['rules', L('改稿规则', 'Rules')]].filter(([id]) => id !== 'brief' || v.flags.brief === o.handle);
+    const tabs = [['brief', `${L('今日简报', 'Today’s brief')}${v.briefs ? `<em>${v.briefs}</em>` : ''}`], ['ideas', L('选题', 'Topics')], ['sequel', L('续写', 'Follow-ups')], ['rules', L('改稿规则', 'Rules')]].filter(([id]) => id !== 'brief' || v.flags.briefFor.includes(o.handle));
     const accounts = v.accounts || [];
     const who = accounts.length > 1 ? x.select({ doing: 'wb-account', value: o.handle, label: L('账号', 'Account'), options: accounts.map((a) => [a, `@${a}`]) }) : `<span class="wb-who">@${esc(o.handle)}</span>`;
     return `<div class="wb-brand">${L('选题工作台', 'Topic workbench')}</div>

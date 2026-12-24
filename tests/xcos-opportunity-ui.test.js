@@ -122,7 +122,7 @@ function tabOf(m, c, sender, host, draw) {
   const ctl = UI.createController(Object.assign({
     config: m.config, now: () => (c.clock ? c.clock() : NOW), newId: () => `${c.tab || 't'}${sender.tab.id}-${(st.n += 1)}`, rand: () => 0.42,
     loadState: async (handle) => ({ events: clone(m.data[O.storageKey(handle)]), rules: clone(m.data[O.rulesKey(handle)]), brief: clone(m.data[BR.storageKey(handle)]), briefUsage: clone(m.data[BR.USAGE_KEY]) }),
-    sendBrief: (x) => m.send(x, sender), login: () => (c.login === undefined ? st.handle : c.login),
+    sendBrief: (x) => m.send(x, sender), login: () => (typeof c.login === 'function' ? c.login() : c.login === undefined ? st.handle : c.login),
     sendOp: (handle, store, op) => m.send({ type: 'xcos:opp-op', handle, store, op }, sender),
     sendFx: (x) => m.send(Object.assign({ type: 'xcos:fx-read' }, x), sender), abortFx: (x) => { m.send(Object.assign({ type: 'xcos:fx-abort' }, x), sender); },
     openWorkbench: (to) => m.send({ type: 'xcos:opp-open', to }, sender),
@@ -1135,7 +1135,7 @@ function briefMachine(o) {
   const c = o || {};
   const ai = [];
   const m = machine(Object.assign({}, c, {
-    flags: Object.assign({ fx: true, ai: true, brief: true, briefFor: ME }, c.flags),
+    flags: Object.assign({ fx: true, ai: true, brief: true, briefFor: [ME] }, c.flags),
     aiFetch: async (url, init) => { const body = JSON.parse(init.body); ai.push({ url, body }); if (c.hold) await c.hold; return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ choices: [{ message: { content: JSON.stringify(withHow(briefReply(body.messages[1].content), c.how)) }, finish_reason: 'stop' }], model: 'm' }), text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify(withHow(briefReply(body.messages[1].content), c.how)) }, finish_reason: 'stop' }], model: 'm' }) }; },
     data: Object.assign({ settings: { lang: 'zh', timezone: c.timezone || 'Asia/Dubai' }, 'xcos:aiKey': 'sk-test', [`acct:${ME}`]: { handle: ME, posts: [OWN_POST, OWN_REPLY], radar: { updatedAt: NOW - 60000, items: c.items || STORY.concat(EXTRA) } } }, c.data), // 迪拜这时是早上 8 点：只到第一批
   }));
@@ -1355,7 +1355,7 @@ test('简报：换一个账号，次数从它自己的算起；画面写的是�
   const { m, p } = await briefPage({ data: { [BR.USAGE_KEY]: { day, ai: 20, fx: 5, asked: 0, held: false }, [BRIEF_KEY]: { v: 1, handle: ME, day, items: [], run, seen: [], log: [] } } });
   assert.match(p.html(), /今天用了 AI 0\/20 次，自动查了 5\/5 条帖子的评论（几个账号合计）/);
   assert.ok(!/用完了/.test(p.html()));
-  assert.match(p.html(), /到时间了。X 页面开着时，5 分钟内会开始准备/);
+  assert.match(p.html(), new RegExp(`到时间了。X 上登录着 @${ME} 时，5 分钟内会开始准备`));
   assert.equal(p.find('opp-brief-run').text, '现在备');
   await p.cp.briefTick();
   assert.deepEqual([m.brief().items.length, m.ai.length, m.fxCalls.length], [3, 3, 0]);
@@ -1365,6 +1365,47 @@ test('简报：换一个账号，次数从它自己的算起；画面写的是�
   await full.ready();
   assert.match(full.html(), /AI 20\/20 次/);
   assert.ok(!/data-act="opp-brief-run"/.test(full.html()), '自己的用完了照样停');
+});
+
+test('简报：几个账号都开着，登录哪个就为哪个备；没刷新的旧页面不再替旧账号备；没开的账号画面上没有', async () => {
+  const OTHER = 'my_second';
+  const m = briefMachine({ flags: { briefFor: [ME, OTHER] }, data: { [`acct:${OTHER}`]: { handle: OTHER, posts: [], radar: { updatedAt: NOW - 60000, items: STORY.concat(EXTRA) } } } });
+  const open = async (handle, o) => { const p = page(m, Object.assign({ handle, radar: STORY.concat(EXTRA) }, o)); await p.ready(); return p; };
+  const made = (handle) => BR.normalizeState(m.data[BR.storageKey(handle)], handle).items.length;
+  let now = ME;
+  const a = await open(ME, { login: () => now });
+  assert.equal(await a.cp.briefTick(), true);
+  assert.deepEqual([made(ME), made(OTHER)], [3, 0]);
+  now = ''; // 别的标签页换了账号：main.js 认出登录变过，这个旧页面不再算登录着
+  delete m.data[BR.storageKey(ME)];
+  assert.equal(await a.cp.briefTick(), false);
+  assert.equal(m.ai.length, 3);
+  const b = await open(OTHER);
+  assert.equal(await b.cp.briefTick(), true);
+  assert.deepEqual([made(ME), made(OTHER), m.data[BR.USAGE_KEY].by[ME].ai, m.data[BR.USAGE_KEY].by[OTHER].ai], [0, 3, 3, 3]);
+  assert.match(b.html(), new RegExp(`X 上登录着 @${OTHER} 时自动备好`));
+  assert.match(b.html('cp'), /简报 3 条/);
+  assert.ok(!new RegExp(`${ME}|${OTHER}`).test(JSON.stringify(m.ai.map((x) => x.body)) + m.fxCalls.map((x) => x.url).join()), '请求里两个账号的名字都没有');
+  const c = await open('third_one');
+  assert.equal(await c.cp.briefTick(), false);
+  assert.ok(!/简报/.test(c.html() + c.html('cp')));
+  assert.equal(m.ai.length, 6);
+  assert.match(read('src/content/main.js'), /login: \(\) => \(loginSwitched\(\) \? '' : detectHandle\(\)\)/);
+});
+
+test('简报：备到一半，登录换成别的账号：手上这一条做完就停，不接着备', async () => {
+  let go;
+  let now = ME;
+  const { m, p } = await briefPage({ hold: new Promise((r) => { go = r; }) }, { login: () => now });
+  const run = p.cp.briefTick();
+  while (!m.ai.length) await tick();
+  now = ''; // 别的标签页换了登录
+  go();
+  await run;
+  assert.deepEqual([m.ai.length, m.brief().items.length, m.brief().run.status], [1, 1, 'running']);
+  now = ME;
+  await p.cp.briefTick();
+  assert.deepEqual([m.ai.length, m.brief().items.length], [3, 3], '换回来接着备剩下的');
 });
 
 test('简报：浏览器重开、热点也换过之后还能写；原文由 X 页面打开的原帖补上', async () => {
@@ -1393,7 +1434,7 @@ test('简报边界：X 页面不能手动准备或改状态；登录的是别的
   assert.equal(m.ai.length, 0);
   const other = await briefPage({}, { login: 'my_second' });
   assert.equal(await other.p.cp.briefTick(), false);
-  for (const flags of [{ brief: false }, { ai: false }, { enabled: false }, { briefFor: '' }]) {
+  for (const flags of [{ brief: false }, { ai: false }, { enabled: false }, { briefFor: [] }, { briefFor: ['someone'] }]) {
     const off = await briefPage({ flags });
     assert.equal(await off.p.cp.briefTick(), false);
     assert.equal((await off.m.send({ type: 'xcos:brief-tick', handle: ME }, X_SENDER)).ok, false);

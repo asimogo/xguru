@@ -1,5 +1,5 @@
 /*
- * 每日选题简报（docs/ARCHITECTURE.md §7.26）：每天到用户定好的几个时间点，替一个账号各备一批选题。条数与时间点由 safety.briefPlan 给出，默认 4 批共 12 条。
+ * 每日选题简报（docs/ARCHITECTURE.md §7.26）：每天到用户定好的几个时间点，替 X 上登录的账号备一批选题；几个账号各自开启，选题与次数分开存。条数与时间点由 safety.briefPlan 给出，默认 4 批共 12 条。
  * 前半是纯函数（挑候选、提示词、校验回复、存储结构），后半 createRunner 是后台的运行器，存储、网络与模型都由 env 传入。
  *
  * 不变量：
@@ -325,7 +325,7 @@
     const check = async (j) => {
       if (j.dead) throw stopped();
       const f = await j.env.flags();
-      if (j.dead || f.brief !== j.handle) throw stopped();
+      if (j.dead || !f.briefFor.includes(j.handle)) throw stopped();
       return f;
     };
 

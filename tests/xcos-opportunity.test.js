@@ -441,9 +441,14 @@ test('收件箱满了：简报顺带放进来的先丢，用户自己收的留�
 });
 
 test('开关：缺失、损坏一律关闭；两个子开关依赖总开关；设置里只留合格的账号名', () => {
-  assert.deepEqual(O.flags(undefined), { on: false, fx: false, ai: false, brief: '', plan: Safety.briefPlan(null) });
-  assert.deepEqual(O.flags({ enabled: true, opportunity: { enabled: false, fx: true, ai: true } }), { on: false, fx: false, ai: false, brief: '', plan: Safety.briefPlan(null) });
-  assert.deepEqual(Safety.normalizeConfig(null).opportunity, { enabled: false, fx: false, ai: false, brief: false, briefFor: '', briefItems: 12, briefTimes: ['05:00', '11:00', '16:00', '20:00'], briefFx: 5, own: [] });
+  assert.deepEqual(O.flags(undefined), { on: false, fx: false, ai: false, briefFor: [], plan: Safety.briefPlan(null) });
+  assert.deepEqual(O.flags({ enabled: true, opportunity: { enabled: false, fx: true, ai: true } }), { on: false, fx: false, ai: false, briefFor: [], plan: Safety.briefPlan(null) });
+  assert.deepEqual(Safety.normalizeConfig(null).opportunity, { enabled: false, fx: false, ai: false, brief: false, briefFor: [], briefItems: 12, briefTimes: ['05:00', '11:00', '16:00', '20:00'], briefFx: 5, own: [] });
+  const of = (briefFor, x) => { const raw = { enabled: true, opportunity: Object.assign({ enabled: true, ai: true, brief: true, briefFor }, x) }; return [Safety.normalizeConfig(raw).opportunity.briefFor, O.flags(raw).briefFor]; };
+  assert.deepEqual(of('@Old_One'), [['old_one'], ['old_one']], '以前只存一个名字，照样认');
+  assert.deepEqual(of(['A_1', '@a_1', 'bad name', null, 'b_2']), [['a_1', 'b_2'], ['a_1', 'b_2']]);
+  assert.deepEqual([of(undefined), of({ a: 1 }), of(7)], [[[], []], [[], []], [['7'], ['7']]]);
+  for (const x of [{ brief: false }, { ai: false }, { enabled: false }]) assert.deepEqual(of(['a_1'], x), [['a_1'], []], '简报、AI 分析、总开关关了一个就不备，名单留着');
   const mine = { briefItems: 9, briefTimes: ['21:30', '07:45'], briefFx: 'all' };
   assert.deepEqual([Safety.normalizeConfig({ opportunity: mine }).opportunity.briefTimes, O.flags({ enabled: true, opportunity: Object.assign({ enabled: true }, mine) }).plan], [['07:45', '21:30'], Safety.briefPlan(mine)], '用户定的条数与时间存得住');
   assert.deepEqual([Safety.normalizeConfig({ opportunity: { briefFx: 12 } }).opportunity.briefFx, Safety.normalizeConfig({ opportunity: { briefFx: 99 } }).opportunity.briefFx], ['all', 5]);

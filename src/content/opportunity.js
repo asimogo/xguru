@@ -1064,7 +1064,10 @@
 
     /* ---------- 每日选题简报（docs/ARCHITECTURE.md §7.26）：内容由后台备好，这里只看、选、补一句、交给 X ---------- */
 
-    const briefOn = () => Boolean(handleKey()) && flags().brief === handleKey();
+    const briefFor = (key) => Boolean(key) && flags().briefFor.includes(key);
+    const briefOn = () => briefFor(handleKey());
+    /** 浏览器现在登录的就是它。别的标签页换过账号后，没刷新的旧页面不再替旧账号备 */
+    const loggedIn = (key) => Boolean(h.login) && OP().hk(h.login()) === key;
     const briefItem = (o, ids) => (o.brief && o.brief.items.find((x) => ids.includes(x.id))) || null;
     /** 现在是哪天、几点几分：与后台准备简报用的是同一个钟 */
     const clock = () => { const iso = new Date(now()).toISOString(); return h.clock ? h.clock(now()) : { day: iso.slice(0, 10), hm: iso.slice(11, 16) }; };
@@ -1073,18 +1076,19 @@
 
     /** 让后台一步一步往前走：每步最多备一条，关掉页面、换账号、关开关就不再叫 */
     async function briefSteps(type, key) {
+      const go = () => handleKey() === key && briefFor(key) && (wb || loggedIn(key));
       let r = null;
       for (let i = 0; i < BRIEF_STEPS; i += 1) {
         r = h.sendBrief ? await h.sendBrief(Object.assign({ type, handle: key }, i ? { again: true } : {})) : null;
-        if (!r || !r.more || handleKey() !== key || flags().brief !== key) break;
+        if (!r || !r.more || !go()) break;
       }
       return r;
     }
 
-    /** X 页面隔几分钟来一次。登录的不是这个账号就不叫；到没到时间、还有没有次数由后台判断 */
+    /** X 页面隔几分钟来一次，登录哪个账号就为哪个备；它没开简报就不叫。到没到时间、还有没有次数由后台判断 */
     async function briefTick() {
       const key = handleKey();
-      if (wb || !key || flags().brief !== key || !h.login || OP().hk(h.login()) !== key) return false;
+      if (wb || !briefFor(key) || !loggedIn(key)) return false;
       await briefSteps('xcos:brief-tick', key);
       return true;
     }

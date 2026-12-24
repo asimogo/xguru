@@ -51,7 +51,7 @@ function setup(o) {
   const c = o || {};
   const data = Object.assign({}, c.data);
   const log = { ai: [], fx: [], kept: [], aborted: [], writes: 0 };
-  const st = { now: NOW, hour: c.hour || 8, flags: { on: true, fx: c.fx !== false, ai: true, brief: ME, plan: Safety.briefPlan(c.plan) }, off: { code: '', text: '' }, acct: Object.assign({ handle: ME, posts: [], radar: { updatedAt: NOW - 60000, items: HOT } }, c.acct), data: c.decisions || null, strategy: null, saved: null, pages: c.pages || [], own: { handles: [ME, 'my_second'], ids: [], postIds: [ID(2001)] } };
+  const st = { now: NOW, hour: c.hour || 8, flags: { on: true, fx: c.fx !== false, ai: true, briefFor: [ME], plan: Safety.briefPlan(c.plan) }, off: { code: '', text: '' }, acct: Object.assign({ handle: ME, posts: [], radar: { updatedAt: NOW - 60000, items: HOT } }, c.acct), data: c.decisions || null, strategy: null, saved: null, pages: c.pages || [], own: { handles: [ME, 'my_second'], ids: [], postIds: [ID(2001)] } };
   const env = {
     now: () => st.now,
     clock: async (ms) => { const d = new Date(ms + 4 * H).toISOString(); return { day: d.slice(0, 10), hm: st.hour === null ? d.slice(11, 16) : `${String(st.hour).padStart(2, '0')}:00`, lang: 'zh' }; }, // 东四区：NOW 是早上 8 点；hour 设成 null 就照 now 走
@@ -74,11 +74,11 @@ function setup(o) {
   };
   const usage = (h) => { const r = data[B.USAGE_KEY]; return clone(Object.assign({ fxSum: r.fx }, r.by[h || ME])); }; // 存储里这个账号的次数
   let runner = B.createRunner();
-  const step = (manual, again) => runner.step({ handle: ME, manual, again }, env);
-  const all = async (manual) => { let r; let n = 0; do { r = await step(manual, n > 0); n += 1; } while (r.more && n < 40); return r; };
+  const step = (manual, again, handle) => runner.step({ handle: handle || ME, manual, again }, env);
+  const all = async (manual, handle) => { let r; let n = 0; do { r = await step(manual, n > 0, handle); n += 1; } while (r.more && n < 40); return r; };
   /** 到了这个钟点，热点也换了一轮 */
   const at = (hour, items) => { st.now = NOW + (hour - 8) * H; st.hour = hour; st.acct.radar = { updatedAt: st.now - 60000, items: items || more(6, SLOT_AT.indexOf(hour) * 6, st.now) }; };
-  return { data, log, st, env, step, all, at, state: () => B.normalizeState(data[KEY], ME), usage, restart: () => { runner = B.createRunner(); }, stop: (h) => runner.stop(h), hold: (list) => runner.hold(env, list || [ME]) };
+  return { data, log, st, env, step, all, at, state: (h) => B.normalizeState(data[h ? B.storageKey(h) : KEY], h || ME), usage, restart: () => { runner = B.createRunner(); }, stop: (h) => runner.stop(h), hold: (list) => runner.hold(env, list || [ME]) };
 }
 
 test('一批三条：一步最多一条，备好就停；下一批之前不再动，第二天重新来，昨天的只留下条数', async () => {
@@ -292,7 +292,7 @@ test('中途关开关、换账号、清除数据：在途的取消，迟到的�
     const t = setup({ reply: (req) => new Promise((r) => { go = () => r(good()(req)); }) });
     const p = t.step();
     await new Promise((r) => setTimeout(r, 20));
-    if (how === 'off') t.st.flags.brief = '';
+    if (how === 'off') t.st.flags.briefFor = ['someone_else'];
     if (how === 'stop') { assert.equal(t.stop('someone_else'), false); assert.equal(t.stop(ME), true); assert.equal(t.log.aborted.length, 1); }
     if (how === 'clear') delete t.data[KEY];
     go();
@@ -309,12 +309,12 @@ test('中途关开关、换账号、清除数据：在途的取消，迟到的�
   }
 });
 
-test('只为选定的账号准备；同时来两次只走一次', async () => {
+test('只为开了简报的账号准备；同时来两次只走一次', async () => {
   const t = setup();
-  t.st.flags.brief = 'my_second';
+  t.st.flags.briefFor = ['my_second'];
   assert.equal((await t.step()).code, 'stopped');
   assert.deepEqual([t.log.ai.length, t.log.fx.length, Object.keys(t.data).length], [0, 0, 0]);
-  t.st.flags.brief = ME;
+  t.st.flags.briefFor = [ME];
   const [a, b] = await Promise.all([t.step(), t.step()]);
   assert.deepEqual([a.code, b.code], ['added', 'busy']);
 });
@@ -529,6 +529,24 @@ test('次数按账号分开：别的账号用完了不影响这个账号，也�
   assert.ok(t.usage().ai <= 20, '自己的上限照旧');
   await t.hold([OTHER]);
   assert.deepEqual([t.usage(OTHER).held, t.usage(OTHER).ai, t.usage().held], [true, 20, false]);
+});
+
+test('几个账号都开着：登录哪个就为哪个备，各有各的一批和次数；换过去补上它错过的，换回来不重做', async () => {
+  const t = setup();
+  t.st.flags.briefFor = [ME, OTHER];
+  await t.all();
+  assert.deepEqual([t.state().items.length, t.data[B.storageKey(OTHER)]], [3, undefined], '没登录的那个先不动');
+  t.at(11, more(12, 0, NOW + 3 * H));
+  await t.all(false, OTHER);
+  assert.deepEqual([t.state(OTHER).items.length, t.usage(OTHER).ai, t.state(OTHER).run.slot], [6, 6, 2], '早上那批一起补上');
+  assert.deepEqual([t.state().items.length, t.usage().ai], [3, 3]);
+  await t.all();
+  assert.deepEqual([t.state().items.length, t.usage().ai, t.usage(OTHER).ai], [6, 6, 6]);
+  const n = t.log.ai.length;
+  assert.deepEqual([(await t.step()).code, (await t.step(false, false, OTHER)).code, t.log.ai.length], ['not_due', 'not_due', n]);
+  t.st.flags.briefFor = [ME];
+  assert.equal((await t.step(true, false, OTHER)).code, 'stopped', '关掉的那个，手动也不备');
+  assert.equal(t.state(OTHER).items.length, 6, '已经备好的留着');
 });
 
 test('自动查评论：固定 5 条是几个账号合计；「每条选题都查」时各算各的', async () => {

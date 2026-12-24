@@ -1385,7 +1385,7 @@
       },
       flags: async () => {
         const f = Opp.flags(await readSafetyConfig(area));
-        return Object.assign(f, { fx: Boolean(f.fx && f.brief && Fx && (await fxGranted(d))) });
+        return Object.assign(f, { fx: Boolean(f.fx && f.briefFor.length && Fx && (await fxGranted(d))) });
       },
       identity: async (handle) => (await ownIdentity(area, handle)).own,
       context: async (handle) => {
@@ -1446,14 +1446,18 @@
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local') return;
         const cfg = changes['xcos:config'];
-        const fxOf = (v) => JSON.stringify((v && v.enabled !== false && v.opportunity) || null, (k, x) => (['briefItems', 'briefTimes', 'briefFx'].includes(k) ? undefined : x)); // 改简报的条数与时间，不打断正在查的
+        const fxOf = (v) => JSON.stringify((v && v.enabled !== false && v.opportunity) || null, (k, x) => (['briefFor', 'briefItems', 'briefTimes', 'briefFx'].includes(k) ? undefined : x)); // 改简报的账号、条数与时间，不打断正在查的
         const gone = Object.entries(changes).filter(([k, v]) => (k.startsWith('acct:') || k.startsWith(Opp.KEY_PREFIX) || (Brief && k.startsWith(Brief.KEY_PREFIX))) && v.newValue === undefined).map(([k]) => k);
         for (const k of gone) dropInbox(k.split(':').pop()).catch(() => {}); // 清除账号或研究时，内存里收着的一起丢掉
         if (cfg && !Opp.flags(cfg.newValue).on) dropInbox().catch(() => {});
         if (gone.length || (cfg && fxOf(cfg.oldValue) !== fxOf(cfg.newValue))) dropFx();
         if (!briefRunner) return;
         for (const k of gone) briefRunner.stop(k.split(':').pop());
-        if (cfg && Opp.flags(cfg.oldValue).brief !== Opp.flags(cfg.newValue).brief) briefRunner.stop();
+        const left = cfg ? Opp.flags(cfg.newValue).briefFor : [];
+        for (const h of cfg ? Opp.flags(cfg.oldValue).briefFor.filter((x) => !left.includes(x)) : []) { // 关掉了简报的账号：只停它的
+          briefRunner.stop(h);
+          cancelFx((e) => e.id.startsWith('brief-fx-') && e.scope.split('|')[0] === h);
+        }
         const cleared = gone.filter((k) => k.startsWith(Brief.KEY_PREFIX)).map((k) => k.split(':').pop());
         if (cleared.length) briefRunner.hold(briefEnv({}), cleared).catch(() => {}); // 清除后当天不自动补
       });
