@@ -226,6 +226,8 @@ test('T07 没有增量就返回空列表；翻译、无依据的亲测、没写�
   assert.equal(O.checkIncrement({ type: 'data', added: '一期投资额 2 亿元，占地 30 公顷，明年开园', sources, evidence: 1 }).repeated, true);
   assert.equal(O.checkIncrement({ type: 'tested', added: '我量过从北门到宿舍要走多久', sources }).ok, false);
   assert.equal(O.checkIncrement({ type: 'judgment', added: '我觉得这个园区不适合夜班', sources }).ok, false);
+  assert.equal(O.checkIncrement({ type: '', added: '我上周去看过，门口还没有招工的牌子', sources }).ok, false);
+  assert.equal(O.checkIncrement({ type: '', anyType: true, added: '我上周去看过，门口还没有招工的牌子', sources }).ok, true, '从每日简报来的不再要求选种类');
   assert.equal(O.checkIncrement({ type: 'tested', added: '实际走一遍要 25 分钟', own: '12 月 20 日晚 22:10 从北门步行到宿舍，25 分钟', sources }).ok, true);
   const { ev } = caseEvent();
   const { angles } = O.suggestAngles(ev, { gaps: O.analyzeComments({ comments: O.commentsFrom([say(1, 'u1', '夜班下班后还有班车吗？')]) }).groups });
@@ -430,9 +432,9 @@ test('T17 本地标记不进云同步、备份、账号包；清除可以分开�
 });
 
 test('开关：缺失、损坏一律关闭；两个子开关依赖总开关；设置里只留合格的账号名', () => {
-  assert.deepEqual(O.flags(undefined), { on: false, fx: false, ai: false });
-  assert.deepEqual(O.flags({ enabled: true, opportunity: { enabled: false, fx: true, ai: true } }), { on: false, fx: false, ai: false });
-  assert.deepEqual(Safety.normalizeConfig(null).opportunity, { enabled: false, fx: false, ai: false, own: [] });
+  assert.deepEqual(O.flags(undefined), { on: false, fx: false, ai: false, brief: '' });
+  assert.deepEqual(O.flags({ enabled: true, opportunity: { enabled: false, fx: true, ai: true } }), { on: false, fx: false, ai: false, brief: '' });
+  assert.deepEqual(Safety.normalizeConfig(null).opportunity, { enabled: false, fx: false, ai: false, brief: false, briefFor: '', own: [] });
   assert.deepEqual(Safety.normalizeConfig({ opportunity: { enabled: true, own: ['@Good_One', 'bad name', null] } }).opportunity.own.length, 1);
 });
 
@@ -458,4 +460,30 @@ test('T05 反馈清单：说漏了什么算缺资料，不当成纠错；夸奖�
   const list = O.checklistOf(O.commentsFrom([say(1, 'u1', '第 30 个用户那步漏了退款率吧'), say(2, 'u2', '太强了，学习了'), say(3, 'u3', '这里写错了，应该是 21:30')]));
   assert.deepEqual(list.map((x) => x.value).sort(), ['data', 'fix']);
   assert.ok(!list.some((x) => /太强/.test(x.text)));
+});
+
+test('在自己的帖子里找：搜索不分简繁、大小写与空格，几个词都要有；像是在写这件事的排前面，不相干的回复不列', () => {
+  const T0 = Date.UTC(2026, 11, 20);
+  const own = (n, text, h, x) => Object.assign({ id: String(9000 + n), text, createdAt: T0 + h * 3600000, kind: 'post' }, x);
+  const posts = [
+    own(1, '我去看了安和工業園的二期工地，投資額和公告對不上', 5),
+    own(2, '@someone_x 這個點子很好呢！', 9, { kind: 'reply' }),
+    own(3, '@Park_A 二期那部分你看過公告嗎', 8, { kind: 'reply' }),
+    own(4, '周末吃了一碗鴨肉粉', 7),
+    own(5, '安和工业园以前写过一次', -50),
+    own(6, 'My notes on Whale API pricing', 6),
+    own(7, '', 6, { kind: 'article', title: '工业园选址清单' }),
+  ];
+  const ids = (list) => list.map((p) => p.id);
+  assert.deepEqual(ids(O.searchOwn(posts, '工业园')), ['9007', '9001', '9005']);
+  assert.deepEqual(ids(O.searchOwn(posts, ' 工業園  公告 ')), ['9001']);
+  assert.deepEqual(ids(O.searchOwn(posts, 'whale api')), ['9006']);
+  assert.deepEqual(ids(O.searchOwn(posts, '@someone_x')), ['9002'], '回复搜得到');
+  assert.deepEqual(O.searchOwn(posts, '  '), []);
+  const r = O.relatedOwn(posts, { texts: ['安和工业园二期投资额调整为 3 亿元，公告已发布'], authors: ['park_a'], since: T0 });
+  assert.deepEqual(r.related.map((x) => [x.post.id, x.target]), [['9001', ''], ['9003', 'park_a']]);
+  assert.deepEqual(ids(r.recent), ['9004', '9007', '9006'], '其余只列帖子，按时间');
+  const daily = Array.from({ length: 30 }, (_, i) => own(100 + i, `越南工业园每日观察第 ${i} 篇`, i));
+  assert.equal(O.relatedOwn(daily, { texts: ['越南工业园每日观察有新消息'], authors: [], since: T0 }).related.length, 0, '天天写的词不算线索');
+  assert.deepEqual(O.relatedOwn(null, {}), { related: [], recent: [] });
 });

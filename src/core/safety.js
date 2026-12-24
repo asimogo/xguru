@@ -151,11 +151,15 @@
     };
   }
 
-  /** 选题工作台（docs/ARCHITECTURE.md §7.25）：三个开关分开，默认全关；own 为自己的其他账号，只用来在本机挡住对外查询 */
+  /**
+   * 选题工作台（docs/ARCHITECTURE.md §7.25、§7.26）：几个开关分开，默认全关；own 为自己的其他账号，只用来在本机挡住对外查询。
+   * brief 每日简报，briefFor 为哪个账号准备：只有一个，每天的次数上限才说得清。
+   */
   function normalizeOpportunity(raw) {
     const r = raw && typeof raw === 'object' ? raw : {};
-    const own = (Array.isArray(r.own) ? r.own : []).map((x) => String(x || '').trim().replace(/^@+/, '').toLowerCase()).filter((x) => /^[a-z0-9_]{1,15}$/.test(x));
-    return { enabled: r.enabled === true, fx: r.fx === true, ai: r.ai === true, own: [...new Set(own)].slice(0, 30) };
+    const names = (list) => list.map((x) => String(x || '').trim().replace(/^@+/, '').toLowerCase()).filter((x) => /^[a-z0-9_]{1,15}$/.test(x));
+    const own = names(Array.isArray(r.own) ? r.own : []);
+    return { enabled: r.enabled === true, fx: r.fx === true, ai: r.ai === true, brief: r.brief === true, briefFor: names([r.briefFor])[0] || '', own: [...new Set(own)].slice(0, 30) };
   }
 
   function normalizeConfig(raw) {

@@ -9,6 +9,7 @@
  *
  * 不变量：
  *  - 打开、排序、滚动、切换账号、看缓存都不联网、不调用模型；读取公开评论与 AI 分析各有自己的按钮。
+ *    只有用户单独打开的「每日选题简报」例外（§7.26）：X 页面隔几分钟提醒后台一次，联网与调用模型都在后台，次数有上限。
  *  - 本人的帖子不对外查询；对外请求由后台按操作名重新拼出，这里只给操作名与编号。
  *  - 交给写稿面板的材料放在 cp.research，不进素材、思路与草稿；没有点「采用」的稿不写入草稿存储。
  *  - 行动限制在展示、交接、填入三处各算一次，只会更保守；没核实的数字换语言、换写法后仍带【待核实】。
@@ -20,20 +21,28 @@
   const pick = (name, path) => (isNode ? require(path) : root.XP && root.XP[name]);
   const OP = () => pick('opportunity', '../core/xcos-opportunity.js');
   const FX = () => pick('xcosFx', '../core/xcos-fx.js');
-  const PF = () => pick('prefilter', '../core/prefilter.js');
   const TM = () => pick('textMatch', '../core/text-match.js');
   const G = () => pick('growth', '../core/growth.js');
   const XD = () => pick('xcosDraft', '../core/xcos-draft.js');
+  const BR = () => pick('xcosBrief', '../core/xcos-brief.js');
 
   const DAY_MS = 24 * 3600000;
-  const POOL_VISIBLE = 40;
   const BM_POSTS = 40;
   const EXCERPT_CHARS = 1800; // 长文一次选进来的字数
   const LATE_MS = 25000; // 交给 X 页面后多久没动静就提醒
   const ASK_MAX = 200; // 一次问 X 页面多少条
+  const BRIEF_STEPS = 12; // 一轮最多叫后台走几步
+  const OWN_HITS = 10; // 「我后来发的帖子」：搜到的最多列几条
+  const OWN_RELATED = 3;
+  const OWN_RECENT = 5;
+  const SEQ_ROWS = 30; // 续写页左边最多列几条
+  const BRIEF_FIRST_MS = 30000; // X 页面打开多久后第一次提醒后台看看今天的简报
+  const BRIEF_EVERY_MS = 5 * 60000;
   const COARSE_ID = 'coarse_satire'; // 粗鄙流（xcos-coarse.js 的 STYLE_ID）有自己的提示词，不带研究材料与规则
   const PAGE_ORIGINS = new Set(['radar', 'page', 'benchmark']); // 在 X 页面上读到过，正文本来就会随草稿保存
   const SEEN_ORIGINS = new Set(['radar', 'page', 'benchmark', 'fx']); // 作者来自读到的数据，不是只有链接
+
+  const NO_METRICS = ['views', 'likes', 'replies', 'reposts', 'quotes', 'bookmarks'];
 
   const newId = () => `o${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   const cut = (s, n) => String(s == null ? '' : s).slice(0, n);
@@ -58,7 +67,8 @@
       return {
         handle: key, view: 'ideas', sort: 'default', more: false, history: false, state: null, rules: null, loadError: '',
         picked: new Map(), mine: new Set(), seen: new Map(), seeds: new Map(), added: new Set(), missed: new Set(), rev: 0, bm: '', anchor: '', tab: 'sources', work: new Map(), undo: '', armed: '',
-        note: '', noteKind: '', noteAt: 'page', at: 'page', f: {}, importOpen: false, mergeOpen: false, rule: null, undoRule: null, fx: null, bmPages: {}, memo: null, seq: null, seqs: new Map(), sending: false, waiting: '',
+        note: '', noteKind: '', noteAt: 'page', at: 'page', f: {}, importOpen: false, mergeOpen: false, rule: null, undoRule: null, fx: null, bmPages: {}, memo: null, seq: null, seqs: new Map(), seqQuery: '', sending: false, waiting: '',
+        brief: null, briefUsage: null, briefing: false, briefLost: 0, briefSent: '', say: {}, pick: {},
       };
     }
 
@@ -84,6 +94,9 @@
       o.loadError = r ? OP().stateProblem(raw.events, 'events') || OP().stateProblem(raw.rules, 'rules') : 'unavailable';
       o.state = OP().normalizeState(raw.events, o.handle);
       o.rules = OP().normalizeRules(raw.rules, o.handle);
+      o.brief = BR().normalizeState(raw.brief, o.handle);
+      o.briefUsage = raw.briefUsage || null;
+      if (wb && briefOn()) o.view = 'brief'; // 开了每日简报的账号，打开先看今天的几条
       if (wb) receiveInbox(o, box);
       else o.added = new Set(ids || []);
       o.memo = null;
@@ -97,7 +110,7 @@
     function receiveInbox(o, box) {
       for (const x of (box && Array.isArray(box.items) && box.items) || []) {
         putSource(o, x.source);
-        o.mine.add(x.source.id);
+        if (!x.brief) o.mine.add(x.source.id);
         absorb(o, [{ id: x.source.id, replies: x.replies }]);
         const key = `${x.source.id}|${x.at}`;
         if (x.seed && !o.seeds.has(key)) o.seeds.set(key, { id: x.source.id, seed: x.seed, used: false });
@@ -207,6 +220,13 @@
     const acctOf = (o) => { const a = h.getAcct ? h.getAcct() : null; return a && OP().hk(a.handle) === o.handle ? a : null; };
     const ownPosts = (o) => { const a = acctOf(o); return a && Array.isArray(a.posts) ? a.posts : []; };
     const ownPost = (o, id) => ownPosts(o).find((p) => p && String(p.id) === String(id)) || null;
+    /** 「内容」数据加上打开自己主页时看到的：刚发的只在后者里 */
+    const allOwn = (o) => {
+      const a = acctOf(o);
+      const have = new Set(ownPosts(o).map((p) => p && String(p.id)));
+      return ownPosts(o).concat((a && Array.isArray(a.pagePosts) ? a.pagePosts : []).filter((p) => p && !have.has(String(p.id))));
+    };
+    const anyOwn = (o, id) => allOwn(o).find((p) => p && String(p.id) === String(id)) || null;
     const isOwn = (o, s) => Boolean(s) && (s.author === o.handle || Boolean(ownPost(o, s.id)));
 
     function rowsOf(o, t) {
@@ -222,29 +242,19 @@
 
     const fromSeen = (t, origin, extra) => OP().sourceFrom(Object.assign({}, t, { retrievedAt: t.retrievedAt || t.observedAt || t.seenAt || null }), origin, withSamples(String(t.id || ''), Object.assign({ authorId: String(t.authorUserId || '') }, extra)));
 
-    /**
-     * 参与整理的材料：智能初筛打开时取它的比较范围（最多 120 条），关闭时用原榜看得见的那些；
-     * 再加上手选的、对标页带过来的。只读，不改热点、不投票、不触发刷新。
-     */
+    /** 参与整理的材料：热点里的（见 OP().hotSources），再加上手选的、对标页带过来的 */
     function pool(o, at) {
       const acct = acctOf(o);
-      const blocked = creator('blockedHandles') || [];
-      const handled = creator('handledPosts', o.handle) || null;
-      const out = [];
+      const hot = OP().hotSources(acct, at, { blocked: creator('blockedHandles') || [], handled: creator('handledPosts', o.handle) || null, make: (t, extra) => fromSeen(t, 'radar', extra) });
+      const out = hot.list;
       const add = (s) => { if (s) out.push(s); };
-      const ranked = acct ? PF().candidates(acct, at, { blocked, handled }) : null;
-      if (ranked) ranked.forEach((c) => add(fromSeen(c.tweet, 'radar', { score: c.score, group: c.group })));
-      else if (acct && acct.radar) {
-        const stop = new Set(blocked.concat(((acct.replyGuard && acct.replyGuard.blacklist) || []).map((x) => (x && x.handle) || x)).map((x) => OP().hk(x)));
-        (Array.isArray(acct.radar.items) ? acct.radar.items : []).filter((t) => t && !stop.has(OP().hk(t.authorHandle)) && at - (t.createdAt || 0) <= DAY_MS).slice(0, POOL_VISIBLE).forEach((t) => add(fromSeen(t, 'radar')));
-      }
       if (o.bm && acct) benchmarkPosts(acct, o.bm, at).forEach((t) => add(fromSeen(t, 'benchmark')));
       for (const s of o.picked.values()) add(s);
       for (const id of new Set(out.map((s) => s.id))) {
         const seen = o.seen.get(id);
         if (seen && seen.source) add(seen.source); // 页面读到的字段更全，缺的数字保持未知
       }
-      return { sources: out, ranked: Boolean(ranked) };
+      return { sources: out, ranked: hot.ranked };
     }
 
     function benchmarkPosts(acct, handle, at) {
@@ -281,7 +291,7 @@
       const sources = saved.members.map((m) => {
         const own = saved.excerpts.filter((e) => e.sourceId === m.id);
         const text = own.map((e) => e.text).join('\n') || (m.id === saved.representativeId ? saved.topic : L('（原文没有保存）', '(text not kept)'));
-        return OP().sourceFrom({ id: m.id, authorHandle: m.author, text, createdAt: m.at, url: m.url, missingMetrics: ['views', 'likes', 'replies', 'reposts', 'quotes', 'bookmarks'], partial: true }, 'saved');
+        return OP().sourceFrom({ id: m.id, authorHandle: m.author, text, createdAt: m.at, url: m.url, missingMetrics: NO_METRICS, partial: true }, 'saved');
       }).filter(Boolean);
       const merges = saved.members.slice(1).map((m) => ({ a: saved.members[0].id, b: m.id }));
       return OP().groupSources(sources, { merges }, now()).events[0] || null;
@@ -293,7 +303,9 @@
       const live = b.events.find((e) => e.memberIds.includes(o.anchor));
       if (live) return live;
       const saved = o.state && Object.values(o.state.events).find((e) => e.members.some((m) => m.id === o.anchor));
-      return saved ? rebuilt(o, saved) : null;
+      if (saved) return rebuilt(o, saved);
+      const t = briefItem(o, [o.anchor]); // 简报里的那条已经不在热点里、浏览器也重开过：原文没有留，只剩归纳
+      return t ? OP().groupSources([OP().sourceFrom({ id: t.id, authorHandle: t.author, text: t.topic, createdAt: t.publishedAt, missingMetrics: NO_METRICS, partial: true }, 'saved')], null, now()).events[0] || null : null;
     }
 
     /* ---------- 一个事件的研究 ---------- */
@@ -364,11 +376,36 @@
       return {
         ev, w, saved, analysis, gaps, claims, gate, angles, verdict: suggested.verdict, needs: suggested.needs,
         drafts: OP().draftClaims(ev).filter((c) => !have.has(claimKey(c))).slice(0, 6),
-        increment: OP().checkIncrement({ type: w.inc.type, added: w.inc.added, own: w.own, sources: ev.members.map((m) => m.source), evidence }),
+        increment: OP().checkIncrement({ type: w.inc.type, added: w.inc.added, own: w.own || w.say || '', anyType: Boolean(w.say), sources: ev.members.map((m) => m.source), evidence }),
         own: ev.members.some((m) => isOwn(o, m.source)),
-        ownPost: saved && saved.ownPostId ? ownPost(o, saved.ownPostId) || { id: saved.ownPostId, text: '' } : null,
-        ownChoices: ownPosts(o).filter((p) => p && p.createdAt > (saved ? saved.createdAt - DAY_MS : headOf(ev).source.publishedAt || 0)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 5),
+        ownPost: saved && saved.ownPostId ? anyOwn(o, saved.ownPostId) || { id: saved.ownPostId, text: '' } : null,
+        ownFind: o.tab === 'own' ? ownFind(o, ev, w, saved) : null,
       };
+    }
+
+    /** 搜索框里填的：帖子链接或编号 → id；像链接又认不出 → bad；其余当关键词 → words */
+    function readQuery(raw) {
+      const q = cut(String(raw || '').trim(), 300);
+      const ref = /^\d{1,14}$/.test(q) ? null : G().parsePostRef(q); // 短的数字当关键词，不当编号
+      return { id: ref ? ref.id : '', bad: !ref && /^https?:\/\/|^(?:www\.)?(?:x|twitter)\.com\//i.test(q), words: q };
+    }
+
+    /** 「我后来发的帖子」：默认列出像是在写这件事的与最近发的；搜过就列搜到的。都在本机找 */
+    function ownFind(o, ev, w, saved) {
+      const a = acctOf(o);
+      const posts = allOwn(o);
+      const base = { count: posts.length, syncedAt: (a && a.updated && a.updated.content) || 0, query: w.ownQuery || '' };
+      if (w.ownQuery) {
+        const hits = OP().searchOwn(posts, w.ownQuery);
+        return Object.assign(base, { total: hits.length, hits: hits.slice(0, OWN_HITS) });
+      }
+      const times = ev.members.map((m) => m.source.publishedAt).concat(saved ? saved.createdAt - DAY_MS : 0).filter((t) => t > 0);
+      const r = OP().relatedOwn(posts, {
+        texts: ev.members.slice(0, 6).map((m) => `${m.source.title || ''}\n${m.source.text}`).concat(w.angles.map((x) => x.title), w.inc.added || ''),
+        authors: ev.members.map((m) => m.source.author), since: times.length ? Math.min(...times) : 0,
+      });
+      const related = r.related.slice(0, OWN_RELATED);
+      return Object.assign(base, { related, recent: r.recent.slice(0, OWN_RECENT) });
     }
 
     const claimKey = (c) => [c.measure || c.statement, c.value, c.scope && c.scope.stage, c.scope && c.scope.version, c.scope && c.scope.date].map((x) => String(x || '')).join('|');
@@ -783,9 +820,10 @@
     const handoffError = (code) => (HANDOFF_ERR[code] ? HANDOFF_ERR[code]() : L('X 页面没有打开写稿面板。请刷新 X 页面，再点一次。', 'The drafting panel did not open. Refresh the X page and try again.'));
 
     /** 交给 X 页面：材料先放进后台的内存，再打开那条帖子；这里不调用 AI，也不填入 */
-    async function sendToX(o, msg) {
+    async function sendToX(o, msg, briefId) {
       if (o.sending) return false;
       o.sending = true;
+      o.briefSent = briefId || '';
       note(o, L('正在打开 X…', 'Opening X…'));
       render();
       let r = null;
@@ -810,7 +848,10 @@
       if (id !== o.waiting) return false;
       o.waiting = '';
       if (rec) note(o, handoffError(rec.error), 'err');
-      else note(o, L('已在 X 上打开写稿面板。', 'The drafting panel is open on X.'), 'ok');
+      else {
+        note(o, L('已在 X 上打开写稿面板。', 'The drafting panel is open on X.'), 'ok');
+        if (o.briefSent) markBrief(o, 'use', o.briefSent); // 真的打开了才算用过
+      }
       render();
       return true;
     }
@@ -842,7 +883,7 @@
       };
       const views = target.metrics && target.metrics.views;
       const src = isPost ? XD().sourceFromFacts({ id: target.id, url: target.url, authorHandle: target.author, authorName: target.authorName, text: cut(target.text, 2000), lang: target.lang, views, createdAt: target.publishedAt }, now()) : { sourceType: 'research', authorHandle: '', text: '' };
-      return sendToX(o, { kind: 'draft', post: isPost ? { id: target.id, author: target.author } : null, payload: { source: src, research, mode: reply ? 'reply' : 'post', templateId: quote ? 'quote' : '', freeTopic: isPost ? '' : cut(angle.title, 120) } });
+      return sendToX(o, { kind: 'draft', post: isPost ? { id: target.id, author: target.author } : null, payload: { source: src, research, mode: reply ? 'reply' : 'post', templateId: quote ? 'quote' : '', freeTopic: isPost ? '' : cut(angle.title, 120), refill: isPost && target.origins.every((x) => x === 'saved') } }, (briefItem(o, d.ev.memberIds) || {}).id);
     }
 
     /** X 页面收到工作台交来的材料：行动限制再算一次，等原帖出现，再打开写稿面板。返回空串为成功，否则是原因 */
@@ -855,11 +896,22 @@
       const r = p.research;
       if (!r || r.handle !== o.handle) return 'wrong_account';
       const needsPost = (r.formatIntent === 'reply' || r.formatIntent === 'quote') && /^\d+$/.test(r.sourceId);
-      const el = needsPost && h.waitTarget ? await h.waitTarget(r.sourceId) : null;
+      const el = (needsPost || p.refill) && h.waitTarget ? await h.waitTarget(r.sourceId) : null;
       if (!same(o)) return 'wrong_account';
       if (gateOf(o, { representativeId: r.sourceId }, [], r.sourceId).blocked) return 'blocked';
-      const research = Object.assign({}, r, { noTarget: r.formatIntent === 'reply' && !el });
-      return h.openDraft && h.openDraft(Object.assign({}, p, { research, target: el })) ? '' : 'failed';
+      const full = p.refill ? refill(p) : p;
+      const research = Object.assign({}, full.research, { noTarget: r.formatIntent === 'reply' && !el });
+      return h.openDraft && h.openDraft(Object.assign({}, full, { research, target: needsPost ? el : null })) ? '' : 'failed';
+    }
+
+    /** 工作台那边没有留原文（只剩归纳或短摘录）：原帖已经在这个页面上打开了，用这里读到的 */
+    function refill(p) {
+      const t = creator('factsFor', p.research.sourceId);
+      if (!t || !t.text) return p;
+      const s = fromSeen(t, 'page');
+      const item = OP().materialItems({ sources: [s] })[0];
+      const offered = p.research.offered.map((x) => (item && x.id === item.id ? Object.assign({}, x, { text: item.text }) : x));
+      return Object.assign({}, p, { source: XD().sourceFromFacts(Object.assign({}, t, { text: cut(t.text, 2000) }), now()), research: Object.assign({}, p.research, { offered, onPage: true }) });
     }
 
     /** 研究材料的现状：主张可能在别处被核对、改动或删除，每次用到时重新取 */
@@ -1005,6 +1057,116 @@
       return note(o, L('已保存规则，只用于这个账号。', 'Rule saved for this account only.'), 'ok');
     }
 
+    /* ---------- 每日选题简报（docs/ARCHITECTURE.md §7.26）：内容由后台备好，这里只看、选、补一句、交给 X ---------- */
+
+    const briefOn = () => Boolean(handleKey()) && flags().brief === handleKey();
+    const briefItem = (o, ids) => (o.brief && o.brief.items.find((x) => ids.includes(x.id))) || null;
+    const today = () => (h.dayOf ? h.dayOf(now()) : new Date(now()).toISOString().slice(0, 10));
+
+    /** 让后台一步一步往前走：每步最多备一条，关掉页面、换账号、关开关就不再叫 */
+    async function briefSteps(type, key) {
+      let r = null;
+      for (let i = 0; i < BRIEF_STEPS; i += 1) {
+        r = h.sendBrief ? await h.sendBrief({ type, handle: key }) : null;
+        if (!r || !r.more || handleKey() !== key || flags().brief !== key) break;
+      }
+      return r;
+    }
+
+    /** X 页面隔几分钟来一次。登录的不是这个账号就不叫；到没到时间、还有没有次数由后台判断 */
+    async function briefTick() {
+      const key = handleKey();
+      if (wb || !key || flags().brief !== key || !h.login || OP().hk(h.login()) !== key) return false;
+      await briefSteps('xcos:brief-tick', key);
+      return true;
+    }
+
+    async function runBrief(o) {
+      if (o.briefing) return false;
+      o.briefing = true;
+      note(o, '');
+      render();
+      const r = await briefSteps('xcos:brief-run', o.handle);
+      o.briefing = false;
+      if (!same(o)) return false;
+      if ((!r || !r.ok) && !(r && r.code === 'busy') && o.brief) o.briefLost = o.brief.run.at; // 后台被浏览器收回时，存着的「正在准备」没人来改
+      const why = { busy: L('后台已经在准备了，稍后会自己出现。', 'Already being prepared. It will appear here shortly.'), stopped: L('设置或账号有变化，已经停下。', 'Stopped because a setting or the account changed.') };
+      return !r || !r.ok ? note(o, why[r && r.code] || L('这次没有备成，请稍后再试。', 'That did not work. Try again later.'), 'err') : true; // 其余原因写在页面上
+    }
+
+    async function markBrief(o, type, id) {
+      const r = h.sendBrief ? await h.sendBrief({ type: 'xcos:brief-op', handle: o.handle, op: { type, id } }) : null;
+      if (!same(o)) return false;
+      if (!r || !r.ok) return note(o, OP().errorText('unavailable'), 'err');
+      o.brief = BR().normalizeState(r.state, o.handle);
+      if (type !== 'use') note(o, ''); // 上一次操作的提示不再适用
+      render();
+      return true;
+    }
+
+    /** 去 X 写：补的那一句当作「看完能多知道什么」，要核实的数字登记成待核实，之后与别的选题走同一条路 */
+    async function writeBrief(o, item) {
+      const say = cut(String(o.say[item.id] || '').trim(), BR().MAX_SAY);
+      if ((say.match(/[\p{L}\p{N}]/gu) || []).length < 4) return note(o, L('先补上这一句。这是只有你知道的部分，AI 不会替你写。', 'Add your line first. Only you know it, so AI will not write it for you.'), 'err');
+      o.anchor = item.id;
+      const ev = current(o);
+      if (!ev) return note(o, L('这条选题已经找不到了。', 'This topic is no longer available.'), 'err');
+      const w = workFor(o, ev);
+      const a = item.angles[o.pick[item.id] || 0] || item.angles[0];
+      Object.assign(w, { inc: { type: item.type, known: item.known, added: say }, say });
+      for (const g of item.readers) {
+        const id = `ai-${TM().hashText(g.question)}`;
+        if (!w.aiGaps.some((x) => x.id === id)) w.aiGaps.push({ id, kind: 'question', question: g.question, refs: [], members: [], askerCount: g.askers || null, anonymous: 0, scene: [], answers: [], state: 'not_seen', missing: '', next: L('AI 整理的问题，回答前自己核对。', 'Suggested by AI. Check before answering.'), ai: true });
+      }
+      const angle = putAngle(w, { title: a.title, infoGain: a.gain, format: a.format, type: item.type, gapRefs: [], claimRefs: [], sourceRefs: [item.id], nextStep: '' });
+      if (item.verify.length) {
+        const ex = [];
+        const claims = item.verify.map((v) => {
+          const evidence = v.refs.map((id) => ev.members.find((m) => m.source.id === id && !m.source.origins.every((x) => x === 'saved'))).filter(Boolean).map((m) => {
+            const x = excerptFrom(m, String(m.source.text).split(/(?<=[。！？!?\n])/).find((t) => t.includes(v.figure)));
+            ex.push(x);
+            return { id: x.id, stance: 'support' };
+          });
+          return { id: `k-br-${TM().hashText(`${v.claim}|${v.figure}`)}`, statement: v.claim.includes(v.figure) ? v.claim : `${v.claim}：${v.figure}`, value: v.figure, evidence };
+        });
+        if (!(await patch(o, ev, (s) => ({ excerpts: addExcerpts(s, ex), claims: s.claims.concat(claims.filter((c) => !s.claims.some((x) => x.id === c.id))) })))) return false;
+      }
+      return handoff(o, angle);
+    }
+
+    async function briefAction(o, name, v, d) {
+      const item = briefItem(o, [v]);
+      if (!item && name !== 'opp-brief-run') return false;
+      switch (name) {
+        case 'opp-brief-run': return runBrief(o);
+        case 'opp-brief-angle': o.pick[v] = Number(d.k) || 0; return true;
+        case 'opp-brief-write': return writeBrief(o, item);
+        case 'opp-brief-detail': openAt(o, v, 'questions'); return note(o, '');
+        case 'opp-brief-skip': return markBrief(o, 'skip', v);
+        case 'opp-brief-back': return markBrief(o, 'back', v);
+        default: return false;
+      }
+    }
+
+    /** 简报那一页的数据 */
+    function briefView(o) {
+      const day = today();
+      const b = o.brief;
+      const fresh = b.day === day;
+      const usage = BR().usageOf(o.briefUsage, day);
+      const running = fresh && b.run.status === 'running' && b.run.at !== o.briefLost && now() - b.run.at < BR().RUNNING_MS;
+      return {
+        day: b.day, fresh, items: b.items, run: fresh ? b.run : { status: '', code: '', text: '' }, busy: o.briefing || running, usage, limits: BR().DAILY, stats: BR().statsOf(b, day),
+        canRun: usage.ai < BR().DAILY.ai && (fresh ? b.items : []).filter((x) => x.status !== 'skipped').length < BR().DAILY.items,
+      };
+    }
+
+    /** 今天还没处理的有几条：X 页面的入口与工作台的标签上显示 */
+    function briefCount() {
+      const o = session();
+      return o && o.brief && briefOn() && o.brief.day === today() ? o.brief.items.filter((x) => x.status === 'new').length : 0;
+    }
+
     /* ---------- 续篇面板里的读者反馈与实践记录 ---------- */
 
     function sequelOf() {
@@ -1018,6 +1180,7 @@
     /** 工作台里选一条自己的帖子来续写 */
     function pickSequel(o, id) {
       const p = ownPost(o, id);
+      if (!p && anyOwn(o, id)) return note(o, L('这条刚发不久，还没进「内容」页的数据。在 X 上打开「内容」页同步到它之后，就能找续写方向。', 'This post is too new to be in your Content data. Open the Content page on X to sync it, then look for a follow-up.'), 'err');
       if (!p) return failed(o, 'not_own_post');
       o.view = 'sequel';
       const key = String(id);
@@ -1093,9 +1256,18 @@
       if (name.startsWith('opp-seq-')) return sequelAction(o, name, d);
       if (name.startsWith('opp-rule-')) return ruleAction(o, name, v, d);
       if (name.startsWith('opp-cp-')) return copilotAction(o, name, v);
+      if (name.startsWith('opp-brief-')) return briefAction(o, name, v, d);
       switch (name) {
         case 'opp-workbench': return goTo({});
         case 'opp-view': if (!OP().VIEWS.includes(v)) return false; o.view = v; o.importOpen = false; if (v !== 'rules') o.rule = null; return note(o, '');
+        case 'opp-mine-find': {
+          const q = readQuery(o.f.seqFind);
+          if (q.bad) return note(o, L('没认出帖子链接或编号。', 'That is not a post link or ID.'), 'err');
+          if (q.id) return pickSequel(o, q.id);
+          o.seqQuery = q.words;
+          return note(o, '');
+        }
+        case 'opp-mine-reset': o.seqQuery = ''; o.f.seqFind = ''; return note(o, '');
         case 'opp-sort': if (!OP().SORTS.includes(v)) return false; o.sort = v; return true;
         case 'opp-more': o.more = !o.more; return true;
         case 'opp-history': o.history = !o.history; return true;
@@ -1206,11 +1378,13 @@
         case 'opp-ai-take': return adoptAi(o, d.k, Number(v));
         case 'opp-own-pick': return patch(o, ev, () => ({ ownPostId: v })).then((ok) => (ok ? note(o, L('已关联你自己的帖子。', 'Linked to your own post.'), 'ok') : false));
         case 'opp-own-find': {
-          const ref = G().parsePostRef(w.f.ownRef);
-          if (!ref) return note(o, L('没认出帖子链接或编号。', 'That is not a post link or ID.'), 'err');
-          if (!ownPost(o, ref.id)) return failed(o, 'not_own_post');
-          return patch(o, ev, () => ({ ownPostId: ref.id }));
+          const q = readQuery(w.f.ownRef);
+          if (q.bad) return note(o, L('没认出帖子链接或编号。', 'That is not a post link or ID.'), 'err');
+          if (!q.id) { w.ownQuery = q.words; return note(o, ''); }
+          if (!anyOwn(o, q.id)) return failed(o, 'not_own_post');
+          return patch(o, ev, () => ({ ownPostId: q.id }));
         }
+        case 'opp-own-reset': w.ownQuery = ''; w.f.ownRef = ''; return note(o, '');
         case 'opp-own-clear': return patch(o, ev, () => ({ ownPostId: '' }));
         default: return false;
       }
@@ -1309,6 +1483,7 @@
       const key = field.slice(at + 1);
       const value = String(el.value == null ? '' : el.value);
       if (space === 'o') o.f[key] = value;
+      else if (space === 'b') o.say[key] = value;
       else if (space === 'r' && o.rule) o.rule[key] = value;
       else if (space === 's' && sequelOf()) { seqBox(sequelOf())[key] = value; if (h.live && key !== 'outline') h.live(); }
       else if (space === 'c') { const cp = uiObj().copilot; if (cp && cp.research) cp.research[key] = value; }
@@ -1434,6 +1609,12 @@
     function onStorageChange(key, value) {
       const o = uiObj().opp;
       if (!o) return false;
+      if (key === BR().storageKey(o.handle) || key === BR().USAGE_KEY) {
+        if (key === BR().USAGE_KEY) o.briefUsage = value || null;
+        else o.brief = BR().normalizeState(value, o.handle);
+        render();
+        return true;
+      }
       const store = key === OP().storageKey(o.handle) ? 'events' : key === OP().rulesKey(o.handle) ? 'rules' : '';
       if (!store) return false;
       if (value === undefined && store === 'events' && o.state && o.state.epoch) {
@@ -1458,16 +1639,31 @@
       return Object.assign({}, b, { total: b.events.length, bm: rows(b.events.filter(fromBm)), mine: rows(b.events.filter(mine)), live: rows(b.live.filter(rest)), history: rows(b.history.filter(rest)) });
     }
 
-    /** 续写页左边：自己最近发的帖子 */
-    const sequelPosts = (o) => ownPosts(o).filter((p) => p && p.id && p.text).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 30);
+    /** 续写页左边：没搜时列最近的帖子与长文，一条都没有才列回复；搜过就列搜到的，回复也在内 */
+    function sequelPosts(o) {
+      const posts = ownPosts(o).filter((p) => p && p.id && p.text);
+      const words = o.seqQuery;
+      if (words) {
+        const hits = OP().searchOwn(posts, words);
+        const fresh = OP().searchOwn(allOwn(o), words).filter((p) => !ownPost(o, p.id)).length; // 刚发的还不能续写，只说有几条
+        return { query: words, total: hits.length, rows: hits.slice(0, SEQ_ROWS), count: posts.length, hidden: 0, fresh };
+      }
+      const main = posts.filter((p) => !OP().isReplyPost(p));
+      const late = (a, b) => (b.createdAt || 0) - (a.createdAt || 0);
+      const top = (main.length ? main : posts.slice()).sort(late).slice(0, SEQ_ROWS);
+      const rows = top.concat(posts.filter((p) => o.seqs.has(String(p.id)) && !top.includes(p))).sort(late); // 打开过的都留着，写了一半的才找得回来
+      return { query: '', total: rows.length, rows, count: posts.length, hidden: main.length ? posts.length - main.length : 0, fresh: 0 };
+    }
 
     /** 工作台的画面数据；功能关闭或还没有账号时为 null */
     function pageView() {
       const o = session();
       if (!o) return null;
-      const base = { o, flags: flags(), loading: !o.state, rules: activeRules(o) };
+      if (o.view === 'brief' && !briefOn()) o.view = 'ideas';
+      const base = { o, flags: flags(), loading: !o.state, rules: activeRules(o), briefs: briefCount() };
       if (!o.state || o.view === 'rules') return base;
-      if (o.view === 'sequel') return Object.assign(base, { posts: sequelPosts(o), sequel: o.seq ? sequelView(o.seq) : null });
+      if (o.view === 'brief') return Object.assign(base, { brief: briefView(o) });
+      if (o.view === 'sequel') return Object.assign(base, { found: sequelPosts(o), sequel: o.seq ? sequelView(o.seq) : null });
       base.list = listView(o);
       if (o.anchor && !o.importOpen) {
         const d = detail(o);
@@ -1484,6 +1680,7 @@
     function unsaved() {
       const o = uiObj().opp;
       if (!o) return false;
+      if (o.brief && o.brief.items.some((x) => x.status === 'new' && String(o.say[x.id] || '').trim())) return true;
       return [...o.work.values()].some((w) => String(w.own || '').trim() || String(w.f.paste || '').trim() || w.incTouched) || [...o.seqs.values()].some((q) => q.opp && [q.opp.feedback, q.opp.records].some((x) => String(x || '').trim()));
     }
 
@@ -1515,7 +1712,7 @@
 
     return {
       enabled, flags, session, onAction, onInput, onKey, onHandle, onConfigChange, onStorageChange, openFrom, ruleFrom, pageView, copilotView, sequelView, rowState, fillProblem, guardDrafts, promptBlock, keyParts, adoptedView,
-      answer, receive, onRoute, onInbox, onHandoff, unsaved, refresh: (ids) => { const o = session(); return o && o.state ? refresh(o, ids) : Promise.resolve(false); },
+      answer, receive, onRoute, onInbox, onHandoff, unsaved, briefTick, briefCount, refresh: (ids) => { const o = session(); return o && o.state ? refresh(o, ids) : Promise.resolve(false); },
     };
   }
 
@@ -1542,12 +1739,13 @@
       now: () => Date.now(),
       sendOp: (handle, store, op) => ask({ type: 'xcos:opp-op', handle, store, op }, 'unavailable'),
       sendFx: (m) => ask({ type: 'xcos:fx-read', handle: m.handle, op: m.op, params: m.params, known: m.known, requestId: m.requestId }, 'network'),
+      sendBrief: (m) => ask(m, 'unavailable'),
       abortFx: (m) => { ask(Object.assign({ type: 'xcos:fx-abort' }, m), 'network'); },
       loadState: async (handle) => {
         if (!alive()) return null;
-        const keys = [OP().storageKey(handle), OP().rulesKey(handle)];
+        const keys = [OP().storageKey(handle), OP().rulesKey(handle), BR().storageKey(handle), BR().USAGE_KEY];
         const r = await chrome.storage.local.get(keys);
-        return { events: r[keys[0]], rules: r[keys[1]] };
+        return { events: r[keys[0]], rules: r[keys[1]], brief: r[keys[2]], briefUsage: r[keys[3]] };
       },
     };
   }
@@ -1555,16 +1753,21 @@
   function get() {
     if (instance) return instance;
     const host = root.XP && root.XP.opportunityHost;
-    if (!host || !OP() || !FX() || !PF()) return null;
+    if (!host || !OP() || !FX() || !BR()) return null;
     instance = createController(Object.assign({}, browserDeps(), host));
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local' || !changes) return;
-        for (const k of Object.keys(changes)) if (k.startsWith(OP().KEY_PREFIX) || k.startsWith(OP().RULES_PREFIX)) instance.onStorageChange(k, changes[k].newValue);
+        for (const k of Object.keys(changes)) if ([OP().KEY_PREFIX, OP().RULES_PREFIX, BR().KEY_PREFIX, BR().USAGE_KEY].some((p) => k.startsWith(p))) instance.onStorageChange(k, changes[k].newValue);
       });
     }
     const sa = root.XP && root.XP.safety;
     if (sa && typeof sa.onChange === 'function') sa.onChange(() => instance.onConfigChange());
+    if (host.place === 'x') { // 没开简报时只看一眼开关，不发任何消息
+      const tick = () => { instance.briefTick().catch(() => {}); };
+      setTimeout(tick, BRIEF_FIRST_MS);
+      setInterval(tick, BRIEF_EVERY_MS);
+    }
     return instance;
   }
 

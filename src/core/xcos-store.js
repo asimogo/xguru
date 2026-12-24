@@ -25,6 +25,7 @@
   /** 「选题工作台」的研究记录与改稿规则：只在本机，不进备份、账号包与云端同步 */
   const RESEARCH_PREFIX = 'xcos:opportunity:';
   const RULES_PREFIX = 'xcos:writing-rules:';
+  const BRIEF_PREFIX = 'xcos:brief:'; // 每日简报，随选题研究一起清除
   const USAGE_KEY = 'xcos:usage';
   const AI_KEY = 'xcos:aiKey';
   const CONFIG_KEY = 'xcos:config';
@@ -163,9 +164,10 @@
       const o = opts || {};
       const all = (await area.get(null)) || {};
       const keys = Object.keys(all).filter((key) => {
-        if (o.scope === 'research') return key.startsWith(RESEARCH_PREFIX);
+        const research = key.startsWith(RESEARCH_PREFIX) || key.startsWith(BRIEF_PREFIX);
+        if (o.scope === 'research') return research;
         if (o.scope === 'rules') return key.startsWith(RULES_PREFIX);
-        if (key.startsWith(RESEARCH_PREFIX)) return true;
+        if (research) return true;
         if (o.scope === 'all' && key.startsWith(RULES_PREFIX)) return true;
         if (key.startsWith(DATA_PREFIX) || key.startsWith(GROWTH_PREFIX) || key.startsWith(DRAFT_PREFIX)) return true;
         if (o.scope === 'all' && (key.startsWith(STRATEGY_PREFIX) || key === USAGE_KEY)) return true;

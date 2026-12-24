@@ -2687,7 +2687,7 @@
     ].map(([k, lb]) => `<button type="button" class="pill-f${filter === k ? ' on' : ''}" data-act="radar-filter" data-v="${k}">${lb}</button>`).join('');
 
     const status = `<div class="sub-status${limited ? ' warn' : ''}">${esc(syncText)}</div>`;
-    const bench = page ? opp.html('workbenchButton') : ''; // 选题工作台的入口：不是筛选项，放在更新时间那一行
+    const bench = page ? opp.html('workbenchButton', opp.ask('briefCount')) : ''; // 选题工作台的入口：不是筛选项，放在更新时间那一行
     const toolbar = `<div class="sub-bar">
       <div class="pill-filters">${filters}</div>
       <button type="button" class="mini-act${ui.radarSyncing ? ' busy' : ''}" data-act="radar-sync"${ui.radarSyncing || limited ? ' disabled' : ''}>${ui.radarSyncing ? L('刷新中', 'Syncing') : L('刷新热点', 'Refresh')}</button>

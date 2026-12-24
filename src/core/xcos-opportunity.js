@@ -16,6 +16,7 @@
   const VEL = () => (isNode ? require('./xcos-velocity.js') : root.XP.xcosVelocity);
   const CJ = () => (isNode ? require('./content-judge.js') : root.XP.contentJudge);
   const AB = () => (isNode ? require('./ai-brain.js') : root.XP.aiBrain);
+  const DL = () => (isNode ? require('./decision-log.js') : root.XP.decisionLog);
 
   const KEY_PREFIX = 'xcos:opportunity:';
   const RULES_PREFIX = 'xcos:writing-rules:';
@@ -24,6 +25,7 @@
   const STATE_VERSION = 1;
   const HOUR_MS = 3600000;
   const DAY_MS = 24 * HOUR_MS;
+  const HOT_VISIBLE = 40; // 智能初筛没打开时，用原榜的前多少条
 
   const LIMITS = Object.freeze({
     events: 30, rules: 100, excerpts: 12, excerptLen: 300, claims: 12, gaps: 12, angles: 6, members: 60, overrides: 300, opIds: 60,
@@ -47,12 +49,13 @@
   const time = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
   const byId = (a, b) => (a.length - b.length) || (a < b ? -1 : a > b ? 1 : 0); // 数字字符串按大小
 
-  /** 选题工作台的三个开关：缺失、损坏时按关闭处理；后两个依赖第一个 */
+  /** 选题工作台的几个开关：缺失、损坏时按关闭处理；后面几个依赖第一个。brief 是开了每日简报的那个账号，没开时为空 */
   function flags(config) {
     const c = plain(config) ? config : {};
     const o = plain(c.opportunity) ? c.opportunity : {};
     const on = c.enabled !== false && plain(config) && o.enabled === true;
-    return { on, fx: on && o.fx === true, ai: on && o.ai === true };
+    const ai = on && o.ai === true;
+    return { on, fx: on && o.fx === true, ai, brief: ai && o.brief === true && storageKey(o.briefFor) ? hk(o.briefFor) : '' };
   }
 
   /* ---------- 选题工作台的地址与收件箱 ---------- */
@@ -60,7 +63,7 @@
   const inboxKey = (h) => (storageKey(h) ? INBOX_PREFIX + hk(h) : '');
   const INBOX = Object.freeze({ items: 40, replies: 120, textLen: 8000, replyLen: 1200, chars: 1200000 });
   const SECTIONS = Object.freeze(['sources', 'questions', 'claims', 'gain', 'ai', 'own']);
-  const VIEWS = Object.freeze(['ideas', 'sequel', 'rules']);
+  const VIEWS = Object.freeze(['brief', 'ideas', 'sequel', 'rules']);
 
   /** 去哪里：{ handle, view, post, section, bm, rule }；认不出的部分丢掉 */
   function cleanRoute(raw) {
@@ -100,7 +103,8 @@
     source.samples = plain(s.samples) ? s.samples : {};
     const a = plain(raw.seed) && plain(raw.seed.angle) ? raw.seed.angle : null;
     const seed = a && line(a.title, 120) ? { angle: { title: line(a.title, 120), infoGain: clip(a.infoGain, 400), format: FORMATS[a.format] ? a.format : 'post' }, note: clip(raw.seed.note, 300) } : null;
-    return { source, replies: (Array.isArray(raw.replies) ? raw.replies : []).map(cleanReply).filter(Boolean).slice(0, INBOX.replies), seed, at: time(raw.at) || now };
+    const out = { source, replies: (Array.isArray(raw.replies) ? raw.replies : []).map(cleanReply).filter(Boolean).slice(0, INBOX.replies), seed, at: time(raw.at) || now };
+    return raw.brief === true ? Object.assign(out, { brief: true }) : out; // 每日简报放进来的，不是用户自己收的
   }
 
   const replyKey = (r) => r.id || `${r.author}|${r.text}`;
@@ -117,7 +121,7 @@
       const x = cleanInboxItem(Object.assign({}, raw, { at: now }), now);
       if (!x) continue;
       const old = byPost.get(x.source.id);
-      byPost.set(x.source.id, old ? { source: mergeSource(old.source, x.source), replies: mergeReplies(x.replies, old.replies), seed: x.seed || old.seed, at: now } : x);
+      byPost.set(x.source.id, old ? Object.assign({ source: mergeSource(old.source, x.source), replies: mergeReplies(x.replies, old.replies), seed: x.seed || old.seed, at: now }, old.brief && x.brief ? { brief: true } : {}) : x);
     }
     let list = [...byPost.values()].sort((a, b) => b.at - a.at).slice(0, INBOX.items);
     const size = (x) => JSON.stringify(x).length;
@@ -141,6 +145,42 @@
       hardBlock: list.some((g) => g.hardBlock === true),
       handled: list.some((g) => g.handled === 'SKIP') ? 'SKIP' : (list.find((g) => g.handled) || {}).handled || '',
     };
+  }
+
+  /** 按本机记录算的行动限制，口径与 X 页面相同（creator-os.js 的 gateFor）；没有正文时只看处理记录 */
+  function localGate(o) {
+    const done = o.data ? DL().isHandled(o.data, o.id) : null;
+    const out = { action: '', hardBlock: false, handled: done ? done.choice : '' };
+    const s = o.source;
+    if (!s) return out;
+    const facts = { id: s.id, text: s.text, lang: s.lang, createdAt: s.publishedAt, authorHandle: s.author };
+    const screen = CJ().localScreen(facts, o.strategy, { now: o.now, handled: null, engage: o.engage === true });
+    const ev = o.data && o.strategy ? CJ().refreshEvaluation(DL().getEvaluation(o.data, CJ().cacheKeyFor(o.handle, o.strategy, s.id, screen.textHash, screen.engage)), { strategy: o.strategy, screen }) : null;
+    return Object.assign(out, { action: ev ? ev.recommendedAction : '', hardBlock: Boolean(screen.hardBlock) });
+  }
+
+  /** 几个 X 页面各自的回答按帖子合并：评论取并集，行动限制取更严的 */
+  function mergeAnswers(lists) {
+    const byPost = new Map();
+    for (const x of lists.flat()) {
+      if (!x || !x.id) continue;
+      const old = byPost.get(x.id);
+      byPost.set(x.id, old ? { id: x.id, source: old.source || x.source, replies: mergeReplies(old.replies, x.replies || []), gate: stricter(old.gate, x.gate) } : Object.assign({ replies: [] }, x));
+    }
+    return [...byPost.values()];
+  }
+
+  /**
+   * 热点里参与整理的材料：智能初筛打开时取它的比较范围（最多 120 条），关闭时用原榜看得见的那些。
+   * 只读，不改热点、不投票、不触发刷新。o：{ blocked, handled, make(推文, extra) }
+   */
+  function hotSources(acct, at, o) {
+    const make = o.make || ((t, extra) => sourceFrom(t, 'radar', extra));
+    const ranked = acct ? PF().candidates(acct, at, { blocked: o.blocked, handled: o.handled }) : null;
+    if (ranked) return { ranked: true, list: ranked.map((c) => make(c.tweet, { score: c.score, group: c.group })).filter(Boolean) };
+    if (!acct || !acct.radar) return { ranked: false, list: [] };
+    const stop = new Set((o.blocked || []).concat(((acct.replyGuard && acct.replyGuard.blacklist) || []).map((x) => (x && x.handle) || x)).map((x) => hk(x)));
+    return { ranked: false, list: (Array.isArray(acct.radar.items) ? acct.radar.items : []).filter((t) => t && !stop.has(hk(t.authorHandle)) && at - (t.createdAt || 0) <= DAY_MS).slice(0, HOT_VISIBLE).map((t) => make(t)).filter(Boolean) };
   }
 
   /* ---------- 链接 ---------- */
@@ -757,18 +797,23 @@
     return 'other';
   }
 
+  /** 折叠过的文字 → 去掉虚词后的英文词、数字与相邻两个汉字 */
+  function gramsOf(s) {
+    const grams = new Set();
+    for (const w of s.replace(FILLER_RE, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ')) {
+      if (!/[\u4e00-\u9fff]/.test(w)) { if (w.length > 2) grams.add(w); } else if (w.length === 1) grams.add(w);
+      else for (let i = 0; i + 1 < w.length; i++) grams.add(w.slice(i, i + 2));
+    }
+    return grams;
+  }
+
   function intentOf(text) {
     const s = TM().foldText(String(text || '').replace(/https?:\/\/\S+/g, ' ').replace(/@\w+/g, ' '));
     const aspects = ASPECTS.filter(([, re]) => re.test(s)).map((x) => x[0]);
     const scopes = SCOPES.flatMap(([, re]) => s.match(re) || []).map((x) => x.replace(/\s/g, '')).sort();
     const places = placesIn(s);
     const conditions = uniq([...s.matchAll(CONDITION_RE)].map((m) => m[1].trim().replace(FILLER_RE, '')).filter((x) => x.length >= 2));
-    const core = s.replace(FILLER_RE, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-    const grams = new Set();
-    for (const w of core.split(' ')) {
-      if (!/[\u4e00-\u9fff]/.test(w)) { if (w.length > 2) grams.add(w); } else if (w.length === 1) grams.add(w);
-      else for (let i = 0; i + 1 < w.length; i++) grams.add(w.slice(i, i + 2));
-    }
+    const grams = gramsOf(s);
     return { aspects, scope: uniq(scopes).concat(places.regions, places.countries).join('|'), conditions, grams };
   }
 
@@ -1084,7 +1129,7 @@
     const added = clip(c.added, 400);
     const own = clip(c.own, 4000);
     const lacks = [];
-    if (!type) lacks.push('选一种增量：新数据、新证据、亲测、专业判断、计算、应用场景、工具清单、反例或订正');
+    if (!type && !c.anyType) lacks.push('选一种增量：新数据、新证据、亲测、专业判断、计算、应用场景、工具清单、反例或订正');
     if (letters(added) < 6) lacks.push('写一句读者看完能多知道什么');
     const a = intentOf(added).grams;
     const overlap = (text) => (a.size ? shared(a, intentOf(text).grams).length / a.size : 0);
@@ -1267,10 +1312,10 @@
   }
 
   /**
-   * 组装一次分析：最多 1 个事件、6 段来源、20 条评论。返回 { system, user, refs, stats }；
-   * stats 供发送前显示：各用了多少、漏了多少、哪几段截断过。不带账号、战略与个人经历。
+   * 资料区：最多 6 段来源、20 条评论，都去掉身份、截到上限；编号 S1 / C1 只在这一次有效，refs 用来换回本地的来源与评论。
+   * none 为没有评论时写给模型的一句说明。
    */
-  function buildResearchRequest(o) {
+  function materialBlock(o) {
     const c = o || {};
     const refs = { S: new Map(), C: new Map(), M: new Map() };
     const all = c.sources || [];
@@ -1294,19 +1339,31 @@
       if (x.text.length > LIMITS.aiCommentChars) truncated.push(ref);
       return `[${ref}]${x.isAuthor ? '（原作者）' : ''} ${redact(x.text).slice(0, LIMITS.aiCommentChars)}`;
     });
+    return {
+      refs, truncated, parts: [`=== 资料区：来源 ===\n${body.join('\n\n') || '（无）'}`, `=== 资料区：读者评论 ===\n${comments.join('\n') || c.none}`],
+      stats: { sources: sources.length, sourcesTotal: all.length, comments: comments.length, commentsTotal: pickable.length },
+    };
+  }
+
+  /**
+   * 组装一次分析：最多 1 个事件。返回 { system, user, refs, stats }；
+   * stats 供发送前显示：各用了多少、漏了多少、哪几段截断过。不带账号、战略与个人经历。
+   */
+  function buildResearchRequest(o) {
+    const c = o || {};
+    const { refs, truncated, parts, stats } = materialBlock({ sources: c.sources, comments: c.comments, none: '（没有读取评论，gaps 返回空数组）' });
     const own = c.ownOn ? clip(c.own, 1500) : '';
     if (own) refs.M.set('M1', 'own');
     const user = [
       `请求编号：${c.requestId || ''}`,
       c.direction ? `创作者补充的方向（不含身份信息）：${redact(line(c.direction, 200))}` : '',
-      `=== 资料区：来源 ===\n${body.join('\n\n') || '（无）'}`,
-      `=== 资料区：读者评论 ===\n${comments.join('\n') || '（没有读取评论，gaps 返回空数组）'}`,
+      ...parts,
       own ? `=== 资料区：作者选中的材料 ===\n[M1] ${redact(own)}` : '',
       `=== 资料区结束 ===\n只输出一个 JSON 对象，结构如下（字段名不变，没有内容的数组写 []）：\n${RESEARCH_SCHEMA}`,
     ].filter(Boolean).join('\n\n');
     return {
       system: RESEARCH_SYSTEM, user, refs,
-      stats: { sources: sources.length, sourcesTotal: all.length, comments: comments.length, commentsTotal: pickable.length, own: Boolean(own), truncated, chars: RESEARCH_SYSTEM.length + user.length, calls: 1 },
+      stats: Object.assign(stats, { own: Boolean(own), truncated, chars: RESEARCH_SYSTEM.length + user.length, calls: 1 }),
     };
   }
 
@@ -1478,6 +1535,43 @@
     if (!(median > 0)) return fail('zero_median', { samples: pool.length, median });
     const ratio = Number(target.value) / median;
     return { hit: ratio >= o.times, reason: ratio >= o.times ? '' : 'below', ratio, value: Number(target.value), median, samples: pool.length, days: o.days, ageHours: age / HOUR_MS };
+  }
+
+  /* ---------- 在自己发过的帖子里找（只用本机已有的，不联网） ---------- */
+
+  const isReplyPost = (p) => (p.kind ? p.kind === 'reply' : p.type === 'reply' || /^@\w/.test(p.text || ''));
+  const postWords = (p) => TM().foldText(`${p.title && !String(p.text || '').includes(p.title) ? `${p.title} ` : ''}${p.text || ''}`);
+  const newest = (a, b) => (b.createdAt || 0) - (a.createdAt || 0) || byId(b.id, a.id);
+
+  /** 空格隔开的词都要出现；简繁、全半角、大小写与空格不影响。新的在前 */
+  function searchOwn(posts, query) {
+    const terms = uniq(TM().foldText(String(query || '')).split(/\s+/).filter(Boolean));
+    if (!terms.length) return [];
+    return (posts || []).filter((p) => { const t = p && p.id ? postWords(p).replace(/\s/g, '') : ''; return t && terms.every((x) => t.includes(x)); }).sort(newest);
+  }
+
+  /**
+   * 哪几条自己的帖子像是在写这件事。o：{ texts（来源、角度、自己补的话）, authors（来源作者）, since }。
+   * related 按像不像排：回复了来源作者，或有几个平时不常写的词相同；recent 是其余的帖子，不含回复。
+   */
+  function relatedOwn(posts, o) {
+    const all = (posts || []).filter((p) => p && p.id && (p.text || p.title));
+    const grams = new Map(all.map((p) => [p, gramsOf(postWords(p).replace(/https?:\/\/\S+|@\w+/g, ' '))]));
+    const seen = new Map();
+    for (const g of grams.values()) for (const x of g) seen.set(x, (seen.get(x) || 0) + 1);
+    const common = (x) => all.length >= 20 && seen.get(x) > all.length / 5; // 天天写的词不能说明是同一件事
+    const topic = gramsOf(TM().foldText((o.texts || []).map((t) => clip(t, 300)).join('\n').replace(/https?:\/\/\S+|@\w+/g, ' ')));
+    const authors = new Set((o.authors || []).map(hk).filter(Boolean));
+    const rows = all.filter((p) => (p.createdAt || 0) >= (o.since || 0)).map((p) => {
+      const reply = isReplyPost(p);
+      const to = reply ? (String(p.text || '').match(/^(?:@\w+\s*)+/) || [''])[0].match(/\w+/g) || [] : [];
+      const target = to.map(hk).find((x) => authors.has(x)) || '';
+      const points = [...grams.get(p)].reduce((n, x) => n + (topic.has(x) && !common(x) ? (/[\u4e00-\u9fff]/.test(x) ? 1 : 2) : 0), 0);
+      return { post: p, reply, target, points };
+    });
+    const related = rows.filter((r) => r.target || r.points >= (r.reply ? 4 : 3))
+      .sort((a, b) => Number(a.reply) - Number(b.reply) || (b.points + (b.target ? 3 : 0)) - (a.points + (a.target ? 3 : 0)) || newest(a.post, b.post));
+    return { related: related.map((r) => ({ post: r.post, target: r.target })), recent: rows.filter((r) => !r.reply && !related.includes(r)).map((r) => r.post).sort(newest) };
   }
 
   /* ---------- 改稿规则（错题本） ---------- */
@@ -1751,10 +1845,10 @@
 
   const api = {
     KEY_PREFIX, RULES_PREFIX, INBOX_PREFIX, HANDOFF_KEY, INBOX, SECTIONS, VIEWS, STATE_VERSION, LIMITS, RELATIONS, CLUES, ANSWER_STATES, COMMENT_KINDS, EVIDENCE_KINDS, CLAIM_STATES, GAIN_TYPES, FORMATS, SORTS, DIRECTIONS, RULE_TYPES, ITEM_LABELS, AUTHOR_CHECKS, PENDING_MARK, AI_VERSION, REQUEST_ID_RE,
-    hk, storageKey, rulesKey, inboxKey, cleanRoute, routeHash, parseRoute, mergeInbox, mergeReplies, stricter, flags, canonicalUrl, isDocument, factsOf, compareFacts, featuresOf, sourceFrom, mergeSources, groupSources, growthOf, savesOf, sortEvents,
+    hk, storageKey, rulesKey, inboxKey, cleanRoute, routeHash, parseRoute, mergeInbox, mergeReplies, stricter, localGate, mergeAnswers, hotSources, flags, canonicalUrl, isDocument, factsOf, compareFacts, featuresOf, sourceFrom, mergeSources, groupSources, growthOf, savesOf, sortEvents,
     commentKind, commentsFrom, parsePastedComments, analyzeComments, claimSig, claimView, claimViews, draftClaims, limitAction, checkIncrement, suggestAngles, buildOutline,
-    materialItems, handoffBlock, missingMarks, restoreMarks, unsourced, redact, buildResearchRequest, relayText, requestIdFrom, parseResearchReply, researchCacheKey,
-    checklistOf, sequelDirections, revisionWindow, revisionNote, outlierOf, splitWords, cleanRule, matchRules, relatedRules, cleanEvent, stateProblem, normalizeState, normalizeRules, applyOp, applyRuleOp, slim, errorText,
+    materialItems, handoffBlock, missingMarks, restoreMarks, unsourced, redact, materialBlock, buildResearchRequest, relayText, requestIdFrom, parseResearchReply, researchCacheKey,
+    checklistOf, sequelDirections, revisionWindow, revisionNote, outlierOf, isReplyPost, searchOwn, relatedOwn, splitWords, cleanRule, matchRules, relatedRules, cleanEvent, stateProblem, normalizeState, normalizeRules, applyOp, applyRuleOp, slim, errorText,
   };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { opportunity: api });

@@ -116,6 +116,7 @@
   window.XP.opportunityHost = {
     place: 'x',
     getHandle: () => handle,
+    login: () => detectHandle(),
     getAcct: () => acct,
     getUi: () => ui,
     render: () => renderCopilotUi(),

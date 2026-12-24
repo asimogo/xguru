@@ -114,9 +114,10 @@
 
   /* ---------- X 页面上的入口 ---------- */
 
-  const workbenchButton = (h) => {
+  /** n：今天的简报还有几条没处理 */
+  const workbenchButton = (n, h) => {
     const x = helpers(h);
-    return x.btn('opp-workbench', `${x.L('选题工作台', 'Workbench')} ↗`, {}, { cls: 'mini-act opp-tab', title: x.L('在新标签页里整理选题：读者在问什么、哪些说法要先核实、你能多写什么。打开它不联网、不调用 AI', 'Opens in a new tab: what readers ask, what to verify and what you can add. Opening it uses no network and no AI') });
+    return x.btn('opp-workbench', `${x.L('选题工作台', 'Workbench')}${n ? x.L(` · 简报 ${n} 条`, ` · ${n} new`) : ''} ↗`, {}, { cls: 'mini-act opp-tab', title: x.L('在新标签页里整理选题：读者在问什么、哪些说法要先核实、你能多写什么。打开它不联网、不调用 AI', 'Opens in a new tab: what readers ask, what to verify and what you can add. Opening it uses no network and no AI') });
   };
 
   /** 热点行：没收过的点一下收进工作台；收过的再点就去看它 */
@@ -443,13 +444,37 @@
     </div>${ai.dropped.length ? `<div class="opp-meta">${L('没有采用的部分', 'Rejected parts')}${L('：', ': ')}${esc(ai.dropped.slice(0, 5).map((t) => dropText(t, x)).join(L('；', '; ')))}</div>` : ''}${aiResult(v, x)}`;
   }
 
+  /** 自己的一条帖子：帖子还是回复 · 多久以前 · 多少次曝光 */
+  function postFacts(p, x) {
+    const { L } = x;
+    const kind = OP().isReplyPost(p) ? L('回复', 'Reply') : p.kind === 'article' ? L('长文', 'Article') : L('帖子', 'Post');
+    return [kind, x.fmtAgo(p.createdAt, x.now), p.impressions > 0 ? L(`${x.fmtCount(p.impressions)} 次曝光`, `${x.fmtCount(p.impressions)} impressions`) : ''].filter(Boolean).join(' · ');
+  }
+
+  /** 搜自己帖子的那一行：输入框、搜索、清除 */
+  const findRow = (x, field, value, find, reset, on) => `<div class="opp-row">${x.input(field, value, x.L('搜自己发过的帖子，或粘贴链接', 'Search your posts, or paste a link'), { enter: find })}${x.btn(find, x.L('搜索', 'Search'), {})}${on ? x.btn(reset, x.L('清除', 'Clear'), {}) : ''}</div>`;
+
+  const foundText = (total, shown, x) => (total > shown ? x.L(`找到 ${total} 条，先列最近的 ${shown} 条，多写几个字可以缩小范围`, `${total} found, showing the latest ${shown}; add words to narrow down`) : x.L(`找到 ${total} 条`, `${total} found`));
+  const noneText = (words, x) => x.L(`没有找到同时带有这些字的帖子：${x.esc(words)}`, `No post contains all of: ${x.esc(words)}`);
+
+  function ownLists(v, f, x) {
+    const { L, esc } = x;
+    const row = (p, why) => `<div class="opp-line"><span>${esc(x.short(p.title || p.text, 80) || p.id)}<span class="opp-meta">${postFacts(p, x)}${why ? L(` · 回复了来源里的 @${esc(why)}`, ` · replies to @${esc(why)} in the sources`) : ''}</span></span>${x.btn('opp-own-pick', L('是这条', 'This one'), { v: p.id })}</div>`;
+    const part = (title, rows) => (rows.length ? `<div class="wb-part"><h2>${title}</h2>${rows.join('')}</div>` : '');
+    if (f.query) return f.total ? part(foundText(f.total, f.hits.length, x), f.hits.map((p) => row(p))) : `<div class="opp-meta">${noneText(f.query, x)}</div>`;
+    if (!f.count) return '';
+    return (part(L('像是在写这件事的', 'Looks related'), f.related.map((r) => row(r.post, r.target))) + part(L('这之后发的帖子', 'Posted since'), f.recent.map((p) => row(p))) || `<div class="opp-meta">${L('这件事之后还没有新帖子。', 'No new posts since.')}</div>`)
+      + `<div class="opp-meta">${L('普通回复没有列在这里，要找就搜。', 'Other replies are not listed; search to find them.')}</div>`;
+  }
+
   function ownBody(v, x) {
     const { L, esc } = x;
-    const { ownPost: p, ownChoices, w } = v.detail;
+    const { ownPost: p, ownFind: f, w } = v.detail;
     if (p) return `<div class="opp-item"><div class="opp-text">${esc(x.short(p.text, 100) || p.id)}</div><div class="opp-acts">${x.btn('opp-seq-pick', L('给这条找续写方向', 'Find a follow-up'), { v: p.id }, { cls: 'chip-xs pri' })}${x.btn('opp-own-clear', L('解除关联', 'Unlink'), {})}</div></div>`;
     return `<div class="opp-meta">${L('发布后，把这件事和你自己的帖子连起来，方便以后续写。别人的帖子不能作为续篇的原帖。', 'After publishing, link this to your own post so you can follow up later. Other people’s posts cannot be a follow-up’s original.')}</div>
-      ${ownChoices.map((c) => `<div class="opp-line"><span>${esc(x.short(c.text, 44) || c.id)}</span>${x.btn('opp-own-pick', L('是这条', 'This one'), { v: c.id })}</div>`).join('')}
-      <div class="opp-row">${x.input('w:ownRef', w.f.ownRef, ownChoices.length ? L('或粘贴自己帖子的链接', 'Or paste a link to your post') : L('粘贴自己帖子的链接', 'Paste a link to your post'), { enter: 'opp-own-find' })}${x.btn('opp-own-find', L('核对', 'Check'), {})}</div>`;
+      ${findRow(x, 'w:ownRef', w.f.ownRef, 'opp-own-find', 'opp-own-reset', f.query)}
+      ${ownLists(v, f, x)}
+      <div class="opp-meta">${f.count ? L(`从 @${esc(v.o.handle)} 存在本机的 ${f.count} 条里找，不联网${f.syncedAt ? `（「内容」页上次同步：${x.fmtAgo(f.syncedAt, x.now)}）` : ''}。刚发的没有列出来时，在 X 上打开一次自己的主页，再回来看。`, `Searches the ${f.count} posts of @${esc(v.o.handle)} stored on this computer, offline${f.syncedAt ? `; Content last synced ${x.fmtAgo(f.syncedAt, x.now)}` : ''}. Missing a new post? Open your own profile on X once, then come back.`) : L(`本机还没有 @${esc(v.o.handle)} 的帖子。在 X 上打开「内容」页或自己的主页，再回来看。`, `No posts of @${esc(v.o.handle)} on this computer yet. Open the Content page or your profile on X, then come back.`)}</div>`;
   }
 
   function detailMain(v, x) {
@@ -516,9 +541,14 @@
 
   function sequelSide(v, x) {
     const { L, esc } = x;
+    const { found: f } = v;
     const on = v.o.seq ? v.o.seq.parentId : '';
-    return `<div class="sub-status">${L('选一条自己发过的帖子。只列出 X 页面已经同步到的。', 'Pick one of your own posts. Only posts already synced from X are listed.')}</div>
-      ${v.posts.length ? v.posts.map((p) => x.btn('opp-seq-pick', `<b class="wb-t">${esc(x.short(p.text, 80))}</b><span class="wb-m">${x.fmtAgo(p.createdAt, x.now)}${p.type === 'reply' ? L(' · 回复', ' · reply') : ''}</span>`, { v: p.id }, { cls: 'wb-row', cur: String(p.id) === on })).join('') : `<div class="empty-card">${L('还没有同步到你的帖子。在 X 上打开一次自己的主页就有了。', 'None of your posts are synced yet. Open your profile on X once.')}</div>`}`;
+    if (!f.count) return `<div class="empty-card">${L('还没有同步到你的帖子。在 X 上打开一次「内容」页就有了。', 'None of your posts are synced yet. Open the Content page on X once.')}</div>`;
+    const status = f.query ? (f.total ? foundText(f.total, f.rows.length, x) : noneText(f.query, x))
+      : L(`选一条自己发过的帖子，下面是最近的 ${f.rows.length} 条。${f.hidden ? '回复没有列出来，要找就搜。' : ''}`, `Pick one of your own posts. The latest ${f.rows.length} are below.${f.hidden ? ' Replies are not listed; search to find them.' : ''}`);
+    return `${findRow(x, 'o:seqFind', v.o.f.seqFind, 'opp-mine-find', 'opp-mine-reset', f.query)}
+      <div class="sub-status">${status}${f.fresh ? L(`。另有 ${f.fresh} 条刚发的，等「内容」页同步到才能续写`, `. ${f.fresh} more just posted; they can be followed up once the Content page syncs them`) : ''}</div>
+      ${f.rows.map((p) => x.btn('opp-seq-pick', `<b class="wb-t">${esc(x.short(p.title || p.text, 80))}</b><span class="wb-m">${postFacts(p, x)}</span>`, { v: p.id }, { cls: 'wb-row', cur: String(p.id) === on })).join('')}`;
   }
 
   function sequelMain(v, x) {
@@ -552,6 +582,68 @@
     return sv.directions.length ? sv.directions.map((d, i) => `<div class="opp-item"><div class="opp-meta">${x.tag(OP().DIRECTIONS[d.id][x.lang])}</div><div class="opp-meta">${L('沿用', 'Keeps')}${L('：', ': ')}${esc(x.T(d.keep).replace(/^沿用/, ''))}</div><div class="opp-meta">${L('新增', 'Adds')}${L('：', ': ')}${esc(x.T(d.gain))}</div><div class="opp-meta">${L('还缺', 'Needs')}${L('：', ': ')}${esc(x.T(d.lack))}</div><div class="opp-acts">${x.btn('opp-seq-dir', L('按这个写', 'Use this'), { v: i })}</div></div>`).join('') : `<div class="opp-meta">${L('还没有新反馈或新材料。只换标题不建议再发一条。', 'No new feedback or material yet. A new title alone is not worth another post.')}</div>`;
   }
 
+  /* ---------- 今日简报 ---------- */
+
+  /** 没备好的原因，或现在的进度 */
+  function briefStatus(b, x) {
+    const { L } = x;
+    const { run, usage, limits } = b;
+    if (b.busy) return L('正在后台准备，好一条出现一条。', 'Preparing in the background. Items appear one by one.');
+    const text = {
+      stale_hot: L('热点有一阵没更新了。在 X 上打开「热点」刷新一下，就会接着准备。', 'The hot list is out of date. Refresh it on X and preparation continues.'),
+      no_topic: L('热点里暂时没有值得写的新选题，稍后会自动再看。', 'Nothing worth writing in the hot list right now. It will check again later.'),
+      manual_mode: L('现在是手动转交模式，后台不能自动调用 AI。到设置的「AI 模型」里换成 API 或 ChatGPT 账号。', 'AI is in manual mode, so nothing can run in the background. Switch to an API or ChatGPT account in settings.'),
+      budget_exhausted: L('今天的 AI 每日预算用完了，明天再备。', 'Today’s AI budget is used up. It continues tomorrow.'),
+      brief_quota: L(`今天的 ${limits.ai} 次 AI 调用用完了，明天再备。`, `Today’s ${limits.ai} AI calls are used up. It continues tomorrow.`),
+      ai_not_ready: x.T(run.text),
+    }[run.code];
+    if (run.status === 'failed') return `${L('AI 这次没有成功', 'The AI call failed')}${run.text ? `${L('：', ': ')}${x.T(run.text)}` : ''}${usage.ai < limits.ai ? L(' 半小时后会自动再试。', ' It retries in half an hour.') : ''}`;
+    if (text || b.fresh && b.items.length) return text || '';
+    return L('今天的还没开始。早上 5 点以后，X 页面开着时会自动准备。', 'Not started yet. It runs after 5 am while an X page is open.');
+  }
+
+  function briefCard(v, it, x) {
+    const { L, esc } = x;
+    const { o } = v;
+    const on = o.pick[it.id] || 0;
+    const url = `https://x.com/${it.author || 'i/web'}/status/${it.id}`;
+    const facts = [it.authors > 1 ? L(`${it.authors} 位作者在说这件事`, `${it.authors} authors on this`) : '', it.replies ? L(`${x.fmtCount(it.replies)} 条回复`, `${x.fmtCount(it.replies)} replies`) : '', it.publishedAt ? L(`${x.fmtAgo(it.publishedAt, x.now)}发布`, `posted ${x.fmtAgo(it.publishedAt, x.now)}`) : ''].filter(Boolean);
+    const part = (title, body) => `<div class="br-part"><h3>${title}</h3>${body}</div>`;
+    const readers = it.readers.length ? `<ul>${it.readers.map((r) => `<li>${esc(r.question)}${r.askers > 1 ? ` <span class="opp-meta">${L(`${r.askers} 人问到`, `asked by ${r.askers}`)}</span>` : ''}</li>`).join('')}</ul>`
+      : `<p class="opp-meta">${it.sample ? L(`读到 ${it.sample} 条评论，没有还没答清楚的问题。`, `${it.sample} comment(s) read, no open question.`) : L('还没读到评论，不知道读者在问什么。', 'No comments read yet, so reader questions are unknown.')}</p>`;
+    const verify = it.verify.length ? `<ul>${it.verify.map((c) => `<li><b>${esc(c.figure)}</b> ${esc(c.claim)}${c.where ? `<div class="opp-meta">${L('去哪里核对：', 'Where to check: ')}${esc(c.where)}</div>` : ''}</li>`).join('')}</ul>` : `<p class="opp-meta">${L('没有挑出要核实的数字。', 'No figure was flagged.')}</p>`;
+    return `<article class="opp-item br-card">
+      <h2>${esc(it.topic)}</h2>
+      <div class="opp-meta">${[esc(`@${it.author}`), ...facts.map(esc)].join(' · ')} · ${x.link(url, L('原帖 ↗', 'Original ↗'))}</div>
+      ${it.why ? part(L('为什么值得写', 'Why it is worth writing'), `<p>${esc(it.why)}</p>`) : ''}
+      ${part(L('读者在问', 'Readers ask'), readers)}
+      ${part(L('动笔前先核实', 'Verify first'), verify)}
+      ${part(L('选一个角度', 'Pick an angle'), `<div class="br-angles" role="group" aria-label="${L('角度', 'Angle')}">${it.angles.map((a, i) => x.btn('opp-brief-angle', `<b>${esc(a.title)}</b><span>${esc(a.gain)}</span><em>${esc((OP().FORMATS[a.format] || OP().FORMATS.post)[x.lang])}</em>`, { v: it.id, k: String(i) }, { cls: `br-angle${i === on ? ' on' : ''}`, on: i === on })).join('')}</div>`)}
+      ${part(L('你只需要补这一句', 'Add just this one line'), `<p class="opp-q">${esc(it.ask)}</p>${x.area(`b:${it.id}`, o.say[it.id], it.ask, { rows: 2, max: 300, ph: L('写你自己知道的，AI 不会替你写这一句', 'Write what you know. AI will not write this for you') })}`)}
+      <div class="opp-acts">${x.btn('opp-brief-write', L('去 X 写', 'Write on X'), { v: it.id }, { cls: 'chip-xs pri', off: o.sending, title: L('到 X 上打开写稿面板并带上这些材料；点生成按钮之前不调用 AI', 'Opens the drafting panel on X with this material. No AI until you press generate') })}${x.btn('opp-brief-detail', L('看详情', 'Details'), { v: it.id })}${x.btn('opp-brief-skip', L('跳过', 'Skip'), { v: it.id })}</div>
+    </article>`;
+  }
+
+  function briefPage(v, x) {
+    const { L, esc } = x;
+    const b = v.brief;
+    const status = briefStatus(b, x);
+    const left = b.items.filter((it) => it.status === 'new');
+    const done = b.items.filter((it) => it.status !== 'new');
+    const s = b.stats;
+    const rare = s.days >= 10 && s.used * 5 < s.made;
+    const settings = ['manual_mode', 'ai_not_ready', 'budget_exhausted'].includes(b.run.code) && !b.busy ? x.btn('opp-settings', L('打开设置', 'Open settings'), {}) : '';
+    return `<div class="wb-head br-head"><h1>${b.day && !b.fresh && b.items.length ? L(`上一次的简报（${esc(b.day)}）`, `Last brief (${esc(b.day)})`) : L('今日简报', 'Today’s brief')}</h1>
+        ${b.busy || !b.canRun ? '' : x.btn('opp-brief-run', b.fresh && b.items.length ? L('再找', 'Find more') : L('现在备', 'Prepare now'), {}, { cls: 'mini-act', title: L('用今天剩下的次数准备', 'Uses what is left of today’s calls') })}</div>
+      <p class="opp-meta">${L(`每天最多 ${b.limits.items} 条：挑一条，补一句，去 X 写。今天用了 AI ${b.usage.ai}/${b.limits.ai} 次${v.flags.fx ? `，自动查了 ${b.usage.fx}/${b.limits.fx} 条帖子的评论` : ''}。`, `Up to ${b.limits.items} a day: pick one, add a line, write on X. Today: ${b.usage.ai}/${b.limits.ai} AI calls${v.flags.fx ? `, ${b.usage.fx}/${b.limits.fx} comment lookups` : ''}.`)}</p>
+      ${status ? `<div class="cp-note${b.run.status === 'failed' && !b.busy ? ' err' : ''}" role="status">${esc(status)}${settings ? `<div class="opp-acts">${settings}</div>` : ''}</div>` : ''}
+      ${left.map((it) => briefCard(v, it, x)).join('')}
+      ${b.fresh && b.items.length && !left.length ? `<div class="empty-card">${L('今天的都处理完了。', 'All done for today.')}</div>` : ''}
+      ${done.length ? `<div class="wb-part"><h2>${L('处理过的', 'Handled')}</h2>${done.map((it) => `<div class="opp-line"><span>${x.tag(it.status === 'used' ? L('拿去写了', 'Opened on X') : L('跳过', 'Skipped'), it.status === 'used' ? 'ok' : '')}${esc(it.topic)}</span>${x.btn('opp-brief-back', L('放回去', 'Put back'), { v: it.id }, { cls: 'rp-link' })}</div>`).join('')}</div>` : ''}
+      ${s.made ? `<p class="opp-meta br-stats">${L(`近 14 天：备了 ${s.made} 条，拿去写了 ${s.used} 条，跳过 ${s.skipped} 条。`, `Last 14 days: ${s.made} prepared, ${s.used} opened on X, ${s.skipped} skipped.`)}${rare ? L('用得不多，可以在设置里关掉，省下 AI 调用。', ' Rarely used: you can turn it off in settings to save AI calls.') : ''}</p>` : ''}
+      <p class="opp-meta">${L('内容由 AI 根据已读到的帖子和评论归纳，数字没有核实过。', 'Summarised by AI from posts and comments already read. Figures are not verified.')}</p>`;
+  }
+
   /* ---------- 工作台整页 ---------- */
 
   const GUIDE = {
@@ -574,7 +666,7 @@
   function topBar(v, x) {
     const { L, esc } = x;
     const { o } = v;
-    const tabs = [['ideas', L('选题', 'Topics')], ['sequel', L('续写', 'Follow-ups')], ['rules', L('改稿规则', 'Rules')]];
+    const tabs = [['brief', `${L('今日简报', 'Today’s brief')}${v.briefs ? `<em>${v.briefs}</em>` : ''}`], ['ideas', L('选题', 'Topics')], ['sequel', L('续写', 'Follow-ups')], ['rules', L('改稿规则', 'Rules')]].filter(([id]) => id !== 'brief' || v.flags.brief === o.handle);
     const accounts = v.accounts || [];
     const who = accounts.length > 1 ? x.select({ doing: 'wb-account', value: o.handle, label: L('账号', 'Account'), options: accounts.map((a) => [a, `@${a}`]) }) : `<span class="wb-who">@${esc(o.handle)}</span>`;
     return `<div class="wb-brand">${L('选题工作台', 'Topic workbench')}</div>
@@ -597,6 +689,7 @@
     if (v.loading) return Object.assign(out, { main: `<div class="empty-card">${x.L('正在读取本机的研究记录…', 'Loading saved research…')}</div>` });
     const broken = o.loadError && o.loadError !== 'unavailable' ? x.note(OP().errorText(o.loadError), 'err') : '';
     if (o.view === 'rules') return Object.assign(out, { main: broken + rulesPage(v, x) });
+    if (o.view === 'brief') return Object.assign(out, { open: true, main: broken + briefPage(v, x) });
     if (o.view === 'sequel') return Object.assign(out, { open: Boolean(v.sequel), side: sequelSide(v, x), main: broken + (v.sequel ? sequelMain(v, x) : guide('sequel', x)) });
     return Object.assign(out, { open: Boolean(v.detail || o.importOpen), side: ideasSide(v, x), main: broken + (o.importOpen ? importForm(o, x) : v.detail ? detailMain(v, x) : guide('ideas', x)) });
   }

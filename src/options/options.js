@@ -23,6 +23,7 @@
   const store = XS && typeof chrome !== 'undefined' && chrome.storage ? XS.createStore(chrome.storage.local) : null;
 
   const state = {
+    oppAccounts: [],
     section: 'strategy',
     config: null,
     strategies: [],
@@ -1387,6 +1388,14 @@
 
   /* ---------- 选题工作台（docs/ARCHITECTURE.md §7.25） ---------- */
 
+  /** 本机有数据的账号，上次用的排第一：给「每日选题简报」选为谁准备 */
+  async function loadOppAccounts() {
+    const all = await chrome.storage.local.get(null).catch(() => ({}));
+    const list = Object.keys(all).filter((k) => /^acct:[a-z0-9_]{1,15}$/.test(k)).map((k) => k.slice(5)).sort();
+    const last = String(all.lastHandle || '').replace(/^@+/, '').toLowerCase();
+    state.oppAccounts = list.includes(last) ? [last].concat(list.filter((x) => x !== last)) : list;
+  }
+
   async function refreshFxGranted() {
     try {
       state.fxGranted = Boolean(FX_PERMISSION && chrome.permissions && await chrome.permissions.contains({ origins: [FX_PERMISSION] }));
@@ -1418,8 +1427,8 @@
 
     async function onMain(checked) {
       if (checked) return save({ enabled: true }, '已开启选题工作台：点「打开选题工作台」，或在 X 页面的「热点」里打开');
-      // 关掉总入口时，联网与 AI 两个开关一起关，下次要重新打开
-      await save({ enabled: false, fx: false, ai: false }, '已关闭选题工作台');
+      // 关掉总入口时，联网、AI 与每日简报一起关，下次要重新打开
+      await save({ enabled: false, fx: false, ai: false, brief: false }, '已关闭选题工作台');
       return dropFxPermission().then(render);
     }
 
@@ -1432,7 +1441,7 @@
       const grant = FX_PERMISSION && chrome.permissions && chrome.permissions.request ? chrome.permissions.request({ origins: [FX_PERMISSION] }) : Promise.resolve(false);
       Promise.resolve(grant).then(async (granted) => {
         await refreshFxGranted();
-        if (granted) await save({ fx: true }, '已开启：只在你点击时查询');
+        if (granted) await save({ fx: true }, o.brief ? '已开启：你点「补充」时查询，每日简报每天最多自动查 5 条' : '已开启：只在你点击时查询');
         else {
           setStatus('没有授权访问 api.fxtwitter.com，保持关闭', true);
           render();
@@ -1441,6 +1450,17 @@
         setStatus(`授权失败：${(e && e.message) || e}`, true);
         render();
       });
+    }
+
+    /** 每日简报：要能自动调用的 AI，所以连同「用 AI 分析选题」一起打开 */
+    function onBrief(checked) {
+      if (!checked) return save({ brief: false }, '已关闭每日选题简报，已经备好的留着');
+      const who = o.briefFor && state.oppAccounts.includes(o.briefFor) ? o.briefFor : state.oppAccounts[0] || '';
+      if (!who) {
+        setStatus('还没有认出你的账号：先打开 x.com 并登录，再回来打开', true);
+        return render();
+      }
+      return save({ ai: true, brief: true, briefFor: who }, `已开启每日选题简报，为 @${who} 准备${o.ai ? '' : '；「用 AI 分析选题」也一起打开了'}`);
     }
 
     const own = h('input', { type: 'text', value: (o.own || []).map((x) => `@${x}`).join(' '), placeholder: '例如 @my_second @my_old_name', autocomplete: 'off', spellcheck: 'false' });
@@ -1452,7 +1472,7 @@
     };
 
     async function onClearPart(scope) {
-      const what = scope === 'rules' ? '所有账号的改稿规则' : '所有账号的选题研究（收集的帖子、评论、主张与证据、角度和手动整理）';
+      const what = scope === 'rules' ? '所有账号的改稿规则' : '所有账号的选题研究（收集的帖子、评论、主张与证据、角度、手动整理和每日简报）';
       if (!window.confirm(`清除${what}？\n\n只清这一项，其他数据不动。不可撤销。`)) return;
       const removed = await store.clear({ scope });
       if (scope === 'research') await sendMessage({ type: 'xcos:opp-forget' }); // 只在浏览器内存里收着的也一起丢掉
@@ -1460,18 +1480,28 @@
     }
 
     const fxOn = Boolean(o.enabled && o.fx);
+    const briefOn = Boolean(o.enabled && o.ai && o.brief);
+    const aiMode = cfg.ai || {};
+    const briefAi = !aiMode.enabled ? '「AI 模型」还没有打开，简报暂时不会准备。' : aiMode.mode === 'manual' ? '「AI 模型」现在是手动转交，后台不能自动调用，简报暂时不会准备。换成 API 或 ChatGPT 账号后会自动开始。' : '';
+    const accounts = state.oppAccounts.includes(o.briefFor) || !o.briefFor ? state.oppAccounts : [o.briefFor].concat(state.oppAccounts);
+    const briefFor = h('select', {}, accounts.map((a) => h('option', { value: a, text: `@${a}`, selected: a === o.briefFor })));
+    briefFor.addEventListener('change', () => save({ briefFor: briefFor.value }, `之后为 @${briefFor.value} 准备简报`));
     return h('section', { class: 'card', id: 'opportunity' }, [
       h('h2', { text: '选题工作台' }),
-      h('p', { class: 'hint', text: '一个单独的页面：把说同一件事的帖子合在一起，整理读者还在问什么、哪些说法要先核实、你能多写什么，再回到 X 的写稿面板去写。三个开关分开，默认全关；后两个不开也能用。' }),
+      h('p', { class: 'hint', text: '一个单独的页面：把说同一件事的帖子合在一起，整理读者还在问什么、哪些说法要先核实、你能多写什么，再回到 X 的写稿面板去写。几个开关分开，默认全关；后面三个不开也能用。' }),
       o.enabled && cfg.enabled !== false ? h('div', { class: 'btns' }, [h('button', { type: 'button', class: 'btn pri', text: '打开选题工作台', onclick: () => sendMessage({ type: 'xcos:opp-open', to: {} }) })]) : null,
       row('打开选题工作台', '开启后，X 的「热点」里多一个「选题工作台」按钮，每条热点多一个「+ 研究」：点一下就把这条和已经读到的评论收进去，不打断刷帖。只用已经读到的帖子、你收进来的帖子和你粘贴的内容，全部在本机处理。打开、滚动、排序和切换账号都不会联网，也不会调用 AI。关闭后入口消失，原来的热点榜与写稿不受影响。需要上面的总开关打开。',
         toggle(o.enabled, onMain)),
-      row('用 FxTwitter 补充公开资料', '开启后，在选题工作台里点「补充」时才查询：一条公开帖子、它的作者串、评论，或某位作者最近的帖子与长文。只查别人的公开内容，请求里不带你的账号、登录信息、Cookie、战略或草稿；自己的帖子不能查。',
+      row('用 FxTwitter 补充公开资料', '开启后，在选题工作台里点「补充」时才查询：一条公开帖子、它的作者串、评论，或某位作者最近的帖子与长文。开了下面的「每日选题简报」时，后台每天还会自动查最多 5 条公开帖子的评论。只查别人的公开内容，请求里不带你的账号、登录信息、Cookie、战略或草稿；自己的帖子不能查。',
         toggle(fxOn, onFx, !o.enabled)),
       fxOn && !state.fxGranted ? h('div', { class: 'notice' }, ['浏览器里已经没有 api.fxtwitter.com 的授权，点「补充」不会发出请求。 ', h('button', { type: 'button', class: 'btn', text: '重新授权', onclick: () => onFx(true) })]) : null,
       h('div', { class: 'notice', text: 'FxTwitter 是第三方服务（api.fxtwitter.com），不是 X 官方。它仍然能看到你的 IP 地址、查询时间，以及你查了哪条帖子或哪位作者。关闭开关、收回授权、切换账号或清除数据时，正在进行和排队的查询会一起取消。' }),
       row('用 AI 分析选题', '开启后，选题工作台里出现「分析这组选题」。发送前会列出要发的内容、评论条数、用哪个模型和预计调用几次，点确认才发；也可以在那里复制提示词，自己去问常用的 AI，再把结果贴回来。',
-        toggle(o.enabled && o.ai, (checked) => save({ ai: checked }, checked ? '已开启：只在你点击时分析' : '已关闭 AI 分析'), !o.enabled)),
+        toggle(o.enabled && o.ai, (checked) => save(checked ? { ai: true } : { ai: false, brief: false }, checked ? '已开启：只在你点击时分析' : o.brief ? '已关闭 AI 分析，每日选题简报也一起关了' : '已关闭 AI 分析'), !o.enabled)),
+      row('每日选题简报', '每天早上 5 点以后，只要 X 页面开着，就在后台从你已经读到的热点里备好最多 3 条：为什么值得写、读者在问什么、哪个数字要先核实、两个角度，还有一句只有你能补的话。你挑一条、补一句，再去 X 写。这里只有这一项会不等你点击就联网和调用 AI：每天最多 5 次 AI（也算进「AI 模型」的每日预算），上面的 FxTwitter 打开时每天最多自动查 5 条公开帖子的评论。发给 AI 的内容会去掉账号名和链接，不带你的战略、草稿和经历。它不写草稿、不填入、不发布。',
+        toggle(briefOn, onBrief, !o.enabled)),
+      briefOn ? h('div', { class: 'grid' }, [field('为哪个账号准备', briefFor, { hint: '只为一个账号准备。在 X 上登录这个账号时才会运行。' })]) : null,
+      briefOn && briefAi ? h('div', { class: 'notice', text: briefAi }) : null,
       h('div', { class: 'grid' }, [
         field('自己的其他账号', own, { wide: true, hint: '填了之后，这些账号的帖子也不会被拿去查询。本插件已经知道的自有账号不用填。名单只留在本机，不进备份，也不同步。' }),
       ]),
@@ -1480,7 +1510,7 @@
         h('button', { type: 'button', class: 'btn danger', text: '清除选题研究', onclick: () => onClearPart('research') }),
         h('button', { type: 'button', class: 'btn danger', text: '清除改稿规则', onclick: () => onClearPart('rules') }),
       ]),
-      h('p', { class: 'hint', text: '选题研究与改稿规则只存在本机，不进备份、账号包和云端同步。刚收进来、还没点保存的帖子与评论只在浏览器内存里，关闭浏览器就清除。只有你在写稿面板点「采用这一稿」之后，那一稿的文字才按原来的草稿规则保存；已连接云端同步时会一起同步。' }),
+      h('p', { class: 'hint', text: '选题研究、每日简报与改稿规则只存在本机，不进备份、账号包和云端同步。刚收进来、还没点保存的帖子与评论只在浏览器内存里，关闭浏览器就清除。只有你在写稿面板点「采用这一稿」之后，那一稿的文字才按原来的草稿规则保存；已连接云端同步时会一起同步。' }),
     ]);
   }
 
@@ -1768,6 +1798,7 @@
     await reloadStrategies();
     await refreshAiStatus();
     await refreshFxGranted();
+    await loadOppAccounts();
     state.setupHint = await detectSetupHint();
     render();
     if (hash === 'opportunity') document.getElementById('opportunity').scrollIntoView();

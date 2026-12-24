@@ -40,6 +40,8 @@
     'xcos:syncState': '同步状态本身',
     'xcos:opportunity:': '选题研究记录与摘录，只在这台电脑',
     'xcos:writing-rules:': '个人改稿规则，只在这台电脑',
+    'xcos:brief:': '每日选题简报，只在这台电脑',
+    'xcos:brief-usage': '这台电脑当日的简报次数',
   };
 
   /** acct:<handle> 里按原样合成一项的字段 */

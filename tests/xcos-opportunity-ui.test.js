@@ -14,6 +14,7 @@ const OV = require('../src/content/opportunity-view.js');
 const V = require('../src/content/view.js');
 const O = require('../src/core/xcos-opportunity.js');
 const FX = require('../src/core/xcos-fx.js');
+const BR = require('../src/core/xcos-brief.js');
 const S = require('../src/core/store.js');
 const XS = require('../src/core/xcos-store.js');
 const I = require('../src/core/xcos-sync-items.js');
@@ -95,7 +96,7 @@ function machine(o) {
       { type: 'status', id: ID(3002), text: '我自己的回复 OWNREPLY', author: { id: '99', screen_name: ME, name: 'me' }, created_timestamp: NOW / 1000, replying_to: { screen_name: 'park_a', status: id } }] };
     return { status: 200, url, redirected: false, type: 'cors', headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'application/json' : null) }, text: async () => JSON.stringify(body) };
   } });
-  const deps = { storageArea: area, sessionArea: session, tabs: tabs.api, runtime, now: () => NOW, fxClient, permissions: { contains: async () => c.granted !== false } };
+  const deps = { storageArea: area, sessionArea: session, tabs: tabs.api, runtime, now: () => NOW, fxClient, permissions: { contains: async () => c.granted !== false }, fetchImpl: c.aiFetch };
   const send = (msg, sender) => new Promise((res) => Bg.handleRuntimeMessage(clone(msg), sender || X_SENDER, (r) => res(clone(r)), deps));
   return { area, data, mem, session, tabs, fxCalls, send, listeners, setQuota: (v) => { quota = v; }, holdNet: () => { let go; hold = new Promise((r) => { go = r; }); return () => { hold = null; go(); }; }, config: () => Safety.normalizeConfig(data['xcos:config']) };
 }
@@ -119,7 +120,8 @@ function tabOf(m, c, sender, host, draw) {
   const st = { handle: c.handle || ME, lang: c.lang || 'zh', n: 0 };
   const ctl = UI.createController(Object.assign({
     config: m.config, now: () => (c.clock ? c.clock() : NOW), newId: () => `${c.tab || 't'}${sender.tab.id}-${(st.n += 1)}`, rand: () => 0.42,
-    loadState: async (handle) => ({ events: clone(m.data[O.storageKey(handle)]), rules: clone(m.data[O.rulesKey(handle)]) }),
+    loadState: async (handle) => ({ events: clone(m.data[O.storageKey(handle)]), rules: clone(m.data[O.rulesKey(handle)]), brief: clone(m.data[BR.storageKey(handle)]), briefUsage: clone(m.data[BR.USAGE_KEY]) }),
+    sendBrief: (x) => m.send(x, sender), login: () => (c.login === undefined ? st.handle : c.login),
     sendOp: (handle, store, op) => m.send({ type: 'xcos:opp-op', handle, store, op }, sender),
     sendFx: (x) => m.send(Object.assign({ type: 'xcos:fx-read' }, x), sender), abortFx: (x) => { m.send(Object.assign({ type: 'xcos:fx-abort' }, x), sender); },
     openWorkbench: (to) => m.send({ type: 'xcos:opp-open', to }, sender),
@@ -141,7 +143,7 @@ function tabOf(m, c, sender, host, draw) {
   return { ctl, ui, log, st, html, find, click, type, has: (act, w) => controls(html(w)).some((b) => b.dataset.act === act), text: (w) => decode(html(w).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')), ready: async () => { const s = ctl.session(); if (s) await s.ready; await tick(); } };
 }
 
-const accountOf = (c) => { const a = Object.assign(S.emptyAccount(c.handle || ME), { posts: clone(c.posts || [OWN_POST, OWN_REPLY]) }); if (c.radar !== false) S.mergeRadarData(a, clone(c.radar || STORY), NOW); return a; };
+const accountOf = (c) => { const a = Object.assign(S.emptyAccount(c.handle || ME), { posts: clone(c.posts || [OWN_POST, OWN_REPLY]), pagePosts: clone(c.pagePosts || []) }); if (c.radar !== false) S.mergeRadarData(a, clone(c.radar || STORY), NOW); return a; };
 
 /** X 标签页：侧边栏的小入口、写稿面板、续篇面板 */
 function xTab(m, o) {
@@ -162,7 +164,7 @@ function xTab(m, o) {
   }, (ctl, h, ui) => {
     const v = ctl.copilotView(ui.copilot);
     const sv = ui.copilot && ui.copilot.mode === 'sequel' ? ctl.sequelView(ui.copilot.sequel) : null;
-    return `${v ? OV.copilotHead(v, h) + OV.copilotFoot(v, ui.copilot, h) : ''}${sv ? OV.sequelLink(sv, h) + OV.sequelReview(sv, h) : ''}${ctl.session() ? OV.workbenchButton(h) + STORY.map((x) => OV.rowButton(ctl.rowState(x.id), x.id, h)).join('') + OV.benchmarkButton('park_a', h) : ''}`;
+    return `${v ? OV.copilotHead(v, h) + OV.copilotFoot(v, ui.copilot, h) : ''}${sv ? OV.sequelLink(sv, h) + OV.sequelReview(sv, h) : ''}${ctl.session() ? OV.workbenchButton(ctl.briefCount(), h) + STORY.map((x) => OV.rowButton(ctl.rowState(x.id), x.id, h)).join('') + OV.benchmarkButton('park_a', h) : ''}`;
   });
   m.tabs.onMessage.set(X_TAB, async (msg) => (msg.type === 'xcos:opp-ask' ? t.ctl.answer(msg.handle, msg.ids) : { ok: t.ctl.enabled() }));
   /** 与 main.js 的 takeFromWorkbench 相同的次序：来取 → 打开面板 → 回报结果 */
@@ -186,7 +188,7 @@ function deskTab(m, o) {
     return {
       place: 'workbench', creator: (name, ...a) => { log.calls.push([name]); return creator[name] ? creator[name](...a) : undefined; },
       loadInbox: async (handle) => clone(m.mem[O.inboxKey(handle)]) || null, sendDraft: (x) => m.send(Object.assign({ type: 'xcos:opp-handoff' }, x), DESK_SENDER),
-      askPages: async (handle, ids) => WB.mergeAnswers(await Promise.all(m.tabs.list.filter((t) => t.url.startsWith('https://x.com/')).map((t) => m.tabs.api.sendMessage(t.id, { type: 'xcos:opp-ask', handle, ids }).catch(() => [])))),
+      askPages: async (handle, ids) => O.mergeAnswers(await Promise.all(m.tabs.list.filter((t) => t.url.startsWith('https://x.com/')).map((t) => m.tabs.api.sendMessage(t.id, { type: 'xcos:opp-ask', handle, ids }).catch(() => [])))),
       aiStatus: async () => ({ ready: true, reason: '', channel: '测试模型' }), aiChat: async (req) => { log.ai.push(req); return typeof c.reply === 'function' ? c.reply(req) : { ok: false, error: '没有模型' }; }, aiAbort: (id) => { log.calls.push(['abort', id]); },
     };
   }, (ctl, h) => { const v = ctl.pageView(); if (!v) return ''; const b = OV.board(v, h); return b.top + b.side + b.main + b.toast; });
@@ -572,6 +574,41 @@ test('T10 只有本人已同步的帖子能当续篇原帖；别人的、没同�
   assert.equal(p.ctl.session().seq.parentId, OWN_REPLY.id);
   assert.equal(await p.ctl.onAction('opp-seq-pick', { v: ID(1001) }), false, '别人的帖子不能拿来续写');
   assert.equal(m.fxCalls.length, 0, '本人的帖子不对外查询');
+});
+
+test('我后来发的帖子：直接搜当前账号，不联网；不相干的回复不列；刚发的从主页上看到的里找', async () => {
+  const acct = { handle: ME, updated: { content: NOW - 2 * H }, posts: [
+    { id: ID(2101), kind: 'reply', text: '@reader_x 这个点子很好呢！', createdAt: NOW - H, impressions: 5 },
+    { id: ID(2102), kind: 'reply', text: '@reader_y 人家要的是钱到账', createdAt: NOW - H + 1, impressions: 9 },
+    { id: ID(2103), kind: 'post', text: '周末吃了一碗鸭肉粉', createdAt: NOW - H + 2, impressions: 1200 },
+    { id: ID(2104), kind: 'post', text: '很久以前寫過一次夜班房租', createdAt: NOW - 60 * 24 * H, impressions: 88 },
+  ], pagePosts: [{ id: ID(2105), kind: 'post', text: '刚发的：夜班工人的房租我又算了一遍', createdAt: NOW - 60000, impressions: 3 }], radar: { updatedAt: NOW - 60000, items: STORY } };
+  const m = machine({ data: { [`acct:${ME}`]: acct } });
+  const p = page(m, { posts: acct.posts, pagePosts: acct.pagePosts });
+  await openStory(p);
+  await p.click('opp-sec', { v: 'own' });
+  assert.ok(!/这个点子很好|人家要的是钱/.test(p.html()), '不相干的回复不列');
+  assert.match(p.html(), /鸭肉粉/);
+  assert.match(p.html(), /刚发的：夜班工人/);
+  assert.match(p.html(), /存在本机的 5 条里找，不联网/);
+  p.type('w:ownRef', '房租 夜班');
+  await p.click('opp-own-find');
+  const f = p.ctl.pageView().detail.ownFind;
+  assert.deepEqual(f.hits.map((x) => x.id), [ID(2105), ID(2104)], '简繁都能搜到，旧的也在');
+  assert.match(p.html(), /找到 2 条/);
+  p.type('w:ownRef', '点子');
+  await p.click('opp-own-find');
+  assert.match(p.html(), /这个点子很好/);
+  p.type('w:ownRef', '没有这句 <b>');
+  await p.click('opp-own-find');
+  assert.match(p.html(), /没有找到同时带有这些字的帖子：没有这句 &lt;b&gt;/);
+  await p.click('opp-own-reset');
+  assert.equal(p.ctl.pageView().detail.ownFind.query, '');
+  await p.click('opp-own-pick', { v: ID(2105) });
+  assert.equal(p.ctl.pageView().detail.ownPost.id, ID(2105), '主页上看到的也能关联');
+  await p.click('opp-seq-pick', { v: ID(2105) });
+  assert.match(p.html(), /还没进「内容」页的数据/);
+  assert.deepEqual([m.fxCalls.length, m.tabs.opened.length], [0, 0]);
 });
 
 test('T10 订正窗口：两小时内可以复查、当天可以记订正，过后不再出现；没有可靠读数时不给倍数', async () => {
@@ -998,14 +1035,14 @@ test('工作台自己算的行动限制与 X 页面同口径；两边不一致�
   const source = O.sourceFrom(STORY[0], 'page');
   const strategy = { id: 's', version: 1, blockedHandles: ['park_a'], coreTracks: [], extendedTracks: [], excludedDomains: [], contentLanguages: [], evaluation: {} };
   const base = { id: source.id, source, data: null, strategy: null, handle: ME, engage: false, now: NOW };
-  assert.deepEqual(WB.localGate(base), { action: '', hardBlock: false, handled: '' });
-  assert.equal(WB.localGate(Object.assign({}, base, { strategy })).hardBlock, true, '黑名单作者');
-  assert.equal(WB.localGate(Object.assign({}, base, { data: { handled: { [source.id]: { choice: 'SKIP' } }, evaluations: {} } })).handled, 'SKIP');
+  assert.deepEqual(O.localGate(base), { action: '', hardBlock: false, handled: '' });
+  assert.equal(O.localGate(Object.assign({}, base, { strategy })).hardBlock, true, '黑名单作者');
+  assert.equal(O.localGate(Object.assign({}, base, { data: { handled: { [source.id]: { choice: 'SKIP' } }, evaluations: {} } })).handled, 'SKIP');
   const ok = { action: 'REPLY', hardBlock: false, handled: '' };
   assert.equal(O.stricter(ok, { action: 'VERIFY_FIRST' }).action, 'VERIFY_FIRST');
   assert.equal(O.stricter({ action: 'SKIP' }, ok).action, 'SKIP');
   assert.equal(O.stricter(ok, null).action, 'REPLY');
-  const both = WB.mergeAnswers([[{ id: '1', source: null, replies: [{ id: '9', text: 'a' }], gate: { action: 'SKIP' } }], [{ id: '1', source, replies: [{ id: '9', text: 'a' }, { id: '8', text: 'b' }], gate: ok }]]);
+  const both = O.mergeAnswers([[{ id: '1', source: null, replies: [{ id: '9', text: 'a' }], gate: { action: 'SKIP' } }], [{ id: '1', source, replies: [{ id: '9', text: 'a' }, { id: '8', text: 'b' }], gate: ok }]]);
   assert.equal(both.length, 1);
   assert.deepEqual([both[0].gate.action, both[0].replies.length, both[0].source.id], ['SKIP', 2, source.id]);
 });
@@ -1030,11 +1067,229 @@ test('没保存的材料会提醒；换着看几条自己的帖子时，各自�
   await p.click('opp-view', { v: 'sequel' });
   await p.click('opp-seq-pick', { v: OWN_POST.id });
   p.type('s:records', '写了一半');
+  assert.deepEqual(p.ctl.pageView().found.rows.map((x) => x.id), [OWN_POST.id], '回复默认不列');
+  p.type('o:seqFind', '末班車');
+  await p.click('opp-mine-find');
   await p.click('opp-seq-pick', { v: OWN_REPLY.id });
   assert.equal(p.ctl.pageView().sequel.box.records, '');
+  p.type('s:records', '回复这条也写了一半');
+  await p.click('opp-mine-reset');
   await p.click('opp-seq-pick', { v: OWN_POST.id });
   assert.equal(p.ctl.pageView().sequel.box.records, '写了一半');
+  await p.click('opp-seq-pick', { v: OWN_REPLY.id });
+  assert.equal(p.ctl.pageView().sequel.box.records, '回复这条也写了一半', '打开过的回复清掉搜索后还在列表里');
   assert.equal(p.ctl.unsaved(), true);
+});
+
+test('续写页也能搜自己的帖子：默认只列帖子与长文，回复搜得到并标明；链接直接打开；刚发的说明要等', async () => {
+  const posts = Array.from({ length: 40 }, (_, i) => ({ id: ID(2200 + i), kind: i % 4 ? 'reply' : 'post', text: i % 4 ? `@reader_${i} 第 ${i} 条回复` : `第 ${i} 篇：夜班房租怎么算`, createdAt: NOW - (i + 1) * H, impressions: i * 100 }));
+  const m = machine({ data: { [`acct:${ME}`]: { handle: ME, posts } } });
+  const p = page(m, { posts, pagePosts: [{ id: ID(2300), kind: 'post', text: '刚发的夜班房租', createdAt: NOW - 1000, impressions: 1 }] });
+  await p.ready();
+  await p.click('opp-view', { v: 'sequel' });
+  assert.equal(p.ctl.pageView().found.rows.length, 10);
+  assert.ok(!/条回复</.test(p.html()));
+  assert.match(p.html(), /回复没有列出来，要找就搜/);
+  p.type('o:seqFind', '回复');
+  await p.click('opp-mine-find');
+  assert.match(p.html(), /找到 30 条/);
+  assert.match(p.html(), /回复 · .*100 次曝光/);
+  p.type('o:seqFind', '夜班 房租');
+  await p.click('opp-mine-find');
+  assert.match(p.html(), /找到 10 条。另有 1 条刚发的，等「内容」页同步到才能续写/);
+  p.type('o:seqFind', '<i>没有');
+  await p.click('opp-mine-find');
+  assert.match(p.html(), /没有找到同时带有这些字的帖子：&lt;i&gt;没有/);
+  for (const [ref, re] of [[`https://x.com/park_a/status/${ID(1001)}`, /不在本机已同步的本人帖子里/], ['https://x.com/park_a', /没认出帖子链接或编号/], [`https://x.com/${ME}/status/${ID(2300)}`, /还没进「内容」页的数据/]]) {
+    p.type('o:seqFind', ref);
+    await p.click('opp-mine-find');
+    assert.match(p.html(), re);
+    assert.equal(p.ctl.pageView().sequel, null, ref);
+  }
+  p.type('o:seqFind', `https://x.com/${ME}/status/${ID(2201)}`);
+  await p.click('opp-mine-find');
+  assert.equal(p.ctl.session().seq.parentId, ID(2201), '回复的链接也能直接打开');
+  assert.deepEqual([m.fxCalls.length, m.tabs.opened.length], [0, 0]);
+  const only = page(machine(), { posts: posts.filter((x) => x.kind === 'reply').slice(0, 3) });
+  await only.ready();
+  await only.click('opp-view', { v: 'sequel' });
+  assert.equal(only.ctl.pageView().found.rows.length, 3, '只有回复时照样列出来');
+});
+
+/* ---------- 每日选题简报（docs/ARCHITECTURE.md §7.26） ---------- */
+
+const BRIEF_KEY = BR.storageKey(ME);
+const EXTRA = [
+  tw(1010, 'dev_g', '蓝鲸编辑器新版把免费额度从 500 次改成 200 次，老用户下个月开始执行。', 4),
+  tw(1011, 'rail_h', '河内到北宁的城际线试运行，单程票价 3.5 万盾，全程 40 分钟，早上七点首班。', 5),
+];
+/** 照着资料区写的一份回复；没有评论时不写读者问题 */
+const briefReply = (user) => {
+  const figure = (/一期投资额调整为 (3 亿元)/.exec(user) || /改成 (200 次)/.exec(user) || /票价 (3\.5 万盾)/.exec(user) || [])[1];
+  const ref = (/\[(S\d)\][^[]*(?:调整为 3 亿元|改成 200 次|票价 3\.5 万盾)/.exec(user) || [])[1];
+  return { worth: true, reason: '', topic: '一处数字前后不一致', why: '读者在意到底以哪个为准。', known: '有新公告。', readers: /\[C1\]/.test(user) ? [{ question: '夜班还有车吗？', commentRefs: ['C1'] }] : [], verify: figure && ref ? [{ figure, claim: '最新公布的数字', sourceRefs: [ref], where: '原始公告' }] : [], angles: [{ title: '以哪个为准', gain: '并排两份材料的日期', format: 'quote' }, { title: '对谁有影响', gain: '按情形说清楚', format: 'post' }], ask: '你去现场时看到的是哪个数字？', askType: 'tested' };
+};
+function briefMachine(o) {
+  const c = o || {};
+  const ai = [];
+  const m = machine(Object.assign({}, c, {
+    flags: Object.assign({ fx: true, ai: true, brief: true, briefFor: ME }, c.flags),
+    aiFetch: async (url, init) => { const body = JSON.parse(init.body); ai.push({ url, body }); if (c.hold) await c.hold; return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ choices: [{ message: { content: JSON.stringify(briefReply(body.messages[1].content)) }, finish_reason: 'stop' }], model: 'm' }), text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify(briefReply(body.messages[1].content)) }, finish_reason: 'stop' }], model: 'm' }) }; },
+    data: Object.assign({ settings: { lang: 'zh', timezone: 'Asia/Shanghai' }, 'xcos:aiKey': 'sk-test', [`acct:${ME}`]: { handle: ME, posts: [OWN_POST, OWN_REPLY], radar: { updatedAt: NOW - 60000, items: STORY.concat(EXTRA) } } }, c.data),
+  }));
+  m.data['xcos:config'].ai = Object.assign(m.data['xcos:config'].ai, { enabled: true, mode: c.mode || 'api', baseUrl: 'https://ai.example/v1', model: 'm' });
+  return Object.assign(m, { ai, brief: () => BR.normalizeState(m.data[BRIEF_KEY], ME) });
+}
+const briefPage = async (o, p) => { const m = briefMachine(o); const pg = page(m, Object.assign({ radar: STORY.concat(EXTRA) }, p)); await pg.ready(); return { m, p: pg }; };
+
+test('简报：X 页面提醒一声，后台备好三条；工作台打开先看到它们，入口上有条数；请求里没有本人信息', async () => {
+  const { m, p } = await briefPage();
+  assert.equal(await p.cp.briefTick(), true);
+  assert.deepEqual([m.brief().items.length, m.brief().run.status, m.ai.length, m.data[BR.USAGE_KEY].ai], [3, 'done', 3, 3]);
+  assert.match(p.html('cp'), /简报 3 条/);
+  assert.equal(p.ctl.pageView().o.view, 'brief');
+  const text = p.html();
+  for (const x of ['今日简报', '为什么值得写', '读者在问', '夜班还有车吗', '动笔前先核实', '选一个角度', '你只需要补这一句', '你去现场时看到的是哪个数字', '去 X 写', '看详情', '跳过', 'AI 3/5 次', '评论']) assert.ok(text.includes(x), x);
+  const sent = JSON.stringify(m.ai.map((x) => x.body)) + JSON.stringify(m.fxCalls.map((x) => x.url));
+  assert.ok(!new RegExp(`${ME}|OWNREPLY|park_a|便宜 40 美元`).test(sent.replace(/api\.fxtwitter\.com/g, '')), '没有账号名、本人的帖子与回复');
+  assert.ok(m.fxCalls.length > 0 && m.fxCalls.length <= 5);
+  for (const c of m.fxCalls) assert.deepEqual([c.init.method, c.init.credentials, c.init.referrerPolicy, c.init.redirect, c.init.cache], ['GET', 'omit', 'no-referrer', 'error', 'no-store']);
+  assert.ok(!/RAWNET|调整为 3 亿元/.test(JSON.stringify(m.data[BRIEF_KEY])), '硬盘上没有原文');
+  assert.ok(/RAWNET/.test(JSON.stringify(m.mem)), '原文只在浏览器内存');
+  assert.deepEqual(await p.x.ctl.session().added.size, 0, '不算用户自己收的');
+  await p.cp.briefTick();
+  assert.equal(m.ai.length, 3, '当天不再调用');
+});
+
+test('简报：补一句才能去写；带过去的是那一句、角度与读者问题，数字登记成待核实；真的打开写稿面板才算用过', async () => {
+  const { m, p } = await briefPage();
+  await p.cp.briefTick();
+  const it = m.brief().items.find((x) => x.verify.length);
+  await p.click('opp-brief-write', { v: it.id });
+  assert.match(p.html(), /先补上这一句/);
+  assert.equal(m.tabs.opened.length, 0);
+  p.type(`b:${it.id}`, '我上周去现场，门口牌子写的还是旧数字');
+  assert.equal(p.ctl.unsaved(), true);
+  await p.click('opp-brief-angle', { v: it.id, k: '1' });
+  assert.equal(await p.desk.click('opp-brief-write', { v: it.id }), true);
+  assert.equal(m.brief().items.find((x) => x.id === it.id).status, 'new', '还没打开之前不算');
+  const calls = m.ai.length;
+  assert.equal(await p.x.take(m.tabs.opened[0].id), '');
+  await tick();
+  assert.equal(m.brief().items.find((x) => x.id === it.id).status, 'used');
+  assert.equal(m.ai.length, calls, '交接不调用 AI');
+  const { research } = p.log.drafts[0];
+  const on = research.offered.filter((x) => x.on).map((x) => x.text).join('\n');
+  assert.match(on, /我上周去现场/);
+  assert.match(on, /对谁有影响/);
+  assert.equal(research.formatIntent, 'post');
+  const saved = Object.values(O.normalizeState(m.data[EV_KEY], ME).events)[0];
+  assert.deepEqual(saved.claims.map((c) => c.value), [it.verify[0].figure]);
+  assert.match(p.html(), /拿去写了/);
+  assert.match(p.html(), /近 14 天：备了 3 条，拿去写了 1 条/);
+  const cp = Object.assign({ open: true, drafts: [`现在是 ${it.verify[0].figure}。`], draftIdx: 0 }, { research });
+  p.ui.copilot = cp;
+  assert.equal(p.cp.guardDrafts(cp, cp.drafts)[0], `现在是 ${it.verify[0].figure}【待核实】。`);
+  assert.match(p.cp.fillProblem(cp, cp.drafts[0]), /还没核实/);
+});
+
+test('简报：跳过与放回；看详情打开那件事并用上已查到的评论；处理完显示做完了', async () => {
+  const { m, p } = await briefPage();
+  await p.cp.briefTick();
+  const [a, b, c] = m.brief().items;
+  await p.click('opp-brief-write', { v: a.id });
+  assert.match(p.html(), /先补上这一句/);
+  await p.click('opp-brief-skip', { v: a.id });
+  assert.ok(!/先补上这一句/.test(p.html()), '上一次的提示不留着');
+  assert.equal(p.ctl.briefCount(), 2);
+  await p.click('opp-brief-back', { v: a.id });
+  assert.equal(p.ctl.briefCount(), 3);
+  const calls = [m.ai.length, m.fxCalls.length];
+  await p.click('opp-brief-detail', { v: a.id });
+  assert.equal(p.ctl.pageView().o.view, 'ideas');
+  assert.ok(p.ctl.pageView().detail.analysis.read, '查到的评论不必再查');
+  assert.deepEqual([m.ai.length, m.fxCalls.length], calls);
+  await p.click('opp-view', { v: 'brief' });
+  for (const x of [a, b, c]) await p.click('opp-brief-skip', { v: x.id });
+  assert.match(p.html(), /今天的都处理完了/);
+  assert.match(p.find('opp-brief-run').text, /再找/);
+});
+
+test('简报：浏览器重开、热点也换过之后还能写；原文由 X 页面打开的原帖补上', async () => {
+  const { m, p } = await briefPage();
+  await p.cp.briefTick();
+  const it = m.brief().items.find((x) => x.author === 'dev_g') || m.brief().items[0];
+  for (const k of Object.keys(m.mem)) delete m.mem[k];
+  const src = STORY.concat(EXTRA).find((x) => x.id === it.id);
+  const later = page(m, { radar: [], seen: [src] });
+  await later.ready();
+  assert.match(later.html(), /去 X 写/);
+  later.type(`b:${it.id}`, '我自己的账号上个月就已经改了');
+  assert.equal(await later.desk.click('opp-brief-write', { v: it.id }), true);
+  assert.equal(await later.x.take(m.tabs.opened[m.tabs.opened.length - 1].id), '');
+  const d = later.log.drafts[0];
+  assert.equal(d.source.text, src.text);
+  assert.ok(d.research.offered.find((x) => x.id === `source:${it.id}`).text.includes(src.text.slice(0, 12)));
+});
+
+test('简报边界：X 页面不能手动准备或改状态；登录的是别的账号、没开、手动转交、没授权都不会多做', async () => {
+  const { m, p } = await briefPage();
+  for (const type of ['xcos:brief-run', 'xcos:brief-op']) assert.equal((await m.send({ type, handle: ME, op: { type: 'use', id: '1' } }, X_SENDER)).code, 'untrusted_sender');
+  assert.equal((await m.send({ type: 'xcos:brief-tick', handle: ME }, { id: 'other', url: 'https://x.com/home' })).code, 'untrusted_sender');
+  assert.equal((await m.send({ type: 'xcos:brief-tick', handle: 'someone' }, X_SENDER)).ok, false);
+  assert.equal(m.ai.length, 0);
+  const other = await briefPage({}, { login: 'my_second' });
+  assert.equal(await other.p.cp.briefTick(), false);
+  for (const flags of [{ brief: false }, { ai: false }, { enabled: false }, { briefFor: '' }]) {
+    const off = await briefPage({ flags });
+    assert.equal(await off.p.cp.briefTick(), false);
+    assert.equal((await off.m.send({ type: 'xcos:brief-tick', handle: ME }, X_SENDER)).ok, false);
+    assert.deepEqual([off.m.ai.length, off.m.fxCalls.length, off.m.data[BRIEF_KEY]], [0, 0, undefined]);
+    if (flags.enabled !== false) assert.ok(!/今日简报|简报/.test(off.p.html() + off.p.html('cp')), '没开时画面上没有');
+  }
+  const manual = await briefPage({ mode: 'manual' });
+  await manual.p.cp.briefTick();
+  assert.deepEqual([manual.m.ai.length, manual.m.fxCalls.length], [0, 0]);
+  assert.match(manual.p.html(), /手动转交模式/);
+  const denied = await briefPage({ granted: true });
+  denied.m.data['xcos:config'].opportunity.fx = false;
+  await denied.p.cp.briefTick();
+  assert.deepEqual([denied.m.fxCalls.length, denied.m.data[BR.USAGE_KEY].fx, denied.m.brief().items.length], [0, 0, 3]);
+});
+
+test('简报：后台中途被浏览器收回，页面不停在「正在准备」，能接着备', async () => {
+  const { m, p } = await briefPage();
+  const real = m.send;
+  m.send = async (x, s) => {
+    if (x.type !== 'xcos:brief-run') return real(x, s);
+    await m.area.set({ [BRIEF_KEY]: Object.assign(m.brief(), { day: BR.normalizeState({ day: '2026-12-24' }, ME).day, run: { status: 'running', code: '', text: '', at: NOW, nextAt: 0 } }) });
+    return null;
+  };
+  p.ctl.pageView();
+  await p.click('opp-view', { v: 'brief' });
+  await p.click('opp-brief-run');
+  await tick();
+  assert.match(p.html(), /这次没有备成/);
+  assert.ok(!/正在后台准备/.test(p.html()));
+  m.send = real;
+  await p.click('opp-brief-run');
+  assert.deepEqual([m.brief().items.length, m.brief().run.status], [3, 'done']);
+});
+
+test('简报：清除选题研究时一起清掉，次数留着；备份、账号包与云同步里都没有；改名后接过去', async () => {
+  const { m, p } = await briefPage();
+  await p.cp.briefTick();
+  const store = XS.createStore(m.area);
+  const mark = m.brief().items[0].topic;
+  assert.ok(!JSON.stringify(await store.exportBackup(NOW)).includes(mark));
+  assert.ok(!JSON.stringify(I.split(clone(m.data))).includes(mark));
+  assert.ok(!JSON.stringify(UP.buildAccountPack({ handle: ME, strategy: null, data: {}, growth: null }, NOW)).includes(mark));
+  const moved = require('../src/core/account-owner.js').renamePatch(clone(m.data), ME, 'new_name');
+  assert.equal(moved.set['xcos:brief:new_name'].items.length, 3);
+  await store.clear({ scope: 'research' });
+  assert.equal(m.data[BRIEF_KEY], undefined);
+  assert.equal(m.data[BR.USAGE_KEY].ai, 3, '清除不能换来更多次数');
+  assert.equal(p.ctl.pageView().brief.items.length, 0);
 });
 
 /* ---------- 接线 ---------- */
@@ -1042,7 +1297,7 @@ test('没保存的材料会提醒；换着看几条自己的帖子时，各自�
 test('接线：清单与检查脚本带上新文件且次序正确；画面上的每个动作都有处理；设置页的权限只在点开关时申请', () => {
   const js = JSON.parse(read('manifest.json')).content_scripts.flatMap((c) => c.js || []);
   const at = (f) => js.indexOf(f);
-  for (const f of ['src/core/xcos-opportunity.js', 'src/core/xcos-fx.js', 'src/content/opportunity-view.js', 'src/content/opportunity.js']) {
+  for (const f of ['src/core/xcos-opportunity.js', 'src/core/xcos-fx.js', 'src/core/xcos-brief.js', 'src/content/opportunity-view.js', 'src/content/opportunity.js']) {
     assert.ok(at(f) > 0, f);
     assert.ok(read('package.json').includes(f), f);
   }
@@ -1055,6 +1310,13 @@ test('接线：清单与检查脚本带上新文件且次序正确；画面上�
   assert.doesNotMatch(page0, /<script>|onclick=|https?:/, '没有内联脚本，也不加载外部资源');
   assert.ok(read('package.json').includes('src/workbench/workbench.js'));
   assert.ok(at('src/core/prefilter.js') < at('src/core/xcos-opportunity.js') && at('src/core/text-match.js') < at('src/core/xcos-opportunity.js') && at('src/content/opportunity.js') < at('src/content/main.js'));
+
+  // 后台挑候选用的是同一套文件，次序也相同；缺一个简报就不运行
+  const bg = [...read('src/background.js').matchAll(/'(core\/[a-z-]+\.js)'/g)].map((x) => `src/${x[1]}`);
+  for (const f of bg) assert.ok(fs.existsSync(path.join(ROOT, f)), f);
+  const brief = bg.slice(bg.indexOf('src/core/tz.js'), bg.indexOf('src/core/xcos-brief.js') + 1);
+  assert.ok(brief.includes('src/core/prefilter.js') && brief.length > 8);
+  assert.deepEqual(brief.filter((f) => js.includes(f)), js.filter((f) => brief.includes(f)));
 
   const view = read('src/content/opportunity-view.js');
   const ctl = read('src/content/opportunity.js');

@@ -361,7 +361,11 @@
     const controller = new AbortController();
     if (requestId) xcosControllers.set(requestId, controller);
     xcosLimiter.setMax(cfg.ai.maxConcurrent);
-    const onAttempt = () => bumpXcosUsage(area, cfg.ai.dailyBudget, { calls: 1 }, true);
+    const onAttempt = async () => {
+      if (d.onAttempt) await d.onAttempt(); // 每日简报：自己的次数上限也在每次真正发出前记账
+      return bumpXcosUsage(area, cfg.ai.dailyBudget, { calls: 1 }, true);
+    };
+    const maxRetries = Number.isInteger(d.maxRetries) ? d.maxRetries : cfg.ai.maxRetries;
     const jsonMode = cfg.ai.jsonMode && msg.json !== false;
     const maxTokens = Number(msg.maxTokens) > 0 ? Math.min(XCOS_MAX_OUTPUT_TOKENS, Math.floor(Number(msg.maxTokens))) : 0;
     const longOutput = maxTokens > XCOS_LONG_OUTPUT_TOKENS;
@@ -381,7 +385,7 @@
           jsonMode,
           timeoutMs,
           totalTimeoutMs,
-          maxRetries: cfg.ai.maxRetries,
+          maxRetries,
           signal: controller.signal,
           onAttempt,
         }), controller.signal);
@@ -406,7 +410,7 @@
           maxTokens,
           timeoutMs,
           totalTimeoutMs,
-          maxRetries: cfg.ai.maxRetries,
+          maxRetries,
           signal: controller.signal,
           onAttempt,
         }), controller.signal);
@@ -1081,6 +1085,23 @@
 
   const { opp: Opp, fx: Fx } = loadOpportunityModules();
 
+  /** 每日简报在后台挑候选，要用到的本地规则与 X 页面上是同一套文件 */
+  function loadBriefModules() {
+    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try { return { brief: require('./core/xcos-brief.js'), tz: require('./core/tz.js'), st: require('./core/strategy.js'), dl: require('./core/decision-log.js'), xd: require('./core/xcos-draft.js') }; } catch (e) { return {}; }
+    }
+    if (typeof importScripts === 'function') {
+      try {
+        importScripts('core/tz.js', 'core/xweb-tweet.js', 'core/radar.js', 'core/bait.js', 'core/strategy.js', 'core/content-judge.js', 'core/decision-log.js',
+          'core/xcos-draft.js', 'core/xcos-velocity.js', 'core/reply-guard.js', 'core/radar-learn.js', 'core/prefilter.js', 'core/xcos-brief.js');
+      } catch (e) { return {}; /* 缺失时没有每日简报，其他功能照常 */ }
+    }
+    const XP = root.XP || {};
+    return { brief: XP.xcosBrief, tz: XP.tz, st: XP.strategy, dl: XP.decisionLog, xd: XP.xcosDraft };
+  }
+
+  const { brief: Brief, tz: Tz, st: Strategy, dl: Decisions, xd: DraftRules } = loadBriefModules();
+
   /**
    * msg = { handle, store: 'events' | 'rules', op }。本人帖子的归属以存储中的 acct:<handle>.posts 为准。
    * 空间不足时让出可以重建的部分再试一次；仍不够就如实返回，原有内容不变。功能关闭时只允许清除。
@@ -1097,7 +1118,8 @@
       const acctKey = `acct:${Opp.hk(msg.handle)}`;
       const needPosts = !rules && op.type === 'patch' && op.patch && op.patch.ownPostId;
       const r = (await area.get(needPosts ? [key, acctKey] : [key])) || {};
-      const posts = needPosts && r[acctKey] && Array.isArray(r[acctKey].posts) ? r[acctKey].posts : [];
+      const mine = (needPosts && r[acctKey]) || {};
+      const posts = [mine.posts, mine.pagePosts].flatMap((x) => (Array.isArray(x) ? x : [])); // 刚发的要过一天才进「内容」数据，先认主页上看到的
       const now = typeof d.now === 'function' ? d.now() : Date.now();
       const res = (rules ? Opp.applyRuleOp : Opp.applyOp)(r[key], op, { handle: msg.handle, now, posts });
       if (res.ok && res.remove) await area.remove(key);
@@ -1131,7 +1153,7 @@
     return growthQueued(key, async () => {
       if (!Opp.flags(await readSafetyConfig(area)).on) return { ok: false, code: 'disabled' };
       const cur = await readKey(mem, key);
-      const ids = (v) => ((v && v.items) || []).map((x) => x.source.id);
+      const ids = (v) => ((v && v.items) || []).filter((x) => !x.brief).map((x) => x.source.id); // 简报放进来的不算用户收的
       if (!Array.isArray(msg.items) || !msg.items.length) return { ok: true, ids: ids(cur) };
       const next = Opp.mergeInbox(cur, msg.items, nowOf(d));
       try { await mem.set({ [key]: next }); } catch (e) { return { ok: false, code: 'quota' }; }
@@ -1268,7 +1290,7 @@
       else if (k.startsWith('xcos:growth:')) {
         handles.add(Opp.hk(k.slice(12)));
         for (const [child, link] of Object.entries((v && v.links) || {})) { postIds.add(child); if (link && link.parentId) postIds.add(String(link.parentId)); }
-      } else if (k.startsWith(Opp.KEY_PREFIX) || k.startsWith(Opp.RULES_PREFIX)) handles.add(Opp.hk(k.split(':').pop()));
+      } else if ([Opp.KEY_PREFIX, Opp.RULES_PREFIX, Brief && Brief.KEY_PREFIX].some((p) => p && k.startsWith(p))) handles.add(Opp.hk(k.split(':').pop()));
     }
     const cfg = all['xcos:config'];
     for (const h of (cfg && cfg.opportunity && Array.isArray(cfg.opportunity.own) && cfg.opportunity.own) || []) handles.add(Opp.hk(h));
@@ -1295,6 +1317,12 @@
     return { author, authorId: /^\d{1,25}$/.test(String(k.authorId || '')) ? String(k.authorId) : '' };
   }
 
+  async function fxGranted(d) {
+    const perms = d.permissions || (typeof chrome !== 'undefined' && chrome.permissions);
+    if (!perms || typeof perms.contains !== 'function') return false; // 查不到权限时当作没有
+    try { return !!(await perms.contains({ origins: [Fx.PERMISSION] })); } catch (e) { return false; }
+  }
+
   const FX_KEYS = new Set(['type', 'handle', 'op', 'params', 'known', 'requestId']);
 
   /** 只接受固定几种读取；开关、权限、账号数据在请求前后各核对一次 */
@@ -1305,11 +1333,7 @@
     if (Object.keys(msg).some((k) => !FX_KEYS.has(k))) return { ok: false, code: 'bad_params' };
     const handle = Opp.hk(msg.handle);
     if (!Opp.storageKey(handle)) return { ok: false, code: 'bad_handle' };
-    const perms = d.permissions || (typeof chrome !== 'undefined' && chrome.permissions);
-    const granted = async () => {
-      if (!perms || typeof perms.contains !== 'function') return false; // 查不到权限时当作没有
-      try { return !!(await perms.contains({ origins: [Fx.PERMISSION] })); } catch (e) { return false; }
-    };
+    const granted = () => fxGranted(d);
     const generation = fxGeneration;
     const { own, all } = await ownIdentity(area, handle);
     const acctKey = `acct:${handle}`;
@@ -1331,6 +1355,92 @@
     cancelFx();
   }
 
+  /* ---------- 每日选题简报（docs/ARCHITECTURE.md §7.26）：X 页面隔几分钟来叫一声，一次最多备一条；次数上限在 xcos-brief.js 里先记账 ---------- */
+
+  const ASK_PAGE_MS = 1500;
+
+  /** 问每个开着的 X 页面已经读到了什么；没有回应的跳过 */
+  async function askXPages(handle, ids, d) {
+    const tabs = tabsOf(d);
+    if (!tabs || !ids.length) return [];
+    const list = await Promise.resolve(tabs.query({ url: X_PAGES })).catch(() => []);
+    const one = (t) => Promise.race([
+      Promise.resolve(tabs.sendMessage(t.id, { type: 'xcos:opp-ask', handle, ids })).catch(() => []),
+      new Promise((r) => setTimeout(r, ASK_PAGE_MS, [])),
+    ]);
+    return Opp.mergeAnswers((await Promise.all(list.map(one))).map((x) => (Array.isArray(x) ? x : [])));
+  }
+
+  function briefEnv(d) {
+    const area = localAreaOf(d);
+    const settings = async () => (await readKey(area, 'settings')) || {};
+    return {
+      now: () => nowOf(d),
+      read: async (keys) => (await area.get(keys)) || {},
+      update: (key, fn) => growthQueued(key, async () => { const next = fn(await readKey(area, key)); if (next !== undefined) await area.set({ [key]: next }); }),
+      clock: async (ms) => {
+        const s = await settings();
+        const lang = s.lang === 'zh' || s.lang === 'en' ? s.lang : /^zh/i.test((typeof navigator !== 'undefined' && navigator.language) || 'zh') ? 'zh' : 'en';
+        const tz = Tz.resolveTimezone(s.timezone, { lang });
+        return { day: Tz.dayKey(ms, tz), hour: Tz.hourInTz(ms, tz), lang };
+      },
+      flags: async () => {
+        const f = Opp.flags(await readSafetyConfig(area));
+        return Object.assign(f, { fx: Boolean(f.fx && f.brief && Fx && (await fxGranted(d))) });
+      },
+      identity: async (handle) => (await ownIdentity(area, handle)).own,
+      context: async (handle) => {
+        const keys = [`acct:${handle}`, `xcos:strategy:${handle}`, `xcos:data:${handle}`, Opp.storageKey(handle)];
+        const r = (await area.get(keys)) || {};
+        const strategy = r[keys[1]] ? Strategy.validateStrategy(r[keys[1]]).value : null;
+        return { acct: r[keys[0]] || null, strategy: strategy && strategy.accountHandle ? strategy : null, data: Decisions.normalizeData(r[keys[2]], handle), saved: Opp.normalizeState(r[keys[3]], handle) };
+      },
+      aiProblem: async () => {
+        const st = await handleXcosAiStatus(d, false);
+        const r = DraftRules.aiReadiness(st);
+        if (!r.ready) return { code: 'ai_not_ready', text: r.reason };
+        if (r.mode === 'manual') return { code: 'manual_mode', text: '' };
+        return st.usage.used >= st.usage.limit ? { code: 'budget_exhausted', text: '' } : { code: '', text: '' };
+      },
+      ask: (handle, ids) => askXPages(handle, ids, d),
+      fx: (handle, s, requestId) => handleFx({ type: 'xcos:fx-read', handle, op: 'conversation', params: { id: s.id }, known: { author: s.author, authorId: s.authorId || '' }, requestId }, d),
+      ai: async (r) => {
+        const res = await handleXcosAiChat({ requestId: r.requestId, messages: [{ role: 'system', content: r.system }, { role: 'user', content: r.user }], maxTokens: 2500 }, Object.assign({}, d, { maxRetries: 0, onAttempt: r.onAttempt }));
+        return res && res.ok ? res : { ok: false, code: (res && res.code) || 'error', error: DraftRules.errorText(res) };
+      },
+      abort: (id) => { const c = xcosControllers.get(id); if (c) c.abort(); },
+      /** 原文与评论只放浏览器内存，工作台打开「看详情」时直接用上 */
+      keep: async (handle, items) => {
+        const mem = sessionAreaOf(d);
+        const key = Opp.inboxKey(handle);
+        if (!mem) return;
+        await growthQueued(key, async () => mem.set({ [key]: Opp.mergeInbox(await readKey(mem, key), items, nowOf(d)) })).catch(() => {}); // 放不下就算了：要用时从原帖重新读
+      },
+    };
+  }
+
+  const briefReady = Boolean(Opp && Brief && Tz && Strategy && Decisions && DraftRules);
+  const briefRunner = briefReady ? Brief.createRunner() : null;
+
+  /** 简报往前走一步。manual 只有工作台里的按钮会带 */
+  async function handleBriefStep(msg, d) {
+    if (!briefRunner || !localAreaOf(d)) return { ok: false, code: 'unavailable', more: false };
+    return briefRunner.step({ handle: msg.handle, manual: msg.type === 'xcos:brief-run' }, briefEnv(d));
+  }
+
+  async function handleBriefOp(msg, d) {
+    const area = localAreaOf(d);
+    const key = briefReady && area ? Brief.storageKey(msg.handle) : '';
+    if (!key) return { ok: false, code: 'unavailable' };
+    return growthQueued(key, async () => {
+      const raw = await readKey(area, key);
+      if (!raw || !Opp.flags(await readSafetyConfig(area)).on) return { ok: false, code: 'disabled' };
+      const r = Brief.applyOp(raw, msg.op, msg.handle);
+      if (r.changed) await area.set({ [key]: r.state });
+      return { ok: r.ok, state: r.state };
+    });
+  }
+
   if (Fx && typeof chrome !== 'undefined') {
     if (chrome.permissions && chrome.permissions.onRemoved) chrome.permissions.onRemoved.addListener((p) => { if (!p || !p.origins || p.origins.some((o) => o === Fx.PERMISSION || o === 'https://*/*')) dropFx(); });
     if (chrome.storage && chrome.storage.onChanged) {
@@ -1338,10 +1448,14 @@
         if (area !== 'local') return;
         const cfg = changes['xcos:config'];
         const fxOf = (v) => JSON.stringify((v && v.enabled !== false && v.opportunity) || null);
-        const gone = Object.entries(changes).filter(([k, v]) => (k.startsWith('acct:') || k.startsWith(Opp.KEY_PREFIX)) && v.newValue === undefined).map(([k]) => k);
+        const gone = Object.entries(changes).filter(([k, v]) => (k.startsWith('acct:') || k.startsWith(Opp.KEY_PREFIX) || (Brief && k.startsWith(Brief.KEY_PREFIX))) && v.newValue === undefined).map(([k]) => k);
         for (const k of gone) dropInbox(k.split(':').pop()).catch(() => {}); // 清除账号或研究时，内存里收着的一起丢掉
         if (cfg && !Opp.flags(cfg.newValue).on) dropInbox().catch(() => {});
         if (gone.length || (cfg && fxOf(cfg.oldValue) !== fxOf(cfg.newValue))) dropFx();
+        if (!briefRunner) return;
+        for (const k of gone) briefRunner.stop(k.split(':').pop());
+        if (cfg && Opp.flags(cfg.oldValue).brief !== Opp.flags(cfg.newValue).brief) briefRunner.stop();
+        if (gone.some((k) => k.startsWith(Brief.KEY_PREFIX))) briefRunner.hold(briefEnv({})).catch(() => {}); // 清除后当天不自动补
       });
     }
   }
@@ -1455,6 +1569,7 @@
         const id = String(msg.requestId || '');
         const handle = Opp ? Opp.hk(msg.handle) : '';
         // 指定编号时只取消那一次；切换账号时取消那个账号的全部请求
+        if (!id && handle && briefRunner) briefRunner.stop(handle); // 切换账号：正在准备的简报也停下，下次再接着备
         const n = !id && !handle ? 0 : cancelFx((e) => (id ? e.id === id : e.scope.split('|')[0] === handle), d);
         sendResponse({ ok: true, cancelled: n });
         return false;
@@ -1473,6 +1588,16 @@
       }
       const jobs = { 'xcos:opp-inbox': () => handleInbox(msg, d), 'xcos:opp-open': () => openWorkbench(msg, sender, d), 'xcos:opp-take': () => handleTake(msg, sender, d), 'xcos:opp-handoff': () => handleHandoff(msg, sender, d), 'xcos:opp-forget': () => dropInbox('', d).then(() => ({ ok: true })) };
       jobs[msg.type]().then(sendResponse, () => sendResponse({ ok: false, code: 'error' }));
+      return true;
+    }
+    if (msg.type === 'xcos:brief-tick' || msg.type === 'xcos:brief-run' || msg.type === 'xcos:brief-op') {
+      const rt = d.runtime || (typeof chrome !== 'undefined' && chrome.runtime);
+      // X 页面只能提醒「到时间了没有」；手动准备、跳过与标记用过只接受扩展自己的页面
+      if (!(msg.type === 'xcos:brief-tick' ? isTrustedXcosSender(sender, rt) : isExtensionPageSender(sender, rt))) {
+        sendResponse({ ok: false, code: 'untrusted_sender', error: '拒绝来自未知来源的请求' });
+        return false;
+      }
+      (msg.type === 'xcos:brief-op' ? handleBriefOp(msg, d) : handleBriefStep(msg, d)).then(sendResponse, () => sendResponse({ ok: false, code: 'error' }));
       return true;
     }
     if (msg.type === 'xcos:sync-kick' || msg.type === 'xcos:sync') {

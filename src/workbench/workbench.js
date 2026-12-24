@@ -13,37 +13,12 @@
   const isNode = typeof module !== 'undefined' && module.exports;
   const pick = (name, path) => (isNode ? require(path) : root.XP && root.XP[name]);
   const OP = () => pick('opportunity', '../core/xcos-opportunity.js');
-  const CJ = () => pick('contentJudge', '../core/content-judge.js');
-  const DL = () => pick('decisionLog', '../core/decision-log.js');
   const XD = () => pick('xcosDraft', '../core/xcos-draft.js');
 
   const X_PAGES = ['https://x.com/*', 'https://twitter.com/*'];
   const ASK_MS = 1500; // 等一个 X 页面回答多久
 
   /* ---------- 纯函数 ---------- */
-
-  /** 按本机记录算的行动限制，口径与 X 页面相同（creator-os.js 的 gateFor）；没有正文时只看处理记录 */
-  function localGate(o) {
-    const done = o.data ? DL().isHandled(o.data, o.id) : null;
-    const out = { action: '', hardBlock: false, handled: done ? done.choice : '' };
-    const s = o.source;
-    if (!s) return out;
-    const facts = { id: s.id, text: s.text, lang: s.lang, createdAt: s.publishedAt, authorHandle: s.author };
-    const screen = CJ().localScreen(facts, o.strategy, { now: o.now, handled: null, engage: o.engage === true });
-    const ev = o.data && o.strategy ? CJ().refreshEvaluation(DL().getEvaluation(o.data, CJ().cacheKeyFor(o.handle, o.strategy, s.id, screen.textHash, screen.engage)), { strategy: o.strategy, screen }) : null;
-    return Object.assign(out, { action: ev ? ev.recommendedAction : '', hardBlock: Boolean(screen.hardBlock) });
-  }
-
-  /** 几个 X 页面各自的回答按帖子合并：评论取并集，行动限制取更严的 */
-  function mergeAnswers(lists) {
-    const byId = new Map();
-    for (const x of lists.flat()) {
-      if (!x || !x.id) continue;
-      const old = byId.get(x.id);
-      byId.set(x.id, old ? { id: x.id, source: old.source || x.source, replies: OP().mergeReplies(old.replies, x.replies || []), gate: OP().stricter(old.gate, x.gate) } : Object.assign({ replies: [] }, x));
-    }
-    return [...byId.values()];
-  }
 
   /** 打开时看哪个账号：地址里指定的 → 上次在 X 上用的 → 本机有数据的第一个 */
   const pickHandle = (route, last, accounts) => (route && route.handle) || OP().hk(last) || accounts[0] || '';
@@ -66,7 +41,7 @@
     return res && res.ok ? { ok: true, text: String(res.text || ''), model: String(res.model || '') } : { ok: false, code: (res && res.code) || 'error', error: XD().errorText(res) };
   }
 
-  const api = { localGate, mergeAnswers, pickHandle, aiState, aiChat };
+  const api = { pickHandle, aiState, aiChat };
   if (isNode) { module.exports = api; return; }
 
   /* ---------- 页面 ---------- */
@@ -102,7 +77,7 @@
       chrome.tabs.sendMessage(t.id, { type: 'xcos:opp-ask', handle, ids }).catch(() => []),
       new Promise((r) => setTimeout(r, ASK_MS, [])),
     ]);
-    return mergeAnswers((await Promise.all(tabs.map(one))).map((x) => (Array.isArray(x) ? x : [])));
+    return OP().mergeAnswers((await Promise.all(tabs.map(one))).map((x) => (Array.isArray(x) ? x : [])));
   }
 
   async function copy(text) {
@@ -112,7 +87,7 @@
   const creator = {
     blockedHandles: () => (st.strategy && st.strategy.blockedHandles) || [],
     handledPosts: () => (st.data && st.data.handled) || null,
-    gateFor: (id, source) => localGate({ id: String(id), source, data: st.data, strategy: st.strategy, handle: st.handle, engage: Boolean(st.acct && PF.engageOn(st.acct)), now: Date.now() }),
+    gateFor: (id, source) => OP().localGate({ id: String(id), source, data: st.data, strategy: st.strategy, handle: st.handle, engage: Boolean(st.acct && PF.engageOn(st.acct)), now: Date.now() }),
   };
 
   XP.opportunityHost = {
