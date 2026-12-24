@@ -17,6 +17,7 @@
   const CJ = () => (isNode ? require('./content-judge.js') : root.XP.contentJudge);
   const AB = () => (isNode ? require('./ai-brain.js') : root.XP.aiBrain);
   const DL = () => (isNode ? require('./decision-log.js') : root.XP.decisionLog);
+  const SF = () => (isNode ? require('./safety.js') : root.XP.safety);
 
   const KEY_PREFIX = 'xcos:opportunity:';
   const RULES_PREFIX = 'xcos:writing-rules:';
@@ -55,7 +56,7 @@
     const o = plain(c.opportunity) ? c.opportunity : {};
     const on = c.enabled !== false && plain(config) && o.enabled === true;
     const ai = on && o.ai === true;
-    return { on, fx: on && o.fx === true, ai, brief: ai && o.brief === true && storageKey(o.briefFor) ? hk(o.briefFor) : '' };
+    return { on, fx: on && o.fx === true, ai, brief: ai && o.brief === true && storageKey(o.briefFor) ? hk(o.briefFor) : '', plan: SF().briefPlan(o) };
   }
 
   /* ---------- 选题工作台的地址与收件箱 ---------- */
@@ -123,7 +124,7 @@
       const old = byPost.get(x.source.id);
       byPost.set(x.source.id, old ? Object.assign({ source: mergeSource(old.source, x.source), replies: mergeReplies(x.replies, old.replies), seed: x.seed || old.seed, at: now }, old.brief && x.brief ? { brief: true } : {}) : x);
     }
-    let list = [...byPost.values()].sort((a, b) => b.at - a.at).slice(0, INBOX.items);
+    let list = [...byPost.values()].sort((a, b) => Number(Boolean(a.brief)) - Number(Boolean(b.brief)) || b.at - a.at).slice(0, INBOX.items); // 用户自己收的先留，简报顺带放的先丢
     const size = (x) => JSON.stringify(x).length;
     let total = list.reduce((n, x) => n + size(x), 0);
     for (let i = list.length - 1; i > 0 && total > INBOX.chars; i -= 1) {

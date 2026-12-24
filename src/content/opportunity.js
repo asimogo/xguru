@@ -68,7 +68,7 @@
         handle: key, view: 'ideas', sort: 'default', more: false, history: false, state: null, rules: null, loadError: '',
         picked: new Map(), mine: new Set(), seen: new Map(), seeds: new Map(), added: new Set(), missed: new Set(), rev: 0, bm: '', anchor: '', tab: 'sources', work: new Map(), undo: '', armed: '',
         note: '', noteKind: '', noteAt: 'page', at: 'page', f: {}, importOpen: false, mergeOpen: false, rule: null, undoRule: null, fx: null, bmPages: {}, memo: null, seq: null, seqs: new Map(), seqQuery: '', sending: false, waiting: '',
-        brief: null, briefUsage: null, briefing: false, briefLost: 0, briefSent: '', say: {}, pick: {},
+        brief: null, briefUsage: null, briefing: false, briefLost: 0, briefOpen: '', briefSent: '', say: {}, pick: {},
       };
     }
 
@@ -1061,13 +1061,16 @@
 
     const briefOn = () => Boolean(handleKey()) && flags().brief === handleKey();
     const briefItem = (o, ids) => (o.brief && o.brief.items.find((x) => ids.includes(x.id))) || null;
-    const today = () => (h.dayOf ? h.dayOf(now()) : new Date(now()).toISOString().slice(0, 10));
+    /** 现在是哪天、几点几分：与后台准备简报用的是同一个钟 */
+    const clock = () => { const iso = new Date(now()).toISOString(); return h.clock ? h.clock(now()) : { day: iso.slice(0, 10), hm: iso.slice(11, 16) }; };
+    /** 此刻该看到的简报：昨天处理过的不列，没处理的留满一天 */
+    const briefNow = (o) => BR().roll(o.brief, clock().day, now());
 
     /** 让后台一步一步往前走：每步最多备一条，关掉页面、换账号、关开关就不再叫 */
     async function briefSteps(type, key) {
       let r = null;
       for (let i = 0; i < BRIEF_STEPS; i += 1) {
-        r = h.sendBrief ? await h.sendBrief({ type, handle: key }) : null;
+        r = h.sendBrief ? await h.sendBrief(Object.assign({ type, handle: key }, i ? { again: true } : {})) : null;
         if (!r || !r.more || handleKey() !== key || flags().brief !== key) break;
       }
       return r;
@@ -1139,32 +1142,48 @@
       if (!item && name !== 'opp-brief-run') return false;
       switch (name) {
         case 'opp-brief-run': return runBrief(o);
+        case 'opp-brief-open': o.briefOpen = o.briefOpen === v ? '-' : v; return note(o, '');
         case 'opp-brief-angle': o.pick[v] = Number(d.k) || 0; return true;
         case 'opp-brief-write': return writeBrief(o, item);
         case 'opp-brief-detail': openAt(o, v, 'questions'); return note(o, '');
-        case 'opp-brief-skip': return markBrief(o, 'skip', v);
+        case 'opp-brief-skip': {
+          const list = briefLeft(o);
+          const next = list[list.findIndex((x) => x.id === v) + 1];
+          if (o.briefOpen === v && next) o.briefOpen = next.id; // 跳过正在看的这条，接着看下一条
+          return markBrief(o, 'skip', v);
+        }
         case 'opp-brief-back': return markBrief(o, 'back', v);
         default: return false;
       }
     }
 
+    /** 还没处理的，刚备好的一批在前 */
+    const briefLeft = (o) => {
+      const when = (x) => `${x.day} ${x.batch}`;
+      return o.brief ? briefNow(o).items.filter((x) => x.status === 'new').sort((a, b) => (when(a) === when(b) ? 0 : when(a) < when(b) ? 1 : -1)) : [];
+    };
+
     /** 简报那一页的数据 */
     function briefView(o) {
-      const day = today();
-      const b = o.brief;
-      const fresh = b.day === day;
+      const { day, hm } = clock();
+      const b = briefNow(o);
+      const left = briefLeft(o);
+      if (o.briefOpen !== '-' && !left.some((x) => x.id === o.briefOpen)) o.briefOpen = left.length ? left[0].id : ''; // 一次只展开一条；新的一批来了也不换掉正在看的
+      const { plan } = flags();
+      const slots = BR().slotOf(hm, plan);
+      const closed = slots > 0 && b.run.plan === plan.key && b.run.slot >= slots; // 到点的几批都备过了
       const usage = BR().usageOf(o.briefUsage, day);
-      const running = fresh && b.run.status === 'running' && b.run.at !== o.briefLost && now() - b.run.at < BR().RUNNING_MS;
+      const running = b.run.status === 'running' && b.run.at !== o.briefLost && now() - b.run.at < BR().RUNNING_MS;
       return {
-        day: b.day, fresh, items: b.items, run: fresh ? b.run : { status: '', code: '', text: '' }, busy: o.briefing || running, usage, limits: BR().DAILY, stats: BR().statsOf(b, day),
-        canRun: usage.ai < BR().DAILY.ai && (fresh ? b.items : []).filter((x) => x.status !== 'skipped').length < BR().DAILY.items,
+        day, yesterday: BR().dayBefore(day, 1), left, items: b.items, run: b.run, plan, ask: BR().ASK, busy: o.briefing || running, usage, stats: BR().statsOf(b, day),
+        slots, next: closed || !slots ? plan.times[slots] || '' : '', all: closed && slots === plan.times.length, canRun: usage.ai < plan.ai,
       };
     }
 
-    /** 今天还没处理的有几条：X 页面的入口与工作台的标签上显示 */
+    /** 还没处理的有几条：X 页面的入口与工作台的标签上显示 */
     function briefCount() {
       const o = session();
-      return o && o.brief && briefOn() && o.brief.day === today() ? o.brief.items.filter((x) => x.status === 'new').length : 0;
+      return o && briefOn() ? briefLeft(o).length : 0;
     }
 
     /* ---------- 续篇面板里的读者反馈与实践记录 ---------- */

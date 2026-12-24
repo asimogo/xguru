@@ -108,6 +108,7 @@
     aiChat: (req) => aiChat(ask, req),
     aiAbort: (id) => { if (id) ask({ type: 'xcos:ai-abort', requestId: id }); },
     dayOf: (ms) => TZ.dayKey(ms, TZ.resolveTimezone(st.settings.timezone, { lang: lang() })),
+    clock: (ms) => TZ.wallClock(ms, st.settings.timezone),
     later: (fn, ms) => setTimeout(fn, ms),
   };
 
@@ -152,6 +153,7 @@
     const o = v ? v.o : {};
     const now = [p.view, o.anchor, o.tab, o.importOpen, o.seq && o.seq.parentId].join('|');
     const held = document.activeElement && document.activeElement !== document.body;
+    const card = held ? [...document.querySelectorAll('.br-card')].findIndex((el) => el.contains(document.activeElement)) : -1;
     document.body.dataset.view = p.view;
     document.body.dataset.open = p.open ? '1' : '';
     for (const name of ['top', 'side', 'main', 'toast']) swap(name, p[name]);
@@ -159,7 +161,8 @@
     // 刚才的按钮没了（返回、移出、窄窗口里换了一边）：焦点放到这一页的第一个去处，键盘可以接着用
     const cur = document.activeElement;
     if (held && (!cur || cur === document.body || !cur.offsetParent)) {
-      const next = [...document.querySelectorAll('.wb-toast button, .wb-step.on, .wb-back, .wb-row.on, .wb-row, .wb-tab.on')].find((el) => el.offsetParent);
+      const tops = document.querySelectorAll('.br-top'); // 简报里跳过一条：接着的那条顶上来，焦点也跟上
+      const next = (card >= 0 && tops[Math.min(card, tops.length - 1)]) || [...document.querySelectorAll('.wb-toast button, .wb-step.on, .wb-back, .wb-row.on, .wb-row, .wb-tab.on')].find((el) => el.offsetParent);
       if (next) next.focus({ preventScroll: true });
     }
     box.side.setAttribute('aria-label', p.view === 'sequel' ? L('自己的帖子', 'Your posts') : L('选题列表', 'Topic list'));

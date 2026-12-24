@@ -4,7 +4,7 @@
   "name": "__MSG_extName__",
   "short_name": "__MSG_extShortName__",
   "version": "0.1.12",
-  "version_name": "0.1.12-xcos.21",
+  "version_name": "0.1.12-xcos.23",
   "description": "__MSG_extDescription__",
   "icons": {
     "16": "icons/xcos/icon16.png",

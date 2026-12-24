@@ -1381,8 +1381,7 @@
       clock: async (ms) => {
         const s = await settings();
         const lang = s.lang === 'zh' || s.lang === 'en' ? s.lang : /^zh/i.test((typeof navigator !== 'undefined' && navigator.language) || 'zh') ? 'zh' : 'en';
-        const tz = Tz.resolveTimezone(s.timezone, { lang });
-        return { day: Tz.dayKey(ms, tz), hour: Tz.hourInTz(ms, tz), lang };
+        return Object.assign(Tz.wallClock(ms, s.timezone), { lang });
       },
       flags: async () => {
         const f = Opp.flags(await readSafetyConfig(area));
@@ -1425,7 +1424,7 @@
   /** 简报往前走一步。manual 只有工作台里的按钮会带 */
   async function handleBriefStep(msg, d) {
     if (!briefRunner || !localAreaOf(d)) return { ok: false, code: 'unavailable', more: false };
-    return briefRunner.step({ handle: msg.handle, manual: msg.type === 'xcos:brief-run' }, briefEnv(d));
+    return briefRunner.step({ handle: msg.handle, manual: msg.type === 'xcos:brief-run', again: msg.again === true }, briefEnv(d));
   }
 
   async function handleBriefOp(msg, d) {
@@ -1447,7 +1446,7 @@
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local') return;
         const cfg = changes['xcos:config'];
-        const fxOf = (v) => JSON.stringify((v && v.enabled !== false && v.opportunity) || null);
+        const fxOf = (v) => JSON.stringify((v && v.enabled !== false && v.opportunity) || null, (k, x) => (['briefItems', 'briefTimes', 'briefFx'].includes(k) ? undefined : x)); // 改简报的条数与时间，不打断正在查的
         const gone = Object.entries(changes).filter(([k, v]) => (k.startsWith('acct:') || k.startsWith(Opp.KEY_PREFIX) || (Brief && k.startsWith(Brief.KEY_PREFIX))) && v.newValue === undefined).map(([k]) => k);
         for (const k of gone) dropInbox(k.split(':').pop()).catch(() => {}); // 清除账号或研究时，内存里收着的一起丢掉
         if (cfg && !Opp.flags(cfg.newValue).on) dropInbox().catch(() => {});

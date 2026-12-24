@@ -21,6 +21,7 @@ const I = require('../src/core/xcos-sync-items.js');
 const UP = require('../src/core/xcos-pack.js');
 const XDS = require('../src/core/xcos-drafts.js');
 const Safety = require('../src/core/safety.js');
+const TZ = require('../src/core/tz.js');
 const Bg = require('../src/background.js');
 const WB = require('../src/workbench/workbench.js');
 
@@ -126,7 +127,7 @@ function tabOf(m, c, sender, host, draw) {
     sendFx: (x) => m.send(Object.assign({ type: 'xcos:fx-read' }, x), sender), abortFx: (x) => { m.send(Object.assign({ type: 'xcos:fx-abort' }, x), sender); },
     openWorkbench: (to) => m.send({ type: 'xcos:opp-open', to }, sender),
     getHandle: () => st.handle, getAcct: () => st.acct, getUi: () => ui, render: () => { log.renders += 1; }, lang: () => st.lang,
-    copy: async (t) => { log.copied.push(t); return true; }, dayOf: (ms) => new Date(ms).toISOString().slice(0, 10),
+    copy: async (t) => { log.copied.push(t); return true; }, dayOf: (ms) => new Date(ms).toISOString().slice(0, 10), clock: (ms) => TZ.wallClock(ms, (m.data.settings || {}).timezone),
   }, host({ ui, log, st })));
   m.listeners.push((k, v, area, old) => {
     if (area === 'session') { if (sender === DESK_SENDER) { if (k.startsWith(O.INBOX_PREFIX)) ctl.onInbox(k, v); else if (k === O.HANDOFF_KEY) ctl.onHandoff(v, old); } return; }
@@ -1135,7 +1136,7 @@ function briefMachine(o) {
   const m = machine(Object.assign({}, c, {
     flags: Object.assign({ fx: true, ai: true, brief: true, briefFor: ME }, c.flags),
     aiFetch: async (url, init) => { const body = JSON.parse(init.body); ai.push({ url, body }); if (c.hold) await c.hold; return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ choices: [{ message: { content: JSON.stringify(briefReply(body.messages[1].content)) }, finish_reason: 'stop' }], model: 'm' }), text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify(briefReply(body.messages[1].content)) }, finish_reason: 'stop' }], model: 'm' }) }; },
-    data: Object.assign({ settings: { lang: 'zh', timezone: 'Asia/Shanghai' }, 'xcos:aiKey': 'sk-test', [`acct:${ME}`]: { handle: ME, posts: [OWN_POST, OWN_REPLY], radar: { updatedAt: NOW - 60000, items: STORY.concat(EXTRA) } } }, c.data),
+    data: Object.assign({ settings: { lang: 'zh', timezone: c.timezone || 'Asia/Dubai' }, 'xcos:aiKey': 'sk-test', [`acct:${ME}`]: { handle: ME, posts: [OWN_POST, OWN_REPLY], radar: { updatedAt: NOW - 60000, items: c.items || STORY.concat(EXTRA) } } }, c.data), // 迪拜这时是早上 8 点：只到第一批
   }));
   m.data['xcos:config'].ai = Object.assign(m.data['xcos:config'].ai, { enabled: true, mode: c.mode || 'api', baseUrl: 'https://ai.example/v1', model: 'm' });
   return Object.assign(m, { ai, brief: () => BR.normalizeState(m.data[BRIEF_KEY], ME) });
@@ -1149,7 +1150,7 @@ test('简报：X 页面提醒一声，后台备好三条；工作台打开先看
   assert.match(p.html('cp'), /简报 3 条/);
   assert.equal(p.ctl.pageView().o.view, 'brief');
   const text = p.html();
-  for (const x of ['今日简报', '为什么值得写', '读者在问', '夜班还有车吗', '动笔前先核实', '选一个角度', '你只需要补这一句', '你去现场时看到的是哪个数字', '去 X 写', '看详情', '跳过', 'AI 3/5 次', '评论']) assert.ok(text.includes(x), x);
+  for (const x of ['今日简报', '为什么值得写', '读者在问', '夜班还有车吗', '动笔前先核实', '选一个角度', '你只需要补这一句', '你去现场时看到的是哪个数字', '去 X 写', '看详情', '跳过', 'AI 3/20 次', '查了 2/5 条帖子的评论', '每天 12 条', '下一批在 11:00 以后', '05:00', '改条数和时间']) assert.ok(text.includes(x), x);
   const sent = JSON.stringify(m.ai.map((x) => x.body)) + JSON.stringify(m.fxCalls.map((x) => x.url));
   assert.ok(!new RegExp(`${ME}|OWNREPLY|park_a|便宜 40 美元`).test(sent.replace(/api\.fxtwitter\.com/g, '')), '没有账号名、本人的帖子与回复');
   assert.ok(m.fxCalls.length > 0 && m.fxCalls.length <= 5);
@@ -1158,7 +1159,7 @@ test('简报：X 页面提醒一声，后台备好三条；工作台打开先看
   assert.ok(/RAWNET/.test(JSON.stringify(m.mem)), '原文只在浏览器内存');
   assert.deepEqual(await p.x.ctl.session().added.size, 0, '不算用户自己收的');
   await p.cp.briefTick();
-  assert.equal(m.ai.length, 3, '当天不再调用');
+  assert.equal(m.ai.length, 3, '下一批之前不再调用');
 });
 
 test('简报：补一句才能去写；带过去的是那一句、角度与读者问题，数字登记成待核实；真的打开写稿面板才算用过', async () => {
@@ -1205,14 +1206,70 @@ test('简报：跳过与放回；看详情打开那件事并用上已查到的�
   await p.click('opp-brief-back', { v: a.id });
   assert.equal(p.ctl.briefCount(), 3);
   const calls = [m.ai.length, m.fxCalls.length];
+  await p.click('opp-brief-open', { v: a.id });
   await p.click('opp-brief-detail', { v: a.id });
   assert.equal(p.ctl.pageView().o.view, 'ideas');
   assert.ok(p.ctl.pageView().detail.analysis.read, '查到的评论不必再查');
   assert.deepEqual([m.ai.length, m.fxCalls.length], calls);
   await p.click('opp-view', { v: 'brief' });
   for (const x of [a, b, c]) await p.click('opp-brief-skip', { v: x.id });
-  assert.match(p.html(), /今天的都处理完了/);
-  assert.match(p.find('opp-brief-run').text, /再找/);
+  assert.match(p.html(), /备好的都处理完了/);
+  assert.match(p.find('opp-brief-run').text, /再找 3 条/);
+});
+
+/** 一条已经备好的，用来看画面 */
+const ready = (n, slot, x) => Object.assign({ id: `18690000000000${n}`, author: 'writer_a', publishedAt: NOW - 3600000, at: NOW, day: '2026-12-24', batch: ['05:00', '11:00', '16:00', '20:00'][slot - 1], status: 'new', topic: `第 ${n} 条选题`, why: `第 ${n} 条的理由`, known: '', ask: `第 ${n} 条要问你的`, type: '', angles: [{ title: '角度一', gain: '', format: 'post' }], readers: [], verify: [], read: '', sample: 0, authors: 1, replies: 0, extra: false }, x || {});
+
+test('简报：一天十二条分批排，新的一批在前；一次只展开一条，跳过后接着看下一条；自己收起的不会又弹开', async () => {
+  const items = [1, 2, 3, 4].flatMap((slot) => [1, 2, 3].map((k) => ready(slot * 10 + k, slot, { day: '2026-12-23' }))); // 洛杉矶这时是 23 日 20:00
+  const { m, p } = await briefPage({ data: { [BRIEF_KEY]: { v: 1, handle: ME, day: '2026-12-23', items, run: { status: 'done', code: 'full', text: '', at: NOW, nextAt: 0, slot: 4, plan: Safety.briefPlan().key, goal: 0 }, seen: [], log: [] } }, timezone: 'America/Los_Angeles' });
+  const heads = () => [...p.html().matchAll(/<h2>([^<]+)<em class="br-n">(\d+)/g)].map((x) => x[1] + x[2]);
+  const opened = () => (p.html().match(/<button[^>]*opp-brief-open[^>]*>/g) || []).filter((b) => /aria-expanded="true"/.test(b)).map((b) => /data-v="(\d+)"/.exec(b)[1]);
+  assert.deepEqual(heads(), ['20:003', '16:003', '11:003', '05:003']);
+  assert.match(p.html(), /今天的几批都备过了/);
+  assert.deepEqual([opened(), (p.html().match(/data-act="opp-brief-write"/g) || []).length], [[items[9].id], 1]);
+  await p.click('opp-brief-open', { v: items[4].id });
+  assert.deepEqual(opened(), [items[4].id]);
+  p.type(`b:${items[4].id}`, '我写了一半');
+  await p.click('opp-brief-skip', { v: items[0].id });
+  assert.deepEqual([opened(), heads()], [[items[4].id], ['20:003', '16:003', '11:003', '05:002']], '跳过别的，正在看的不动');
+  await p.click('opp-brief-open', { v: items[5].id });
+  assert.match(p.html(), /写了一半/);
+  await p.click('opp-brief-skip', { v: items[5].id });
+  assert.deepEqual(opened(), [items[1].id], '跳过正在看的，展开它后面那条');
+  await p.click('opp-brief-open', { v: items[1].id });
+  assert.deepEqual(opened(), []);
+  await p.click('opp-brief-skip', { v: items[1].id });
+  assert.deepEqual(opened(), [], '都收起时不会又弹开');
+  assert.equal(p.ctl.briefCount(), 9);
+  assert.equal(m.ai.length, 0);
+});
+
+test('简报：昨晚没处理的早上还在，标着昨天；处理过的与满一天的不列；用户改过的条数与时间照着显示', async () => {
+  const old = (n, x) => ready(n, 4, Object.assign({ day: '2026-12-23', at: NOW - 12 * H }, x));
+  const items = [old(1), old(2, { status: 'used' }), old(3, { at: NOW - 25 * H })];
+  const flags = { briefItems: 5, briefTimes: ['09:30', '21:15'] };
+  const { m, p } = await briefPage({ flags, data: { [BRIEF_KEY]: { v: 1, handle: ME, day: '2026-12-23', items, run: { status: 'done', code: 'full', slot: 4 }, seen: [], log: [] } } });
+  assert.match(p.html(), /<h2>昨天 20:00<em class="br-n">1</);
+  assert.match(p.html(), /每天 5 条，在 09:30、21:15 以后/);
+  assert.match(p.html(), /今天的还没开始。09:30 以后/);
+  assert.match(p.html(), /AI 0\/9 次/);
+  assert.ok(!/处理过的/.test(p.html()));
+  assert.deepEqual([p.ctl.briefCount(), p.find('opp-brief-run').text], [1, '现在备']);
+  await p.cp.briefTick();
+  assert.equal(m.ai.length, 0, '没到用户定的时间就不动');
+});
+
+test('简报：中午才打开 X，把早上那批一起补上；再找 3 条不占后面几批', async () => {
+  const names = ['渡轮夜班', '菜场摊位费', '图书馆借期', '充电桩排队', '公园门票', '快递柜超时费', '驾校学时', '泳池水质', '社区食堂', '地铁早高峰'];
+  const items = names.map((x, i) => tw(1100 + i, `writer_${i}`, `${x}今天换了做法，${x}的常客说${x}比以前麻烦，也有人觉得${x}这样更省心。`, 2));
+  const { m, p } = await briefPage({ timezone: 'Asia/Shanghai', items }, { radar: items });
+  await p.cp.briefTick();
+  assert.deepEqual([m.brief().items.length, m.brief().run.code, m.brief().run.slot, m.ai.length], [6, 'full', 2, 6]);
+  assert.match(p.html(), /下一批在 16:00 以后/);
+  await p.click('opp-brief-run');
+  assert.deepEqual([m.brief().items.length, m.brief().items.filter((x) => x.extra).length, m.ai.length], [9, 3, 9], '点一次只多三条');
+  assert.equal(m.data[BR.USAGE_KEY].asked, 3);
 });
 
 test('简报：浏览器重开、热点也换过之后还能写；原文由 X 页面打开的原帖补上', async () => {
@@ -1223,7 +1280,8 @@ test('简报：浏览器重开、热点也换过之后还能写；原文由 X �
   const src = STORY.concat(EXTRA).find((x) => x.id === it.id);
   const later = page(m, { radar: [], seen: [src] });
   await later.ready();
-  assert.match(later.html(), /去 X 写/);
+  if (it.id !== m.brief().items[0].id) await later.click('opp-brief-open', { v: it.id });
+  assert.match(later.html(), /data-act="opp-brief-write"/);
   later.type(`b:${it.id}`, '我自己的账号上个月就已经改了');
   assert.equal(await later.desk.click('opp-brief-write', { v: it.id }), true);
   assert.equal(await later.x.take(m.tabs.opened[m.tabs.opened.length - 1].id), '');

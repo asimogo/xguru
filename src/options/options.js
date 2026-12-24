@@ -16,6 +16,7 @@
   const XS = XP.xcosStore;
   const Pack = XP.xcosPack;
   const UP = XP.xcosUpstream;
+  const TZ = XP.tz;
   const Upstream = XP.store; // 上游的存储：面板设置与账号数据
   const Plan = XP.chatgptPlan;
   const SyncPanel = XP.syncPanel;
@@ -24,6 +25,8 @@
 
   const state = {
     oppAccounts: [],
+    zone: '', // 用户在插件面板里选的时区，没选过是 auto
+    briefDraft: null, // 每日简报改了还没保存的条数与时间 { items, times }
     section: 'strategy',
     config: null,
     strategies: [],
@@ -1393,6 +1396,7 @@
     const all = await chrome.storage.local.get(null).catch(() => ({}));
     const list = Object.keys(all).filter((k) => /^acct:[a-z0-9_]{1,15}$/.test(k)).map((k) => k.slice(5)).sort();
     const last = String(all.lastHandle || '').replace(/^@+/, '').toLowerCase();
+    state.zone = (all.settings && all.settings.timezone) || '';
     state.oppAccounts = list.includes(last) ? [last].concat(list.filter((x) => x !== last)) : list;
   }
 
@@ -1406,6 +1410,68 @@
   async function dropFxPermission() {
     try { await chrome.permissions.remove({ origins: [FX_PERMISSION] }); } catch (e) { /* 没有授权过，或包含在更大的授权里 */ }
     await refreshFxGranted();
+  }
+
+  /**
+   * 每日简报的条数与时间：改完一起保存。没保存的放在 state.briefDraft，动了别的开关、整页重画也不会丢。
+   * 时间按 tz.wallClock：选过时区就按它，没选过按电脑的时间。
+   */
+  function briefPlanBlock(o, save) {
+    const { BRIEF } = Safety;
+    const saved = Safety.briefPlan(o);
+    const draft = state.briefDraft || { items: String(saved.items), times: saved.times.slice() };
+    const { zone } = state;
+    const own = TZ.isValidTimezone(zone);
+    const read = () => {
+      const items = Number(draft.items);
+      const times = [...new Set(draft.times)].sort();
+      const wrong = !/^\d{1,2}$/.test(String(draft.items).trim()) || items < 1 || items > BRIEF.maxItems ? `每天的条数填 1 到 ${BRIEF.maxItems}。`
+        : draft.times.some((t) => !t) ? '有一个时间还没有填完。'
+          : times.length < draft.times.length ? '有两个时间是一样的，改一个或删一个。'
+            : items < times.length ? `有 ${times.length} 个时间，条数至少要 ${times.length} 条，不然有的时间没有选题。` : '';
+      return { wrong, items, times };
+    };
+    const note = h('p', { class: 'hint', role: 'status' });
+    const saveBtn = h('button', { type: 'button', class: 'btn pri', text: '保存条数和时间' });
+    const list = h('div', { class: 'plan-times' });
+    const show = () => {
+      const { wrong, items, times } = read();
+      const changed = wrong || items !== saved.items || times.join() !== saved.times.join();
+      state.briefDraft = changed ? draft : null;
+      saveBtn.disabled = Boolean(wrong) || !changed;
+      if (wrong) { note.textContent = wrong; return; }
+      const p = Safety.briefPlan({ briefItems: items, briefTimes: times, briefFx: o.briefFx });
+      const upTo = (n) => Safety.briefShare(items, n, p);
+      const budget = (state.config.ai || {}).dailyBudget;
+      note.textContent = `${changed ? '还没保存。' : ''}${times.map((t, i) => `${t} 备 ${upTo(i + 1) - upTo(i)} 条`).join('，')}。一天最多用 ${p.ai} 次 AI${o.fx ? `，自动查最多 ${p.fx} 条帖子的评论` : ''}。${budget < p.ai ? `你的 AI 每日预算是 ${budget} 次，不够时会备不满。` : ''}`;
+    };
+    const paint = (at) => {
+      list.textContent = '';
+      draft.times.forEach((t, i) => {
+        const input = h('input', { type: 'time', value: t, 'aria-label': `第 ${i + 1} 个时间` });
+        input.addEventListener('input', () => { draft.times[i] = input.value; show(); });
+        list.appendChild(h('div', { class: 'plan-time' }, [input, h('button', { type: 'button', class: 'btn', text: '删掉', 'aria-label': `删掉 ${t || '这个时间'}`, disabled: draft.times.length < 2, onclick: () => { draft.times.splice(i, 1); paint(Math.min(i, draft.times.length - 1)); } })]));
+      });
+      if (draft.times.length < BRIEF.maxTimes) list.appendChild(h('button', { type: 'button', class: 'btn', text: '加一个时间', onclick: () => { draft.times.push(''); paint(draft.times.length - 1); } }));
+      if (at >= 0) list.querySelectorAll('input')[at].focus();
+      show();
+    };
+    const items = h('input', { type: 'number', min: '1', max: String(BRIEF.maxItems), step: '1', value: draft.items });
+    items.addEventListener('input', () => { draft.items = items.value; show(); });
+    saveBtn.addEventListener('click', () => {
+      const p = read();
+      if (p.wrong) return;
+      state.briefDraft = null;
+      save({ briefItems: p.items, briefTimes: p.times }, `已保存：每天 ${p.items} 条，${p.times.join('、')} 备好`);
+    });
+    paint(-1);
+    const now = TZ.wallClock(Date.now(), zone);
+    return h('div', { class: 'plan' }, [
+      h('div', { class: 'grid' }, [field('每天备几条', items, { hint: `1 到 ${BRIEF.maxItems} 条。热点不够时，有几条备几条。` })]),
+      field('什么时候备', list, { group: true, wide: true, hint: `${own ? `按你在插件里选的时区（${TZ.formatOptionLabel(zone, 'zh')}）` : '按你电脑的时间'}，现在是 ${now.hm}。到点后 5 分钟内开始备，要开着 X 页面。想 8 点就能看，设早一点，例如 07:45。` }),
+      note,
+      h('div', { class: 'btns' }, [saveBtn]),
+    ]);
   }
 
   function opportunityCard() {
@@ -1441,7 +1507,7 @@
       const grant = FX_PERMISSION && chrome.permissions && chrome.permissions.request ? chrome.permissions.request({ origins: [FX_PERMISSION] }) : Promise.resolve(false);
       Promise.resolve(grant).then(async (granted) => {
         await refreshFxGranted();
-        if (granted) await save({ fx: true }, o.brief ? '已开启：你点「补充」时查询，每日简报每天最多自动查 5 条' : '已开启：只在你点击时查询');
+        if (granted) await save({ fx: true }, o.brief ? `已开启：你点「补充」时查询，每日简报每天最多自动查 ${Safety.briefPlan(o).fx} 条` : '已开启：只在你点击时查询');
         else {
           setStatus('没有授权访问 api.fxtwitter.com，保持关闭', true);
           render();
@@ -1486,21 +1552,25 @@
     const accounts = state.oppAccounts.includes(o.briefFor) || !o.briefFor ? state.oppAccounts : [o.briefFor].concat(state.oppAccounts);
     const briefFor = h('select', {}, accounts.map((a) => h('option', { value: a, text: `@${a}`, selected: a === o.briefFor })));
     briefFor.addEventListener('change', () => save({ briefFor: briefFor.value }, `之后为 @${briefFor.value} 准备简报`));
+    const plan = Safety.briefPlan(o);
+    const briefFx = h('select', {}, [[String(Safety.BRIEF.fx), `最多 ${Safety.BRIEF.fx} 条`], ['all', `每条选题都查（现在是最多 ${plan.items} 条）`]].map(([value, text]) => h('option', { value, text, selected: value === String(o.briefFx) })));
+    briefFx.addEventListener('change', () => { const patch = { briefFx: briefFx.value === 'all' ? 'all' : Safety.BRIEF.fx }; save(patch, `之后每天自动查最多 ${Safety.briefPlan(Object.assign({}, o, patch)).fx} 条帖子的评论`); });
     return h('section', { class: 'card', id: 'opportunity' }, [
       h('h2', { text: '选题工作台' }),
       h('p', { class: 'hint', text: '一个单独的页面：把说同一件事的帖子合在一起，整理读者还在问什么、哪些说法要先核实、你能多写什么，再回到 X 的写稿面板去写。几个开关分开，默认全关；后面三个不开也能用。' }),
       o.enabled && cfg.enabled !== false ? h('div', { class: 'btns' }, [h('button', { type: 'button', class: 'btn pri', text: '打开选题工作台', onclick: () => sendMessage({ type: 'xcos:opp-open', to: {} }) })]) : null,
       row('打开选题工作台', '开启后，X 的「热点」里多一个「选题工作台」按钮，每条热点多一个「+ 研究」：点一下就把这条和已经读到的评论收进去，不打断刷帖。只用已经读到的帖子、你收进来的帖子和你粘贴的内容，全部在本机处理。打开、滚动、排序和切换账号都不会联网，也不会调用 AI。关闭后入口消失，原来的热点榜与写稿不受影响。需要上面的总开关打开。',
         toggle(o.enabled, onMain)),
-      row('用 FxTwitter 补充公开资料', '开启后，在选题工作台里点「补充」时才查询：一条公开帖子、它的作者串、评论，或某位作者最近的帖子与长文。开了下面的「每日选题简报」时，后台每天还会自动查最多 5 条公开帖子的评论。只查别人的公开内容，请求里不带你的账号、登录信息、Cookie、战略或草稿；自己的帖子不能查。',
+      row('用 FxTwitter 补充公开资料', '开启后，在选题工作台里点「补充」时才查询：一条公开帖子、它的作者串、评论，或某位作者最近的帖子与长文。开了下面的「每日选题简报」时，后台每天还会自动查几条公开帖子的评论（默认最多 5 条，在简报下面可以改）。只查别人的公开内容，请求里不带你的账号、登录信息、Cookie、战略或草稿；自己的帖子不能查。',
         toggle(fxOn, onFx, !o.enabled)),
       fxOn && !state.fxGranted ? h('div', { class: 'notice' }, ['浏览器里已经没有 api.fxtwitter.com 的授权，点「补充」不会发出请求。 ', h('button', { type: 'button', class: 'btn', text: '重新授权', onclick: () => onFx(true) })]) : null,
       h('div', { class: 'notice', text: 'FxTwitter 是第三方服务（api.fxtwitter.com），不是 X 官方。它仍然能看到你的 IP 地址、查询时间，以及你查了哪条帖子或哪位作者。关闭开关、收回授权、切换账号或清除数据时，正在进行和排队的查询会一起取消。' }),
       row('用 AI 分析选题', '开启后，选题工作台里出现「分析这组选题」。发送前会列出要发的内容、评论条数、用哪个模型和预计调用几次，点确认才发；也可以在那里复制提示词，自己去问常用的 AI，再把结果贴回来。',
         toggle(o.enabled && o.ai, (checked) => save(checked ? { ai: true } : { ai: false, brief: false }, checked ? '已开启：只在你点击时分析' : o.brief ? '已关闭 AI 分析，每日选题简报也一起关了' : '已关闭 AI 分析'), !o.enabled)),
-      row('每日选题简报', '每天早上 5 点以后，只要 X 页面开着，就在后台从你已经读到的热点里备好最多 3 条：为什么值得写、读者在问什么、哪个数字要先核实、两个角度，还有一句只有你能补的话。你挑一条、补一句，再去 X 写。这里只有这一项会不等你点击就联网和调用 AI：每天最多 5 次 AI（也算进「AI 模型」的每日预算），上面的 FxTwitter 打开时每天最多自动查 5 条公开帖子的评论。发给 AI 的内容会去掉账号名和链接，不带你的战略、草稿和经历。它不写草稿、不填入、不发布。',
+      row('每日选题简报', '到了你定的时间，只要 X 页面开着，就在后台从你已经读到的热点里备好一批选题；错过的下次打开 X 时补上。每天几条、什么时候备，打开后在下面设。每条写明为什么值得写、读者在问什么、哪个数字要先核实、两个角度，还有一句只有你能补的话。你挑一条、补一句，再去 X 写。这里只有这一项会不等你点击就联网和调用 AI：每天最多几次 AI 按条数算，下面会写明，也算进「AI 模型」的每日预算；上面的 FxTwitter 打开时还会自动查公开帖子的评论，每天最多几条由你在下面选。发给 AI 的内容会去掉账号名和链接，不带你的战略、草稿和经历。它不写草稿、不填入、不发布。',
         toggle(briefOn, onBrief, !o.enabled)),
-      briefOn ? h('div', { class: 'grid' }, [field('为哪个账号准备', briefFor, { hint: '只为一个账号准备。在 X 上登录这个账号时才会运行。' })]) : null,
+      briefOn ? h('div', { class: 'grid' }, [field('为哪个账号准备', briefFor, { hint: '只为一个账号准备。在 X 上登录这个账号时才会运行。' }), fxOn ? field('每天自动查几条帖子的评论', briefFx, { hint: '查到评论，才知道读者在问什么。每查一条，FxTwitter 就知道你的 IP 地址看过哪条帖子。' }) : null].filter(Boolean)) : null,
+      briefOn ? briefPlanBlock(o, save) : null,
       briefOn && briefAi ? h('div', { class: 'notice', text: briefAi }) : null,
       h('div', { class: 'grid' }, [
         field('自己的其他账号', own, { wide: true, hint: '填了之后，这些账号的帖子也不会被拿去查询。本插件已经知道的自有账号不用填。名单只留在本机，不进备份，也不同步。' }),

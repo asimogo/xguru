@@ -1,10 +1,10 @@
 /*
- * 每日选题简报（docs/ARCHITECTURE.md §7.26）：每天替一个账号备好最多 3 条选题。
+ * 每日选题简报（docs/ARCHITECTURE.md §7.26）：每天到用户定好的几个时间点，替一个账号各备一批选题。条数与时间点由 safety.briefPlan 给出，默认 4 批共 12 条。
  * 前半是纯函数（挑候选、提示词、校验回复、存储结构），后半 createRunner 是后台的运行器，存储、网络与模型都由 env 传入。
  *
  * 不变量：
  *  - 只有单独的开关打开后才运行；一次只备一条，每一步之前都重新核对开关、账号与数据还在不在。
- *  - 次数上限先记账、再发请求：每天最多 5 次模型请求、最多自动查 5 条公开帖子的评论。后台中途被关掉也不会多用。
+ *  - 次数上限先记账、再发请求：模型请求全天的上限按条数算（12 条 20 次），到一个时间点放开一份；自动查公开帖子的评论默认最多 5 条，用户可以改成每条都查。后台中途被关掉也不会多用。
  *  - 本人的帖子、本人的回复不进候选，也不发出去；发给模型的内容去掉账号名与链接，不带战略、草稿与个人经历。
  *  - 模型只归纳、只提问：数字要在资料里找得到，人数由本地重算；不替作者写经历，不判断真假。
  *  - 硬盘上只留归纳后的文字、编号与链接；帖子与评论原文只放浏览器内存。
@@ -17,13 +17,15 @@
   const TM = () => (isNode ? require('./text-match.js') : root.XP.textMatch);
   const AB = () => (isNode ? require('./ai-brain.js') : root.XP.aiBrain);
   const PF = () => (isNode ? require('./prefilter.js') : root.XP.prefilter);
+  const SF = () => (isNode ? require('./safety.js') : root.XP.safety);
 
   const KEY_PREFIX = 'xcos:brief:';
   const USAGE_KEY = 'xcos:brief-usage'; // 只有日期与次数。清除数据时留着，否则清一次就能多用一轮
   const HOUR_MS = 3600000;
   const DAY_MS = 24 * HOUR_MS;
-  const DAILY = Object.freeze({ items: 3, ai: 5, fx: 5 });
-  const START_HOUR = 5; // 按用户时区，5 点以后才算新的一天的简报
+  const ASK = 3; // 用户点一次「现在备」「再找」备几条
+  const KEEP_MS = DAY_MS; // 没处理的留满一天，不在零点清掉：晚上备好的第二天早上还在
+  const MAX_ITEMS = 100;
   const HOT_MS = 3 * HOUR_MS; // 热点多久没更新就先等着
   const RETRY_MS = 30 * 60000; // 出错或没有候选时，自动再试前等多久
   const RUNNING_MS = 3 * 60000; // 「正在准备」多久没有进展就当作停了
@@ -42,6 +44,9 @@
   const letters = (s) => (String(s).match(/[\p{L}\p{N}]/gu) || []).length;
   const tight = (s) => TM().foldText(s).replace(/[\s,]/g, '');
   const storageKey = (h) => (OP().storageKey(h) ? KEY_PREFIX + OP().hk(h) : '');
+  const isTime = (v) => /^\d{2}:\d{2}$/.test(String(v || ''));
+  /** 现在这个钟点，今天的时间点过了几个 */
+  const slotOf = (hm, plan) => plan.times.filter((x) => hm >= x).length;
 
   /* ---------- 存储结构 ---------- */
 
@@ -65,6 +70,7 @@
       readers: list(r.readers, 3, (x) => (line(x.question, 160) ? { question: line(x.question, 160), askers: whole(x.askers) } : null)),
       verify: list(r.verify, 2, (x) => (line(x.figure, 40) && line(x.claim, 160) ? { figure: line(x.figure, 40), claim: line(x.claim, 160), where: line(x.where, 160), refs: (Array.isArray(x.refs) ? x.refs : []).filter(isPost).map(String).slice(0, 6) } : null)),
       read: r.read === 'page' || r.read === 'fx' ? r.read : '', sample: whole(r.sample), authors: whole(r.authors), replies: whole(r.replies),
+      day: isDay(r.day) ? r.day : '', batch: isTime(r.batch) ? r.batch : SF().BRIEF.times[whole(r.slot) - 1] || '', extra: r.extra === true, // 以前只记第几批（slot）
     };
   }
 
@@ -72,11 +78,13 @@
     const r = plain(raw) ? raw : {};
     const run = plain(r.run) ? r.run : {};
     const rows = (v) => (Array.isArray(v) ? v : []).filter(plain);
+    const day = isDay(r.day) ? r.day : '';
     return {
-      v: 1, handle: OP().hk(handle), day: isDay(r.day) ? r.day : '',
-      items: rows(r.items).map(cleanItem).filter(Boolean).slice(0, DAILY.ai),
-      run: { status: ['running', 'waiting', 'failed', 'done'].includes(run.status) ? run.status : '', code: /^[a-z_]{1,40}$/.test(run.code || '') ? run.code : '', text: line(run.text, 200), at: whole(run.at), nextAt: whole(run.nextAt) },
-      seen: rows(r.seen).filter((x) => isPost(x.id) && whole(x.at)).map((x) => ({ id: String(x.id), at: whole(x.at) })).slice(-300),
+      v: 1, handle: OP().hk(handle), day,
+      items: rows(r.items).map(cleanItem).filter(Boolean).map((x) => Object.assign(x, { day: x.day || day })).slice(-MAX_ITEMS),
+      run: { status: ['running', 'waiting', 'failed', 'done'].includes(run.status) ? run.status : '', code: /^[a-z_]{1,40}$/.test(run.code || '') ? run.code : '', text: line(run.text, 200), at: whole(run.at), nextAt: whole(run.nextAt), slot: whole(run.slot), plan: /^[\d:,|]{1,80}$/.test(run.plan || '') ? run.plan : '', goal: whole(run.goal) }, // slot、plan：照哪个安排，备完了第几批
+
+      seen: rows(r.seen).filter((x) => isPost(x.id) && whole(x.at)).map((x) => ({ id: String(x.id), at: whole(x.at) })).slice(-1000),
       log: rows(r.log).filter((x) => isDay(x.day)).map((x) => ({ day: x.day, made: whole(x.made), used: whole(x.used), skipped: whole(x.skipped) })).slice(-LOG_DAYS),
     };
   }
@@ -84,25 +92,36 @@
   const tally = (items) => ({ made: items.length, used: items.filter((x) => x.status === 'used').length, skipped: items.filter((x) => x.status === 'skipped').length });
   const dayBefore = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) - n * DAY_MS).toISOString().slice(0, 10);
 
-  /** 换了一天：昨天的只留下用了几条、跳过几条 */
+  /** 把几条选题按备好的那天加进每日条数 */
+  function logWith(log, items) {
+    const byDay = new Map(log.map((x) => [x.day, x]));
+    for (const day of uniq(items.map((x) => x.day)).filter(Boolean)) {
+      const old = byDay.get(day) || { made: 0, used: 0, skipped: 0 };
+      const now = tally(items.filter((x) => x.day === day));
+      byDay.set(day, { day, made: old.made + now.made, used: old.used + now.used, skipped: old.skipped + now.skipped });
+    }
+    return [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
+  }
+
+  /** 换了一天：处理过的收起来，没处理的留满 24 小时；收起来的只留下当天备了几条、用了几条、跳过几条 */
   function roll(st, day, at) {
     const since = dayBefore(day, LOG_DAYS - 1);
-    const log = (st.day && st.day !== day && st.items.length ? st.log.concat(Object.assign({ day: st.day }, tally(st.items))) : st.log).filter((x) => x.day >= since);
+    const stays = (x) => x.day === day || (at - x.at < KEEP_MS && (x.status === 'new' || st.day === day));
+    const log = logWith(st.log, st.items.filter((x) => !stays(x))).filter((x) => x.day >= since);
     const seen = st.seen.filter((x) => at - x.at < SEEN_DAYS * DAY_MS);
-    return st.day === day ? Object.assign({}, st, { log, seen }) : Object.assign({}, st, { day, items: [], run: normalizeState(null, st.handle).run, log, seen });
+    return Object.assign({}, st, { day, items: st.items.filter(stays), log, seen }, st.day === day ? {} : { run: normalizeState(null, st.handle).run });
   }
 
   /** 近 14 天：备了几条、用了几条、跳过几条，用来判断值不值得继续开着 */
   function statsOf(st, day) {
-    const { log, items } = roll(st, day, 0);
-    const days = log.concat(items.length ? [Object.assign({ day }, tally(items))] : []);
+    const days = logWith(st.log, st.items).filter((x) => x.day >= dayBefore(day, LOG_DAYS - 1));
     const sum = (k) => days.reduce((n, x) => n + x[k], 0);
-    return { days: days.length, since: days.map((x) => x.day).sort()[0] || '', made: sum('made'), used: sum('used'), skipped: sum('skipped') };
+    return { days: days.length, since: days.length ? days[0].day : '', made: sum('made'), used: sum('used'), skipped: sum('skipped') };
   }
 
   const usageOf = (raw, day) => {
     const r = plain(raw) && raw.day === day ? raw : {};
-    return { day, ai: whole(r.ai), fx: whole(r.fx), held: r.held === true };
+    return { day, ai: whole(r.ai), fx: whole(r.fx), asked: whole(r.asked), held: r.held === true }; // asked：其中几次 AI 是用户点「再找」用的
   };
 
   /** 工作台里的操作：skip / back / use。只改状态，不动内容 */
@@ -227,7 +246,7 @@
   /**
    * step(o, env) 的 env：
    *  read(keys) / update(key, fn)（同一个键排队读改写，fn 返回 undefined 时不写）、now()、
-   *  clock(ms) → { day, hour, lang }、flags() → OP().flags 的结果（没有域名授权时 fx 为 false）、identity(handle) → { handles, ids, postIds }、
+   *  clock(ms) → { day, hm, lang }、flags() → OP().flags 的结果（没有域名授权时 fx 为 false）、identity(handle) → { handles, ids, postIds }、
    *  context(handle) → { acct, strategy, data, saved }、aiProblem() → { code, text }（能用时 code 为空）、
    *  ask(handle, ids) → X 页面已读到的 [{ id, source, replies, gate }]、
    *  fx(handle, source, requestId)、ai({ requestId, system, user, onAttempt })、abort(requestId)、keep(handle, items)。
@@ -255,32 +274,42 @@
       if (j.dead) throw stopped();
     }
 
+    /** 还能不能再请求一次。自动的到一个时间点放开一份，早上用不完全天的次数；用户点的只受全天上限 */
+    const share = (j, total) => SF().briefShare(total, j.slots, j.plan);
+    const room = (j, u, kind) => (kind === 'ai' ? u.ai < j.plan.ai && (j.manual || u.ai - u.asked < share(j, j.plan.ai)) : u.fx < (j.manual ? j.plan.fx : share(j, j.plan.fx)));
+    const spentCode = (j, u) => (u.ai >= j.plan.ai ? 'brief_quota' : 'slot_quota');
+
     /** 先记账、再请求；到了上限就不发 */
     async function spend(j, kind) {
       let ok = false;
+      let code = '';
       await j.env.update(USAGE_KEY, (raw) => {
         const u = usageOf(raw, j.day);
-        ok = u[kind] < DAILY[kind];
+        ok = room(j, u, kind);
+        code = spentCode(j, u);
         if (!ok) return undefined;
         u[kind] += 1;
+        if (kind === 'ai' && j.extra) u.asked += 1;
         j.usage = u;
         return u;
       });
-      if (!ok) throw Object.assign(new Error('brief_quota'), { code: 'brief_quota' });
+      if (!ok) throw Object.assign(new Error(code), { code });
     }
 
     /** 停在这里并说明原因；没有变化就不写，免得每隔几分钟惊动所有页面 */
     async function rest(j, status, code, o) {
       const c = o || {};
       const { run } = j.st;
-      const same = j.st.day === j.day && run.status === status && run.code === code && run.text === (c.text || '');
-      if (!same || c.wait) await save(j, (st) => { st.run = { status, code, text: c.text || '', at: j.at, nextAt: c.wait ? j.at + RETRY_MS : 0 }; });
+      const mark = j.mark(j.st, status === 'done');
+      const same = j.st.day === j.day && run.status === status && run.code === code && run.text === (c.text || '') && run.slot === mark.slot && run.plan === mark.plan;
+      if (!same || c.wait) await save(j, (st) => { st.run = Object.assign({ status, code, text: c.text || '', at: j.at, nextAt: c.wait ? j.at + RETRY_MS : 0, goal: 0 }, mark); });
       return { ok: true, code, more: false };
     }
 
     const seenOf = (ev, at) => ev.memberIds.filter(isPost).map((id) => ({ id, at }));
 
-    async function run(j, manual) {
+    async function run(j, again) {
+      const { manual } = j;
       const { env } = j;
       const f = await check(j);
       const r = await env.read([j.key, USAGE_KEY]);
@@ -288,12 +317,19 @@
       j.st = roll(normalizeState(r[j.key], j.handle), j.day, j.at);
       j.usage = usageOf(r[USAGE_KEY], j.day);
       const { st, usage } = j;
-      const have = manual ? st.items.filter((x) => x.status !== 'skipped').length : st.items.length;
-      if (!manual) { // 自动：一天一轮；清除过的当天不再自动补
-        if (usage.held || j.hour < START_HOUR || st.run.nextAt > j.at || (st.day === j.day && st.run.status === 'done')) return { ok: true, code: 'not_due', more: false };
-      }
-      if (have >= DAILY.items) return rest(j, 'done', 'full');
-      if (usage.ai >= DAILY.ai) return rest(j, 'done', 'brief_quota');
+      j.plan = f.plan;
+      j.slots = slotOf(j.hm, j.plan);
+      const closed = st.run.plan === j.plan.key && st.run.slot >= j.slots; // 当天改过安排就重新算
+      if (!manual && (usage.held || !j.slots || st.run.nextAt > j.at || closed)) return { ok: true, code: 'not_due', more: false }; // 清除过的当天不再自动补
+      const due = share(j, j.plan.items);
+      const auto = (s) => s.items.filter((x) => x.day === j.day && !x.extra).length; // 跳过的也算备过，不会一直往下补
+      const made = (s) => s.items.filter((x) => x.day === j.day).length;
+      j.extra = manual && auto(st) >= due; // 该备的都有了还点「再找」：另算，不占后面几批
+      j.mark = (s, end) => (end && (!manual || auto(s) >= due) ? { slot: j.slots, plan: j.plan.key } : { slot: s.run.slot, plan: s.run.plan }); // 到这一批为止算不算备完了。用户点「再找」只补了一部分的，剩下的照样自动备
+      const goal = manual ? (again && st.run.goal > made(st) ? st.run.goal : made(st) + ASK) : 0;
+      const full = (s) => (manual ? made(s) >= goal : auto(s) >= due);
+      if (full(st)) return rest(j, 'done', 'full');
+      if (!room(j, usage, 'ai')) return rest(j, 'done', spentCode(j, usage));
       const c = await env.context(j.handle);
       const hotAt = (c.acct && c.acct.radar && whole(c.acct.radar.updatedAt)) || 0;
       if (!hotAt || (!manual && j.at - hotAt > HOT_MS)) return rest(j, 'waiting', 'stale_hot');
@@ -302,22 +338,23 @@
       const own = await env.identity(j.handle);
       const ev = candidates(Object.assign({ handle: j.handle, seen: st.seen, own, at: j.at }, c))[0];
       if (!ev) return rest(j, 'waiting', 'no_topic', { wait: true });
-      await save(j, (s) => { s.run = { status: 'running', code: '', text: '', at: j.at, nextAt: 0 }; });
+      await save(j, (s) => { s.run = Object.assign({ status: 'running', code: '', text: '', at: j.at, nextAt: 0, goal }, j.mark(s, false)); });
 
       /** 这一条有了结果：记进「看过的」，再决定今天还要不要继续 */
       const settle = async (code, item) => {
         await save(j, (s) => {
           s.seen = s.seen.concat(seenOf(ev, j.at));
           if (item) s.items = s.items.filter((x) => x.id !== item.id).concat(item);
-          const full = s.items.filter((x) => !manual || x.status !== 'skipped').length >= DAILY.items;
-          const spent = j.usage.ai >= DAILY.ai;
-          s.run = { status: full || spent ? 'done' : 'running', code: full ? 'full' : spent ? 'brief_quota' : '', text: '', at: env.now(), nextAt: 0 };
+          const enough = full(s);
+          const end = enough || !room(j, j.usage, 'ai');
+          s.run = Object.assign({ status: end ? 'done' : 'running', code: enough ? 'full' : end ? spentCode(j, j.usage) : '', text: '', at: env.now(), nextAt: 0, goal: end ? 0 : goal }, j.mark(s, end));
         });
         return { ok: true, code, more: j.st.run.status === 'running' };
       };
       const drop = () => settle('next', null);
       const got = await comments(j, f, ev, own);
       if (!got) return drop(); // X 页面上看到的限制更严：换一条，没有用掉次数
+      if (got.busy) return rest(j, 'waiting', 'fx_busy'); // 一次补好几批时会遇到。下次来问时接着备这一条，不出一条没有评论的
       await check(j);
 
       const req = buildRequest(ev, got.list, j.lang);
@@ -332,10 +369,10 @@
       const head = headOf(ev).source;
       const item = cleanItem(Object.assign({}, p.part, {
         id: head.id, author: head.author, publishedAt: head.publishedAt, at: env.now(), status: 'new', read: got.from, sample: got.sample,
-        authors: ev.authors, replies: head.metrics.replies,
+        authors: ev.authors, replies: head.metrics.replies, day: j.day, batch: j.plan.times[j.slots - 1], extra: j.extra,
       }));
       if (!item) return drop();
-      await env.keep(j.handle, ev.members.map((m) => ({ source: m.source, replies: m.source.id === head.id ? got.replies : [], brief: true })));
+      await env.keep(j.handle, ev.members.filter((m) => m.source === head).concat(ev.members.filter((m) => m.source !== head)).slice(0, 3).map((m) => ({ source: m.source, replies: m.source.id === head.id ? got.replies : [], brief: true })));
       await check(j);
       return settle('added', item);
     }
@@ -350,10 +387,12 @@
       const theirs = (list) => list.filter((c) => c && c.text && !mine.has(OP().hk(c.author)) && !own.postIds.includes(String(c.id)));
       let replies = theirs(seen.flatMap((x) => x.replies || []));
       let from = replies.length ? 'page' : '';
-      if (replies.length < ENOUGH && f.fx && j.usage.fx < DAILY.fx) {
+      if (replies.length < ENOUGH && f.fx && room(j, j.usage, 'fx')) {
         await spend(j, 'fx');
         const r = await env.fx(j.handle, head, `brief-fx-${j.at.toString(36)}`);
+        if (r && r.code === 'busy') await env.update(USAGE_KEY, (raw) => { const u = usageOf(raw, j.day); u.fx = Math.max(0, u.fx - 1); j.usage = u; return u; }); // 本机每分钟的次数到了，没有发出去：退回这一次
         await check(j);
+        if (r && r.code === 'busy') return { busy: true };
         const more = r && r.ok ? theirs((r.items || []).map((t) => ({ id: t.id, author: t.authorHandle || '', text: t.text, parentId: t.inReplyToStatusId || null, isAuthor: t.isAuthor === true, createdAt: t.createdAt || null }))) : [];
         if (more.length) from = 'fx';
         replies = OP().mergeReplies(replies, more);
@@ -365,19 +404,19 @@
 
     async function failed(j, res) {
       if (res.code === 'aborted') throw stopped();
-      if (res.code === 'brief_quota') return rest(j, 'done', 'brief_quota');
+      if (res.code === 'brief_quota' || res.code === 'slot_quota') return rest(j, 'done', res.code);
       return rest(j, 'failed', /^[a-z_]{1,40}$/.test(res.code || '') ? res.code : 'error', { text: res.error, wait: true });
     }
 
-    /** 往前走一步，最多备好一条。more 为 true 时由叫它的页面接着叫，这样每次都很短，关掉页面就停 */
+    /** o：{ handle, manual（用户点的）, again（同一次点击接着叫的） }。往前走一步，最多备好一条。more 为 true 时由叫它的页面接着叫，这样每次都很短，关掉页面就停 */
     async function step(o, env) {
       const handle = OP().hk(o.handle);
       if (job) return { ok: false, code: 'busy', more: false };
-      const j = job = { env, handle, key: storageKey(handle), at: env.now(), dead: false, requestId: '' };
+      const j = job = { env, handle, key: storageKey(handle), at: env.now(), manual: o.manual === true, extra: false, dead: false, requestId: '' };
       try {
         if (!j.key) return { ok: false, code: 'bad_handle', more: false };
         Object.assign(j, await env.clock(j.at));
-        return await run(j, o.manual === true);
+        return await run(j, o.again === true);
       } catch (e) {
         return { ok: false, code: (e && e.code) || 'error', more: false };
       } finally {
@@ -402,7 +441,7 @@
     return { step, stop, hold };
   }
 
-  const api = { KEY_PREFIX, USAGE_KEY, DAILY, START_HOUR, RUNNING_MS, LOG_DAYS, MAX_SAY, SYSTEM, storageKey, cleanItem, normalizeState, roll, statsOf, usageOf, applyOp, candidates, buildRequest, parseReply, createRunner };
+  const api = { KEY_PREFIX, USAGE_KEY, ASK, slotOf, dayBefore, RUNNING_MS, LOG_DAYS, MAX_SAY, SYSTEM, storageKey, cleanItem, normalizeState, roll, statsOf, usageOf, applyOp, candidates, buildRequest, parseReply, createRunner };
   if (isNode) module.exports = api;
   else root.XP = Object.assign(root.XP || {}, { xcosBrief: api });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

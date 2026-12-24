@@ -8,6 +8,8 @@ const assert = require('node:assert/strict');
 
 const B = require('../src/core/xcos-brief.js');
 const O = require('../src/core/xcos-opportunity.js');
+const Safety = require('../src/core/safety.js');
+const TZ = require('../src/core/tz.js');
 
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const H = 3600000;
@@ -28,6 +30,10 @@ const HOT = [
   tw(1015, 'cafe_l', '街角咖啡馆开始收取外带杯费用，每个两元，自带杯子可以抵扣，顾客看法不一。', 9),
 ];
 
+/** 互不相干的热点，给一天备 12 条用：n 条，从第 from 条起，都是 hoursAgo 小时前发的 */
+const THINGS = ['渡轮夜班', '菜场摊位费', '图书馆借期', '充电桩排队', '公园门票', '快递柜超时费', '驾校学时', '泳池水质', '社区食堂', '地铁早高峰', '电影院退票', '宠物疫苗', '旧书回收', '停车包月', '校车路线', '共享雨伞', '羽毛球场', '体检套餐', '水费账单', '夜市摊主', '洗衣店会员', '健身私教', '租房押金', '机场大巴'];
+const more = (n, from, at) => THINGS.slice(from, from + n).map((name, i) => tw(2100 + from + i, `writer_${from + i}`, `${name}今天换了做法，${name}的常客说${name}比以前麻烦，也有人觉得${name}这样更省心。`, 0, { createdAt: at - H, observedAt: at }));
+
 /** 一份合格的回复：照着资料区里的第一段来源写 */
 const good = (x) => (req) => {
   const has = /\[C1\]/.test(req.user);
@@ -39,14 +45,16 @@ const good = (x) => (req) => {
   }, x || {}));
 };
 
+const SLOT_AT = [5, 11, 16, 20];
+
 function setup(o) {
   const c = o || {};
   const data = Object.assign({}, c.data);
   const log = { ai: [], fx: [], kept: [], aborted: [], writes: 0 };
-  const st = { now: NOW, hour: 12, flags: { on: true, fx: c.fx !== false, ai: true, brief: ME }, off: { code: '', text: '' }, acct: Object.assign({ handle: ME, posts: [], radar: { updatedAt: NOW - 60000, items: HOT } }, c.acct), data: c.decisions || null, strategy: null, saved: null, pages: c.pages || [], own: { handles: [ME, 'my_second'], ids: [], postIds: [ID(2001)] } };
+  const st = { now: NOW, hour: c.hour || 8, flags: { on: true, fx: c.fx !== false, ai: true, brief: ME, plan: Safety.briefPlan(c.plan) }, off: { code: '', text: '' }, acct: Object.assign({ handle: ME, posts: [], radar: { updatedAt: NOW - 60000, items: HOT } }, c.acct), data: c.decisions || null, strategy: null, saved: null, pages: c.pages || [], own: { handles: [ME, 'my_second'], ids: [], postIds: [ID(2001)] } };
   const env = {
     now: () => st.now,
-    clock: async (ms) => ({ day: new Date(ms).toISOString().slice(0, 10), hour: st.hour, lang: 'zh' }),
+    clock: async (ms) => { const d = new Date(ms + 4 * H).toISOString(); return { day: d.slice(0, 10), hm: st.hour === null ? d.slice(11, 16) : `${String(st.hour).padStart(2, '0')}:00`, lang: 'zh' }; }, // 东四区：NOW 是早上 8 点；hour 设成 null 就照 now 走
     flags: async () => clone(st.flags),
     read: async (keys) => Object.fromEntries(keys.filter((k) => data[k] !== undefined).map((k) => [k, clone(data[k])])),
     update: async (key, fn) => { const next = fn(clone(data[key])); if (next !== undefined) { data[key] = clone(next); log.writes += 1; } },
@@ -65,18 +73,20 @@ function setup(o) {
     keep: async (handle, items) => { log.kept.push(...items); },
   };
   let runner = B.createRunner();
-  const step = (manual) => runner.step({ handle: ME, manual }, env);
-  const all = async (manual) => { let r; let n = 0; do { r = await step(manual); n += 1; } while (r.more && n < 20); return r; };
-  return { data, log, st, env, step, all, state: () => B.normalizeState(data[KEY], ME), usage: () => data[B.USAGE_KEY], restart: () => { runner = B.createRunner(); }, stop: (h) => runner.stop(h), hold: () => runner.hold(env) };
+  const step = (manual, again) => runner.step({ handle: ME, manual, again }, env);
+  const all = async (manual) => { let r; let n = 0; do { r = await step(manual, n > 0); n += 1; } while (r.more && n < 40); return r; };
+  /** 到了这个钟点，热点也换了一轮 */
+  const at = (hour, items) => { st.now = NOW + (hour - 8) * H; st.hour = hour; st.acct.radar = { updatedAt: st.now - 60000, items: items || more(6, SLOT_AT.indexOf(hour) * 6, st.now) }; };
+  return { data, log, st, env, step, all, at, state: () => B.normalizeState(data[KEY], ME), usage: () => data[B.USAGE_KEY], restart: () => { runner = B.createRunner(); }, stop: (h) => runner.stop(h), hold: () => runner.hold(env) };
 }
 
-test('一天一轮：一步最多一条，备好三条就停；当天不再动，第二天重新来，昨天的只留下条数', async () => {
+test('一批三条：一步最多一条，备好就停；下一批之前不再动，第二天重新来，昨天的只留下条数', async () => {
   const t = setup();
   const r = await t.step();
   assert.deepEqual([r.code, r.more, t.state().items.length, t.state().run.status], ['added', true, 1, 'running']);
   await t.all();
   const s = t.state();
-  assert.deepEqual([s.items.length, s.run.status, s.run.code, t.log.ai.length], [3, 'done', 'full', 3]);
+  assert.deepEqual([s.items.length, s.run.status, s.run.code, s.run.slot, t.log.ai.length], [3, 'done', 'full', 1, 3]);
   assert.equal(new Set(s.items.map((x) => x.id)).size, 3, '三条不重复');
   const writes = t.log.writes;
   assert.equal((await t.step()).code, 'not_due');
@@ -91,16 +101,166 @@ test('一天一轮：一步最多一条，备好三条就停；当天不再动�
   assert.deepEqual(B.statsOf(n, '2026-12-25'), { days: 2, since: '2026-12-24', made: 4, used: 1, skipped: 1 });
 });
 
-test('上限：都不值得写时，AI 最多 5 次、自动查评论最多 5 条；先记账再请求；手动也越不过去', async () => {
+test('上限：都不值得写时，一批最多 5 次 AI，全天 20 次；自动查评论全天 5 条，按批放开；先记账再请求；手动也越不过去', async () => {
   const t = setup({ reply: () => JSON.stringify({ worth: false, reason: '只是换种说法' }) });
-  await t.all();
-  assert.deepEqual([t.log.ai.length, t.log.fx.length, t.state().items.length], [5, 5, 0]);
-  assert.deepEqual([t.state().run.status, t.state().run.code], ['done', 'brief_quota']);
+  const seen = [];
+  for (const hour of SLOT_AT) {
+    t.at(hour);
+    await t.all();
+    seen.push([t.log.ai.length, t.log.fx.length, t.state().run.status, t.state().run.code]);
+    assert.equal((await t.step()).code, 'not_due', '这一批的次数用完就等下一批');
+  }
+  assert.deepEqual(seen, [[5, 2, 'done', 'slot_quota'], [10, 3, 'done', 'slot_quota'], [15, 4, 'done', 'slot_quota'], [20, 5, 'done', 'brief_quota']]);
   t.log.ai.forEach((x, i) => assert.equal(x.usage.ai, i + 1, '请求发出时次数已经写进存储'));
   t.log.fx.forEach((x, i) => assert.equal(x.usage.fx, i + 1));
   assert.equal(new Set(t.log.fx.map((x) => x.id)).size, 5);
   await t.all(true);
-  assert.deepEqual([t.log.ai.length, t.log.fx.length], [5, 5]);
+  assert.deepEqual([t.log.ai.length, t.log.fx.length], [20, 5]);
+});
+
+test('一天四批：到点才备下一批，各三条，合计十二条；每条记着是哪一批', async () => {
+  const t = setup();
+  for (const [i, hour] of SLOT_AT.entries()) {
+    t.at(hour);
+    await t.all();
+    const s = t.state();
+    assert.deepEqual([s.items.length, s.run.code, s.run.slot, t.log.ai.length], [3 * (i + 1), 'full', i + 1, 3 * (i + 1)], `${hour} 点`);
+    t.st.hour = hour + 3;
+    assert.equal((await t.step()).code, 'not_due');
+  }
+  const { items } = t.state();
+  assert.deepEqual(items.map((x) => x.batch), ['05:00', '11:00', '16:00', '20:00'].flatMap((x) => [x, x, x]));
+  assert.equal(new Set(items.map((x) => x.id)).size, 12, '十二条不重复');
+  assert.equal(t.log.fx.length, 5, '自动查评论默认全天 5 条');
+});
+
+test('晚上才打开 X：错过的几批一次补上；热点不够时有几条备几条，换了热点再接着补', async () => {
+  const t = setup();
+  t.at(20, more(12, 0, NOW + 12 * H));
+  await t.all();
+  assert.deepEqual([t.state().items.length, t.state().run.code, t.log.ai.length], [12, 'full', 12]);
+  const f = setup();
+  f.at(16, more(4, 0, NOW + 8 * H));
+  await f.all();
+  assert.deepEqual([f.state().items.length, f.state().run.status, f.state().run.code], [4, 'waiting', 'no_topic']);
+  f.st.now += 31 * 60000;
+  f.st.acct.radar = { updatedAt: f.st.now, items: more(8, 4, f.st.now) };
+  await f.all();
+  assert.deepEqual([f.state().items.length, f.state().run.code], [9, 'full'], '16 点一共该有三批');
+});
+
+test('自动查评论：用户在设置里改成每条都查后，每条都查；关掉 FxTwitter 就一条也不查', async () => {
+  const counts = async (o) => { const t = setup(o); for (const hour of SLOT_AT) { t.at(hour); await t.all(); } return [t.log.fx.length, t.state().items.length, t.usage().fx]; };
+  assert.deepEqual(await counts({ plan: { briefFx: 'all' } }), [12, 12, 12]);
+  assert.deepEqual(await counts({}), [5, 12, 5]);
+  assert.deepEqual(await counts({ plan: { briefFx: 'all' }, fx: false }), [0, 12, 0]);
+});
+
+test('本机每分钟的查询次数到了：没发出去的那次退回，先停下，下次来问时接着备同一条，不出没有评论的', async () => {
+  let busy = true;
+  const t = setup({ fxReply: (s) => (busy ? { ok: false, code: 'busy' } : { ok: true, items: [{ id: `9${s.id.slice(1)}`, authorHandle: 'reader_a', text: '老用户也是下个月开始吗？', inReplyToStatusId: s.id }] }) });
+  assert.deepEqual([(await t.step()).code, t.state().run.status, t.usage().fx, t.log.ai.length, t.state().items.length], ['fx_busy', 'waiting', 0, 0, 0]);
+  busy = false;
+  assert.equal((await t.step()).code, 'added');
+  assert.equal(t.log.fx[0].id, t.log.fx[1].id, '还是同一条');
+  assert.deepEqual([t.usage().fx, t.state().items[0].read], [1, 'fx']);
+});
+
+test('用户定的条数与时间：精确到分钟，除不尽时早的先多给，加起来正好；AI 上限跟着条数走', async () => {
+  const t = setup({ plan: { briefItems: 10, briefTimes: ['23:30', '07:45', '12:30'] } });
+  assert.deepEqual([t.st.flags.plan.times, t.st.flags.plan.ai], [['07:45', '12:30', '23:30'], 17]);
+  t.st.hour = null;
+  const go = async (h, m, from) => { t.st.now = NOW + (h - 8) * H + m * 60000; t.st.acct.radar = { updatedAt: t.st.now - 60000, items: more(6, from, t.st.now) }; await t.all(); return t.state().items.length; };
+  assert.equal(await go(7, 44, 0), 0, '差一分钟也不动');
+  assert.equal(await go(7, 45, 0), 4);
+  assert.equal(await go(12, 29, 6), 4);
+  assert.equal(await go(12, 30, 6), 7);
+  assert.equal(await go(23, 30, 12), 10);
+  assert.deepEqual([t.state().items.map((x) => x.batch).join(), t.log.ai.length], ['07:45,07:45,07:45,07:45,12:30,12:30,12:30,23:30,23:30,23:30', 10]);
+  const bad = setup({ plan: { briefItems: 10, briefTimes: ['07:45', '12:30', '23:30'] }, reply: () => JSON.stringify({ worth: false, reason: '只是换种说法' }) });
+  bad.st.hour = 23;
+  bad.st.acct.radar.items = more(24, 0, NOW);
+  await bad.all();
+  assert.equal(bad.log.ai.length, 12, '第二批为止放开三分之二');
+});
+
+test('时间排到半夜：零点以后的一批不会清掉刚备好的，没处理的留满一天；条数记在各自那天', async () => {
+  const t = setup({ plan: { briefItems: 6, briefTimes: ['14:00', '23:30', '01:00'] } });
+  t.st.hour = null;
+  const go = async (hours, from) => { t.st.now = NOW + (hours - 8) * H; t.st.acct.radar = { updatedAt: t.st.now - 60000, items: more(6, from, t.st.now) }; await t.all(); return t.state(); };
+  let s = await go(23.5, 0);
+  assert.equal(s.items.length, 6, '01:00 那批没赶上，一起补');
+  t.data[KEY] = B.applyOp(t.data[KEY], { type: 'use', id: s.items[0].id }, ME).state;
+  s = await go(25, 6);
+  assert.deepEqual([s.day, s.items.length], ['2026-12-25', 7], '用掉的收起来，没处理的五条还在');
+  assert.deepEqual(s.log, [{ day: '2026-12-24', made: 1, used: 1, skipped: 0 }]);
+  assert.deepEqual(B.statsOf(s, '2026-12-25'), { days: 2, since: '2026-12-24', made: 8, used: 1, skipped: 0 });
+  t.data[KEY] = B.applyOp(t.data[KEY], { type: 'skip', id: s.items[1].id }, ME).state;
+  assert.equal(t.state().items.length, 7, '前一天的跳过后当天还能放回');
+  s = await go(38, 12);
+  assert.equal(s.items.filter((x) => x.day === '2026-12-24').length, 5, '14:00 那批来时还没满一天');
+  s = await go(47.5, 18);
+  assert.ok(s.items.every((x) => x.day === '2026-12-25'), '满一天的不再列');
+  assert.deepEqual([s.items.length, s.log], [6, [{ day: '2026-12-24', made: 6, used: 1, skipped: 1 }]]);
+});
+
+test('当天改安排：条数加了接着补，减了就停；时间改到后面，到新的时间再备；已用的次数还算数', async () => {
+  const t = setup();
+  t.at(11);
+  t.st.acct.radar.items = more(24, 0, t.st.now);
+  await t.all();
+  assert.equal(t.state().items.length, 6);
+  const set = (plan) => { t.st.flags.plan = Safety.briefPlan(plan); };
+  set({ briefItems: 20 });
+  await t.all();
+  assert.deepEqual([t.state().items.length, t.usage().ai], [10, 10]);
+  set({ briefItems: 4 });
+  assert.equal((await t.step()).code, 'full');
+  assert.equal((await t.step()).code, 'not_due', '只看一次，不反复写');
+  set({ briefItems: 24, briefTimes: ['12:00', '18:00'] });
+  assert.equal((await t.step()).code, 'not_due');
+  t.st.hour = 12;
+  await t.all();
+  assert.deepEqual([t.state().items.length, t.usage().ai, t.state().items.at(-1).batch], [12, 12, '12:00']);
+});
+
+test('安排的读法：缺失、损坏时用默认；次序、重复、超出范围的整理好；每个时间点分到的加起来正好', () => {
+  const p = Safety.briefPlan;
+  const base = { items: 12, times: ['05:00', '11:00', '16:00', '20:00'], fxAll: false, ai: 20, fx: 5, key: '12|05:00,11:00,16:00,20:00' };
+  for (const bad of [undefined, null, 'x', {}, { briefItems: '12', briefTimes: 'x' }, { briefItems: 0, briefTimes: [] }, { briefItems: 1.5, briefTimes: ['25:00', '7:00', null] }]) assert.deepEqual(p(bad), base);
+  assert.deepEqual(p({ briefItems: 99, briefTimes: ['20:00', '08:15', '20:00', 'x'], briefFx: 'all' }), { items: 30, times: ['08:15', '20:00'], fxAll: true, ai: 50, fx: 30, key: '30|08:15,20:00' });
+  assert.equal(p({ briefTimes: Array.from({ length: 12 }, (_, i) => `${String(i).padStart(2, '0')}:00`) }).times.length, Safety.BRIEF.maxTimes);
+  assert.equal(p({ briefFx: 12 }).fxAll, true, '上一版「每条都查」的写法照认');
+  for (const items of [1, 5, 12, 30]) for (let k = 1; k <= 8; k += 1) {
+    const plan = p({ briefItems: items, briefTimes: Array.from({ length: k }, (_, i) => `1${i}:00`) });
+    const got = plan.times.map((_, i) => Safety.briefShare(items, i + 1, plan));
+    assert.equal(got[k - 1], items);
+    assert.ok(got.every((n, i) => !i || n >= got[i - 1]));
+    if (items >= k) assert.ok(got.every((n, i) => n > (got[i - 1] || 0)), '条数不少于时间点时，每个时间点都有');
+  }
+});
+
+test('简报的钟：选过时区按时区，没选过按电脑的时间，不按语言猜', () => {
+  assert.deepEqual(TZ.wallClock(NOW, 'Asia/Ho_Chi_Minh'), { day: '2026-12-24', hm: '11:00', tz: 'Asia/Ho_Chi_Minh' });
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  for (const x of ['auto', '', undefined, 'No/Where']) assert.equal(TZ.wallClock(NOW, x).tz, here);
+});
+
+test('从上一版升上来的当天：早上备的三条留着，接着备后面几批', async () => {
+  const t = setup();
+  await t.all();
+  const old = t.data[KEY];
+  old.items.forEach((x) => { delete x.day; delete x.batch; delete x.extra; });
+  old.run = { status: 'done', code: 'full', text: '', at: NOW, nextAt: 0 };
+  t.data[B.USAGE_KEY] = { day: '2026-12-24', ai: 5, fx: 5, held: false };
+  const ids = old.items.map((x) => x.id);
+  t.at(11);
+  await t.all();
+  const s = t.state();
+  assert.deepEqual(s.items.map((x) => x.batch), ['', '', '', '11:00', '11:00', '11:00']);
+  assert.ok(s.items.every((x) => x.day === '2026-12-24'));
+  assert.deepEqual(s.items.slice(0, 3).map((x) => x.id), ids);
+  assert.deepEqual([t.usage().ai, t.usage().fx], [8, 5], '当天已经用掉的次数还算数');
 });
 
 test('上限：后台中途被浏览器关掉，用掉的次数还算数，接着备剩下的', async () => {
@@ -117,12 +277,12 @@ test('上限：后台中途被浏览器关掉，用掉的次数还算数，接�
 
 test('网关自己重发时每次都算：第 5 次之后再发就被拦下', async () => {
   const t = setup();
-  t.data[B.USAGE_KEY] = { day: '2026-12-24', ai: 4, fx: 0 };
+  t.data[B.USAGE_KEY] = { day: '2026-12-24', ai: 4, fx: 0 }; // 早上这一批最多 5 次
   const sent = [];
   const env = Object.assign({}, t.env, { ai: async (r) => { try { for (let i = 0; i < 3; i += 1) { await r.onAttempt(); sent.push(i); } } catch (e) { return { ok: false, code: e.code }; } return { ok: true, text: '' }; } });
   await B.createRunner().step({ handle: ME }, env);
   assert.equal(sent.length, 1);
-  assert.deepEqual([t.usage().ai, t.state().run.code], [5, 'brief_quota']);
+  assert.deepEqual([t.usage().ai, t.state().run.code], [5, 'slot_quota']);
 });
 
 test('中途关开关、换账号、清除数据：在途的取消，迟到的结果不写回；清除后当天不自动补', async () => {
@@ -273,24 +433,41 @@ test('硬盘上只有归纳后的文字：没有帖子与评论原文；原文�
   assert.deepEqual(mine.items.filter((x) => !x.brief).map((x) => x.source.id), [t.log.kept[0].source.id], '用户自己再收一次就算用户的');
 });
 
-test('跳过之后手动再找：补到三条为止；一直跳也不超过 5 次', async () => {
+test('再找 3 条：自动的不补跳过的；点一次多三条，不占后面几批；一直点也不超过全天 20 次', async () => {
   const t = setup();
+  t.at(5);
   await t.all();
-  const skip = (id) => { t.data[KEY] = B.applyOp(t.data[KEY], { type: 'skip', id }, ME).state; };
-  skip(t.state().items[0].id);
+  t.data[KEY] = B.applyOp(t.data[KEY], { type: 'skip', id: t.state().items[0].id }, ME).state;
   assert.equal((await t.step()).code, 'not_due', '自动的不补');
   await t.all(true);
-  assert.deepEqual([t.state().items.length, t.log.ai.length], [4, 4]);
-  t.state().items.forEach((x) => skip(x.id));
+  assert.deepEqual([t.state().items.length, t.state().items.filter((x) => x.extra).length, t.usage().ai, t.usage().asked], [6, 3, 6, 3]);
+  t.at(11);
+  await t.all();
+  assert.deepEqual([t.state().items.filter((x) => !x.extra).length, t.state().items.length], [6, 9], '第二批照样三条');
+  t.st.acct.radar.items = more(24, 0, t.st.now);
+  for (let i = 0; i < 6; i += 1) await t.all(true);
+  assert.deepEqual([t.log.ai.length, t.usage().ai, t.state().items.length, t.state().run.code], [20, 20, 20, 'brief_quota']);
+});
+
+test('再找 3 条：自动的还没备完就点，先补上该备的；剩下的照样自动备', async () => {
+  const t = setup();
+  t.at(11, more(12, 0, NOW + 3 * H));
   await t.all(true);
-  await t.all(true);
-  assert.deepEqual([t.state().items.length, t.log.ai.length, t.usage().ai], [5, 5, 5]);
+  const s = t.state();
+  assert.deepEqual([s.items.length, s.items.some((x) => x.extra), s.run.slot], [3, false, 0], '该有两批，只补了一批，不算备完');
+  await t.all();
+  assert.deepEqual([t.state().items.length, t.state().run.slot, t.usage().asked], [6, 2, 0]);
+  const n = setup();
+  n.at(5);
+  n.st.hour = 2;
+  await n.all(true);
+  assert.deepEqual([n.state().items.length, n.state().items.every((x) => x.extra && x.batch === '')], [3, true], '五点以前自己点也可以，算另外的');
 });
 
 test('存储读得坏一点也不出错：认不出的丢掉，状态与操作只认约定的几种', () => {
   const s = B.normalizeState({ day: 'x', items: [{ id: '1' }, 5, null], run: { status: 'zzz', code: 'A B' }, seen: 'no', log: [{ day: 1 }] }, '@My_Account');
-  assert.deepEqual(s, { v: 1, handle: ME, day: '', items: [], run: { status: '', code: '', text: '', at: 0, nextAt: 0 }, seen: [], log: [] });
+  assert.deepEqual(s, { v: 1, handle: ME, day: '', items: [], run: { status: '', code: '', text: '', at: 0, nextAt: 0, slot: 0, plan: '', goal: 0 }, seen: [], log: [] });
   assert.equal(B.applyOp({ day: '2026-12-24', items: [] }, { type: 'use', id: '1' }, ME).ok, false);
   assert.equal(B.storageKey('不是账号'), '');
-  assert.deepEqual(B.usageOf({ day: '2026-12-23', ai: 5, fx: 5, held: true }, '2026-12-24'), { day: '2026-12-24', ai: 0, fx: 0, held: false });
+  assert.deepEqual(B.usageOf({ day: '2026-12-23', ai: 5, fx: 5, held: true }, '2026-12-24'), { day: '2026-12-24', ai: 0, fx: 0, asked: 0, held: false });
 });

@@ -104,9 +104,16 @@ a { color: var(--blue); }
 /* 今日简报 */
 .br-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 0; }
 .br-card { margin-top: 16px; padding: 18px 20px; }
-.br-card > h2 { font-size: 17px; line-height: 1.45; overflow-wrap: anywhere; }
+.br-card h3 { margin: 0; }
+.br-top { display: block; width: 100%; padding: 0; text-align: left; font-size: 17px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+.br-top:hover { color: var(--blue); }
+.br-min { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 12px 16px; }
+.br-min > div { flex: 1; min-width: 0; }
+.br-min .br-top { font-size: 15px; }
+.br-min .opp-meta { margin-top: 2px; }
+.br-n { margin-left: 8px; font-size: 13px; font-style: normal; font-weight: 400; color: var(--mute); }
 .br-part { margin-top: 14px; }
-.br-part h3 { margin: 0; font-size: 13px; color: var(--mute); }
+.br-part h4 { margin: 0; font-size: 13px; color: var(--mute); }
 .br-part p, .br-part ul { margin: 4px 0 0; overflow-wrap: anywhere; }
 .br-part ul { padding-left: 18px; }
 .br-part li + li { margin-top: 4px; }

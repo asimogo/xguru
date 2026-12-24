@@ -587,19 +587,21 @@
   /** 没备好的原因，或现在的进度 */
   function briefStatus(b, x) {
     const { L } = x;
-    const { run, usage, limits } = b;
+    const { run, usage, plan } = b;
     if (b.busy) return L('正在后台准备，好一条出现一条。', 'Preparing in the background. Items appear one by one.');
     const text = {
       stale_hot: L('热点有一阵没更新了。在 X 上打开「热点」刷新一下，就会接着准备。', 'The hot list is out of date. Refresh it on X and preparation continues.'),
       no_topic: L('热点里暂时没有值得写的新选题，稍后会自动再看。', 'Nothing worth writing in the hot list right now. It will check again later.'),
       manual_mode: L('现在是手动转交模式，后台不能自动调用 AI。到设置的「AI 模型」里换成 API 或 ChatGPT 账号。', 'AI is in manual mode, so nothing can run in the background. Switch to an API or ChatGPT account in settings.'),
       budget_exhausted: L('今天的 AI 每日预算用完了，明天再备。', 'Today’s AI budget is used up. It continues tomorrow.'),
-      brief_quota: L(`今天的 ${limits.ai} 次 AI 调用用完了，明天再备。`, `Today’s ${limits.ai} AI calls are used up. It continues tomorrow.`),
+      brief_quota: L(`今天的 ${plan.ai} 次 AI 调用用完了，明天再备。`, `Today’s ${plan.ai} AI calls are used up. It continues tomorrow.`),
+      fx_busy: L('查评论太快，先停一下，几分钟后接着备。', 'Comment lookups hit the per-minute limit. It continues in a few minutes.'),
+      slot_quota: L('这一批能用的 AI 次数用完了，没有凑够条数。', 'This batch used up its AI calls before it was complete.'),
       ai_not_ready: x.T(run.text),
     }[run.code];
-    if (run.status === 'failed') return `${L('AI 这次没有成功', 'The AI call failed')}${run.text ? `${L('：', ': ')}${x.T(run.text)}` : ''}${usage.ai < limits.ai ? L(' 半小时后会自动再试。', ' It retries in half an hour.') : ''}`;
-    if (text || b.fresh && b.items.length) return text || '';
-    return L('今天的还没开始。早上 5 点以后，X 页面开着时会自动准备。', 'Not started yet. It runs after 5 am while an X page is open.');
+    if (run.status === 'failed') return `${L('AI 这次没有成功', 'The AI call failed')}${run.text ? `${L('：', ': ')}${x.T(run.text)}` : ''}${usage.ai < plan.ai ? L(' 半小时后会自动再试。', ' It retries in half an hour.') : ''}`;
+    if (text || run.status || usage.held) return text || '';
+    return b.slots ? L('到时间了。X 页面开着时，5 分钟内会开始准备。', 'It is time. Preparation starts within 5 minutes while an X page is open.') : L(`今天的还没开始。${plan.times[0]} 以后，X 页面开着时会自动准备。`, `Not started yet. It runs after ${plan.times[0]} while an X page is open.`);
   }
 
   function briefCard(v, it, x) {
@@ -608,12 +610,16 @@
     const on = o.pick[it.id] || 0;
     const url = `https://x.com/${it.author || 'i/web'}/status/${it.id}`;
     const facts = [it.authors > 1 ? L(`${it.authors} 位作者在说这件事`, `${it.authors} authors on this`) : '', it.replies ? L(`${x.fmtCount(it.replies)} 条回复`, `${x.fmtCount(it.replies)} replies`) : '', it.publishedAt ? L(`${x.fmtAgo(it.publishedAt, x.now)}发布`, `posted ${x.fmtAgo(it.publishedAt, x.now)}`) : ''].filter(Boolean);
-    const part = (title, body) => `<div class="br-part"><h3>${title}</h3>${body}</div>`;
+    const part = (title, body) => `<div class="br-part"><h4>${title}</h4>${body}</div>`;
     const readers = it.readers.length ? `<ul>${it.readers.map((r) => `<li>${esc(r.question)}${r.askers > 1 ? ` <span class="opp-meta">${L(`${r.askers} 人问到`, `asked by ${r.askers}`)}</span>` : ''}</li>`).join('')}</ul>`
       : `<p class="opp-meta">${it.sample ? L(`读到 ${it.sample} 条评论，没有还没答清楚的问题。`, `${it.sample} comment(s) read, no open question.`) : L('还没读到评论，不知道读者在问什么。', 'No comments read yet, so reader questions are unknown.')}</p>`;
     const verify = it.verify.length ? `<ul>${it.verify.map((c) => `<li><b>${esc(c.figure)}</b> ${esc(c.claim)}${c.where ? `<div class="opp-meta">${L('去哪里核对：', 'Where to check: ')}${esc(c.where)}</div>` : ''}</li>`).join('')}</ul>` : `<p class="opp-meta">${L('没有挑出要核实的数字。', 'No figure was flagged.')}</p>`;
+    const open = o.briefOpen === it.id;
+    const half = !open && String(o.say[it.id] || '').trim() ? ` ${x.tag(L('写了一半', 'Half written'))}` : '';
+    const head = `<h3>${x.btn('opp-brief-open', `<span>${esc(it.topic)}</span>`, { v: it.id }, { cls: 'br-top', open })}</h3>`;
+    if (!open) return `<article class="opp-item br-card br-min"><div>${head}<div class="opp-meta">${it.why ? esc(x.short(it.why, 60)) : facts.map(esc).join(' · ')}${half}</div></div>${x.btn('opp-brief-skip', L('跳过', 'Skip'), { v: it.id })}</article>`;
     return `<article class="opp-item br-card">
-      <h2>${esc(it.topic)}</h2>
+      ${head}
       <div class="opp-meta">${[esc(`@${it.author}`), ...facts.map(esc)].join(' · ')} · ${x.link(url, L('原帖 ↗', 'Original ↗'))}</div>
       ${it.why ? part(L('为什么值得写', 'Why it is worth writing'), `<p>${esc(it.why)}</p>`) : ''}
       ${part(L('读者在问', 'Readers ask'), readers)}
@@ -627,20 +633,24 @@
   function briefPage(v, x) {
     const { L, esc } = x;
     const b = v.brief;
+    const { left, plan, stats: s } = b;
     const status = briefStatus(b, x);
-    const left = b.items.filter((it) => it.status === 'new');
     const done = b.items.filter((it) => it.status !== 'new');
-    const s = b.stats;
-    const rare = s.days >= 10 && s.used * 5 < s.made;
+    const rare = s.days >= 10 && s.used < s.days;
     const settings = ['manual_mode', 'ai_not_ready', 'budget_exhausted'].includes(b.run.code) && !b.busy ? x.btn('opp-settings', L('打开设置', 'Open settings'), {}) : '';
-    return `<div class="wb-head br-head"><h1>${b.day && !b.fresh && b.items.length ? L(`上一次的简报（${esc(b.day)}）`, `Last brief (${esc(b.day)})`) : L('今日简报', 'Today’s brief')}</h1>
-        ${b.busy || !b.canRun ? '' : x.btn('opp-brief-run', b.fresh && b.items.length ? L('再找', 'Find more') : L('现在备', 'Prepare now'), {}, { cls: 'mini-act', title: L('用今天剩下的次数准备', 'Uses what is left of today’s calls') })}</div>
-      <p class="opp-meta">${L(`每天最多 ${b.limits.items} 条：挑一条，补一句，去 X 写。今天用了 AI ${b.usage.ai}/${b.limits.ai} 次${v.flags.fx ? `，自动查了 ${b.usage.fx}/${b.limits.fx} 条帖子的评论` : ''}。`, `Up to ${b.limits.items} a day: pick one, add a line, write on X. Today: ${b.usage.ai}/${b.limits.ai} AI calls${v.flags.fx ? `, ${b.usage.fx}/${b.limits.fx} comment lookups` : ''}.`)}</p>
+    const nameOf = (it) => `${it.day === b.day ? '' : it.day === b.yesterday ? L('昨天 ', 'Yesterday ') : `${it.day.slice(5)} `}${it.batch || L('其他', 'Other')}`;
+    const groups = [...new Set(left.map(nameOf))].map((name) => [name, left.filter((it) => nameOf(it) === name)]);
+    const then = b.usage.held ? L('今天清除过，不再自动备，明天继续。', 'Cleared today, so it resumes tomorrow.') : b.busy ? '' : b.all ? L('今天的几批都备过了。', 'All of today’s batches are done.') : b.next ? L(`下一批在 ${b.next} 以后。`, `The next batch comes after ${b.next}.`) : '';
+    const when = L(`每天 ${plan.items} 条，在 ${plan.times.join('、')} 以后、X 页面开着时自动备好。${then}`, `${plan.items} a day, prepared after ${plan.times.join(', ')} while an X page is open. ${then}`);
+    return `<div class="wb-head br-head"><h1>${L('今日简报', 'Today’s brief')}</h1>
+        ${b.busy || !b.canRun ? '' : x.btn('opp-brief-run', b.items.some((it) => it.day === b.day) ? L(`再找 ${b.ask} 条`, `Find ${b.ask} more`) : L('现在备', 'Prepare now'), {}, { cls: 'mini-act', title: L('用今天剩下的次数准备', 'Uses what is left of today’s calls') })}</div>
+      <p class="opp-meta">${when.trim()} ${x.btn('opp-settings', L('改条数和时间', 'Change count and times'), {}, { cls: 'rp-link' })}</p>
+      <p class="opp-meta">${L(`挑一条，补一句，去 X 写。今天用了 AI ${b.usage.ai}/${plan.ai} 次${v.flags.fx ? `，自动查了 ${b.usage.fx}/${plan.fx} 条帖子的评论` : ''}。`, `Pick one, add a line, write on X. Today: ${b.usage.ai}/${plan.ai} AI calls${v.flags.fx ? `, ${b.usage.fx}/${plan.fx} comment lookups` : ''}.`)}</p>
       ${status ? `<div class="cp-note${b.run.status === 'failed' && !b.busy ? ' err' : ''}" role="status">${esc(status)}${settings ? `<div class="opp-acts">${settings}</div>` : ''}</div>` : ''}
-      ${left.map((it) => briefCard(v, it, x)).join('')}
-      ${b.fresh && b.items.length && !left.length ? `<div class="empty-card">${L('今天的都处理完了。', 'All done for today.')}</div>` : ''}
+      ${groups.map(([name, list]) => `<section class="wb-part"><h2>${name}<em class="br-n">${list.length}</em></h2>${list.map((it) => briefCard(v, it, x)).join('')}</section>`).join('')}
+      ${b.items.length && !left.length ? `<div class="empty-card">${L('备好的都处理完了。', 'Everything prepared so far is done.')}</div>` : ''}
       ${done.length ? `<div class="wb-part"><h2>${L('处理过的', 'Handled')}</h2>${done.map((it) => `<div class="opp-line"><span>${x.tag(it.status === 'used' ? L('拿去写了', 'Opened on X') : L('跳过', 'Skipped'), it.status === 'used' ? 'ok' : '')}${esc(it.topic)}</span>${x.btn('opp-brief-back', L('放回去', 'Put back'), { v: it.id }, { cls: 'rp-link' })}</div>`).join('')}</div>` : ''}
-      ${s.made ? `<p class="opp-meta br-stats">${L(`近 14 天：备了 ${s.made} 条，拿去写了 ${s.used} 条，跳过 ${s.skipped} 条。`, `Last 14 days: ${s.made} prepared, ${s.used} opened on X, ${s.skipped} skipped.`)}${rare ? L('用得不多，可以在设置里关掉，省下 AI 调用。', ' Rarely used: you can turn it off in settings to save AI calls.') : ''}</p>` : ''}
+      ${s.made ? `<p class="opp-meta br-stats">${L(`近 14 天：备了 ${s.made} 条，拿去写了 ${s.used} 条，跳过 ${s.skipped} 条。`, `Last 14 days: ${s.made} prepared, ${s.used} opened on X, ${s.skipped} skipped.`)}${rare ? L('平均一天用不到一条，可以在设置里关掉，省下 AI 调用。', ' Fewer than one a day is used: you can turn it off in settings to save AI calls.') : ''}</p>` : ''}
       <p class="opp-meta">${L('内容由 AI 根据已读到的帖子和评论归纳，数字没有核实过。', 'Summarised by AI from posts and comments already read. Figures are not verified.')}</p>`;
   }
 

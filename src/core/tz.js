@@ -171,6 +171,17 @@
     return m ? `UTC${sign}${h}:${pad2(m)}` : `UTC${sign}${h}`;
   }
 
+  /** 每日简报的钟点：自己选过时区就按它；没选过就按电脑的时间，与屏幕上的钟一致，不按语言猜 */
+  function wallClock(ms, setting) {
+    let tz = isValidTimezone(setting) ? setting.trim() : '';
+    if (!tz) {
+      try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { /* 认不出时按语言猜 */ }
+      if (!isValidTimezone(tz)) tz = resolveTimezone('auto');
+    }
+    const p = partsInTz(ms, tz);
+    return { day: p.ymd, hm: p.hm, tz };
+  }
+
   function dayStartMs(ymd, tz) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || '').trim());
     if (!m) return NaN;
@@ -264,6 +275,7 @@
     fmtFull,
     utcOffsetMinutes,
     fmtUtcOffset,
+    wallClock,
     dayStartMs,
     nextMidnightMs,
     getOptionMeta,

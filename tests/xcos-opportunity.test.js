@@ -431,10 +431,22 @@ test('T17 本地标记不进云同步、备份、账号包；清除可以分开�
   assert.ok(!JSON.stringify(XDS.cleanSource({ id: '1', text: 'x', research: { note: MARK } })).includes(MARK));
 });
 
+test('收件箱满了：简报顺带放进来的先丢，用户自己收的留着', () => {
+  const one = (n, at, brief) => Object.assign({ source: O.sourceFrom(tw(5000 + n, 'writer_a', `第 ${n} 条内容`, 1), 'radar'), replies: [], at }, brief ? { brief: true } : {});
+  let box = null;
+  for (let n = 0; n < 38; n += 1) box = O.mergeInbox(box, [one(n)], NOW + n);
+  for (let n = 100; n < 112; n += 1) box = O.mergeInbox(box, [one(n, 0, true)], NOW + n);
+  const mine = box.items.filter((x) => !x.brief);
+  assert.deepEqual([box.items.length, mine.length], [40, 38]);
+});
+
 test('开关：缺失、损坏一律关闭；两个子开关依赖总开关；设置里只留合格的账号名', () => {
-  assert.deepEqual(O.flags(undefined), { on: false, fx: false, ai: false, brief: '' });
-  assert.deepEqual(O.flags({ enabled: true, opportunity: { enabled: false, fx: true, ai: true } }), { on: false, fx: false, ai: false, brief: '' });
-  assert.deepEqual(Safety.normalizeConfig(null).opportunity, { enabled: false, fx: false, ai: false, brief: false, briefFor: '', own: [] });
+  assert.deepEqual(O.flags(undefined), { on: false, fx: false, ai: false, brief: '', plan: Safety.briefPlan(null) });
+  assert.deepEqual(O.flags({ enabled: true, opportunity: { enabled: false, fx: true, ai: true } }), { on: false, fx: false, ai: false, brief: '', plan: Safety.briefPlan(null) });
+  assert.deepEqual(Safety.normalizeConfig(null).opportunity, { enabled: false, fx: false, ai: false, brief: false, briefFor: '', briefItems: 12, briefTimes: ['05:00', '11:00', '16:00', '20:00'], briefFx: 5, own: [] });
+  const mine = { briefItems: 9, briefTimes: ['21:30', '07:45'], briefFx: 'all' };
+  assert.deepEqual([Safety.normalizeConfig({ opportunity: mine }).opportunity.briefTimes, O.flags({ enabled: true, opportunity: Object.assign({ enabled: true }, mine) }).plan], [['07:45', '21:30'], Safety.briefPlan(mine)], '用户定的条数与时间存得住');
+  assert.deepEqual([Safety.normalizeConfig({ opportunity: { briefFx: 12 } }).opportunity.briefFx, Safety.normalizeConfig({ opportunity: { briefFx: 99 } }).opportunity.briefFx], ['all', 5]);
   assert.deepEqual(Safety.normalizeConfig({ opportunity: { enabled: true, own: ['@Good_One', 'bad name', null] } }).opportunity.own.length, 1);
 });
 

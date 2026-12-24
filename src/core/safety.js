@@ -151,15 +151,36 @@
     };
   }
 
+  /** 每日简报的默认安排与用户能改的范围 */
+  const BRIEF = Object.freeze({ items: 12, times: Object.freeze(['05:00', '11:00', '16:00', '20:00']), fx: 5, maxItems: 30, maxTimes: 8 });
+  const isTime = (v) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(v || ''));
+
+  /**
+   * 每日简报的安排。读得坏的部分用默认值。
+   * ai 是全天的 AI 次数上限，按条数算（12 条 20 次）：总有几条试了才知道不值得写。key 用来认出安排改过没有。
+   */
+  function briefPlan(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const items = Number.isInteger(r.briefItems) && r.briefItems >= 1 ? Math.min(r.briefItems, BRIEF.maxItems) : BRIEF.items;
+    const given = [...new Set((Array.isArray(r.briefTimes) ? r.briefTimes : []).filter(isTime))].sort().slice(0, BRIEF.maxTimes);
+    const times = given.length ? given : BRIEF.times.slice();
+    const fxAll = r.briefFx === 'all' || r.briefFx === 12; // 12 是 xcos.22 里「每条都查」的写法
+    return { items, times, fxAll, ai: Math.ceil(items * 5 / 3), fx: fxAll ? items : BRIEF.fx, key: `${items}|${times.join()}` };
+  }
+
+  /** 到第 n 个时间点为止，全天的 total 该放开多少：早的先多给，最后一个正好给完 */
+  const briefShare = (total, n, plan) => Math.ceil(total * n / plan.times.length);
+
   /**
    * 选题工作台（docs/ARCHITECTURE.md §7.25、§7.26）：几个开关分开，默认全关；own 为自己的其他账号，只用来在本机挡住对外查询。
-   * brief 每日简报，briefFor 为哪个账号准备：只有一个，每天的次数上限才说得清。
+   * brief 每日简报，briefFor 为哪个账号准备：只有一个，每天的次数上限才说得清。briefItems、briefTimes、briefFx 是用户定的条数、时间点与自动查几条评论。
    */
   function normalizeOpportunity(raw) {
     const r = raw && typeof raw === 'object' ? raw : {};
     const names = (list) => list.map((x) => String(x || '').trim().replace(/^@+/, '').toLowerCase()).filter((x) => /^[a-z0-9_]{1,15}$/.test(x));
     const own = names(Array.isArray(r.own) ? r.own : []);
-    return { enabled: r.enabled === true, fx: r.fx === true, ai: r.ai === true, brief: r.brief === true, briefFor: names([r.briefFor])[0] || '', own: [...new Set(own)].slice(0, 30) };
+    const plan = briefPlan(r);
+    return { enabled: r.enabled === true, fx: r.fx === true, ai: r.ai === true, brief: r.brief === true, briefFor: names([r.briefFor])[0] || '', briefItems: plan.items, briefTimes: plan.times, briefFx: plan.fxAll ? 'all' : BRIEF.fx, own: [...new Set(own)].slice(0, 30) };
   }
 
   function normalizeConfig(raw) {
@@ -273,6 +294,9 @@
     TEMPERATURE_MODES,
     AI_MODES,
     DEFAULT_CONFIG,
+    BRIEF,
+    briefPlan,
+    briefShare,
     normalizeBaseUrl,
     normalizeAiConfig,
     normalizeConfig,

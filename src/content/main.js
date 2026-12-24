@@ -126,6 +126,7 @@
     saveDraft: (cp) => saveDraftNow(cp),
     syncOn: () => Boolean(ui.cloud),
     dayOf: (ms) => (TZ && typeof TZ.dayKey === 'function' ? TZ.dayKey(ms, currentTz()) : new Date(ms).toDateString()),
+    clock: (ms) => TZ.wallClock(ms, settings && settings.timezone),
     openDraft: (o) => openResearchDraft(o),
     /* 从工作台打开的页面：原帖可能还没画出来，等它出现再打开面板；等不到就照旧打开，由「填入」说明原因 */
     waitTarget: async (id) => { for (let i = 0; i < 40; i += 1) { const t = xcosCall('targetFor', id); if (t) return t; await new Promise((r) => setTimeout(r, 250)); } return null; },
