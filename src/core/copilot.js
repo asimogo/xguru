@@ -325,6 +325,37 @@
     ];
   }
 
+  /**
+   * X Creator OS：每条正文后面另附一句 `ADD:`，填入后显示在编辑框旁的提醒里，由创作者自己敲（xcos-fill.js）。
+   * 与正文同一次请求写好，不另外调用 AI；能不能显示由 xcos-fill.js 的 usableAdd 再核对一遍。
+   */
+  function buildAddLines(ctx) {
+    const c = ctx || {};
+    const isReply = Boolean(c.isReply);
+    if (c.lang === 'en') {
+      const what = isReply ? 'reply' : 'draft';
+      const about = isReply ? 'the comment and its original post' : (c.isFreeWrite ? "the creator's topic" : 'the source post');
+      return [
+        '[One optional line the creator may type by hand at the end of each ' + what + ']',
+        `1. Right after each code block add one line \`ADD: <one sentence>\`. Keep it out of the code block, and do not say it in the ${what} itself.`,
+        `2. It must follow on from how this ${what} ends and engage with something specific in ${about}: a judgement, a condition, a counter-example, or a question only someone who read it would ask. Never restate the ${what}.`,
+        `3. Same language and tone as the ${what}, short enough to type in a few seconds: 4-18 words, or 8-30 characters in Chinese or Japanese.`,
+        `4. Never present it as the creator's own experience, client or project. No numbers, names or cases that are not already in the material or the ${what}. No filler such as "What do you think?" or "Great point". No hashtags, links or @mentions.`,
+        '5. If there is nothing useful to add, leave the line out.',
+      ];
+    }
+    const what = isReply ? '回复' : '草稿';
+    const about = isReply ? '要回复的评论与原帖' : (c.isFreeWrite ? '创作选题' : '参考原推');
+    return [
+      `【每条${what}另附一句可以补上的话（创作者自己敲在正文末尾，用不用由 ta 决定）】`,
+      `1. 每条的代码块后面紧跟一行 \`ADD: <一句话>\`；不要写进代码块，正文里也不要先说出这句。`,
+      `2. 这句要接得上这条${what}的结尾，并且针对${about}里的具体内容：补一个判断、一个适用条件、一个反例，或者一个读过它才问得出的问题。不要把正文换个说法再说一遍。`,
+      `3. 与正文用同一种语言和口吻，短到几秒就能敲完：中文 8–30 字，其他语言 4–18 个词。`,
+      `4. 不要写成创作者的亲身经历、客户或项目；不要出现素材与正文里没有的数字、人名和案例；不要写「你怎么看」「学到了」这类空话；不加标签、链接和 @。`,
+      '5. 想不出有用的一句，就不写这一行。',
+    ];
+  }
+
   function buildDraftPrompt(opts) {
     const o = opts || {};
     /* 选题机会：用户勾选的研究材料与改稿规则（opportunity.js promptBlock）；没有时与原来相同 */
@@ -348,7 +379,7 @@
       customPrompt: normalizePersona(o.customPrompt != null ? o.customPrompt : o.personaPrompt),
       voice: o.voice && o.voice.mode === 'benchmark' && o.voice.handle ? o.voice : null,
     });
-    return `${base}\n\n${lines.join('\n')}`;
+    return `${base}\n\n${lines.concat('', buildAddLines({ lang, isReply, isFreeWrite })).join('\n')}`;
   }
 
   function buildDraftPromptBody(opts) {
@@ -684,6 +715,21 @@
     return '';
   }
 
+  const ADD_RE = /^[ \t>*#-]*ADD\s*[:：][ \t*]*(.+)$/;
+  const ANGLE_LINE_RE = /^(?:[-*#>\s]*)(?:ANGLE|角度|方向)\s*[:：]/i;
+
+  /** 两个代码块之间的文字：方向标签之前的 `ADD:` 属于上一条，之后的属于下一条（模型有时写在代码块前面） */
+  function splitAdds(between) {
+    const out = { prev: '', next: '' };
+    let side = 'prev';
+    for (const line of String(between || '').split('\n')) {
+      if (ANGLE_LINE_RE.test(line)) side = 'next';
+      const m = line.match(ADD_RE);
+      if (m && !out[side]) out[side] = m[1].trim().slice(0, 300);
+    }
+    return out;
+  }
+
   /** X Creator OS 推荐：代码块之外的 `PICK: <序号> | <理由>`；序号按模型输出的第几条计（从 1 开始），找不到时为 0 */
   function extractPick(text) {
     const outside = String(text || '').replace(/```[\s\S]*?(?:```|$)/g, '\n');
@@ -698,10 +744,12 @@
    * 解析流式或完整 AI 返回，提取 WHY 理由、方向标签与草稿列表。
    * X Creator OS 推荐（提示词带 FIT / PICK 时）另返回 fits（每条的适用说明）、pick（推荐的下标，没有为 -1）与 pickReason；
    * PICK 的序号按模型输出的第几条换算成去重、过滤后的下标，对不上就不推荐。
+   * opts.adds 为真时（提示词要了 ADD）另返回 adds：每条可以补上的一句，没有为空；不传时解析与返回都和原来相同。
    */
-  function parseDraftResponse(rawText) {
+  function parseDraftResponse(rawText, opts) {
+    const wantAdds = Boolean(opts && opts.adds);
     const text = String(rawText || '').trim();
-    if (!text) return { reason: '', drafts: [], angles: [], fits: [], pick: -1, pickReason: '' };
+    if (!text) return Object.assign({ reason: '', drafts: [], angles: [], fits: [], pick: -1, pickReason: '' }, wantAdds ? { adds: [] } : null);
 
     let reason = '';
     const whyMatch = text.match(/^\s*WHY[:：]\s*(.+)$/m);
@@ -711,13 +759,29 @@
     const angles = [];
     const fits = [];
     const nos = [];
+    const adds = [];
     const seen = new Set();
     let no = 0;
+    let last = -1; // 上一个代码块留下的那条的下标；被去重或过滤掉时为 -1，它的 ADD 也不要
+    const setAdd = (i, val) => { if (wantAdds && i >= 0 && val && !adds[i]) adds[i] = val; };
     const pushDraft = (val, angle, fit) => {
       no += 1;
-      const clean = String(val || '').replace(/^\s*WHY[:：].*\n?/i, '').trim();
+      last = -1;
+      let clean = String(val || '').replace(/^\s*WHY[:：].*\n?/i, '').trim();
+      let inner = '';
+      if (wantAdds) {
+        // 误写进正文最后一行的 ADD：拿出来，不能跟着正文填进去
+        const cut = clean.lastIndexOf('\n');
+        const m = cut > 0 ? clean.slice(cut + 1).match(ADD_RE) : null;
+        if (m) {
+          inner = m[1].trim().slice(0, 300);
+          clean = clean.slice(0, cut).trim();
+        }
+      }
       if (clean.length < 8 || clean.length > MAX_DRAFT_LEN || seen.has(clean)) return;
       seen.add(clean);
+      last = drafts.length;
+      setAdd(last, inner);
       drafts.push(clean);
       angles.push(String(angle || '').trim());
       fits.push(String(fit || '').trim());
@@ -729,9 +793,13 @@
     let m;
     while ((m = blockRe.exec(text))) {
       const prefix = text.slice(lastEnd, m.index);
+      const near = splitAdds(prefix);
+      if (lastEnd) setAdd(last, near.prev);
       pushDraft(m[1], extractAngleLabel(prefix), extractFitNote(prefix));
+      setAdd(last, near.next || (lastEnd ? '' : near.prev));
       lastEnd = blockRe.lastIndex;
     }
+    if (lastEnd) setAdd(last, splitAdds(text.slice(lastEnd).split('```')[0]).prev);
 
     // 流式输出中最后一个尚未闭合的 ```text 代码块也先预览出来（支持第 1/2/3 个方向实时流出）
     if (drafts.length < 3) {
@@ -758,9 +826,12 @@
           const section = body.slice(lb.index + lb[0].length, end).replace(/^\s*\n/, '');
           const fitLine = section.match(/^[ \t]*(?:[-*#>]+[ \t]*)?(?:FIT|适合|適合)\s*[:：]\s*(.+)(?:\n|$)/i);
           const fit = fitLine ? fitLine[1].trim().replace(/^[*`"“「【]+|[*`"”」】]+$/g, '').trim().slice(0, 120) : '';
-          const rest = (fitLine ? section.slice(fitLine[0].length) : section).replace(/^[ \t>*#-]*FIT\s*[:：].*$/gim, '');
+          let rest = (fitLine ? section.slice(fitLine[0].length) : section).replace(/^[ \t>*#-]*FIT\s*[:：].*$/gim, '');
+          const add = wantAdds ? splitAdds(rest).prev : '';
+          if (add) rest = rest.split('\n').filter((line) => !ADD_RE.test(line)).join('\n');
           const angle = lb[1].trim().replace(/^[*`"“「【]+|[*`"”」】]+$/g, '').trim().slice(0, 24);
           pushDraft(rest, angle, fit);
+          setAdd(last, add);
         });
       } else {
         const plain = body.replace(/^[ \t>*#-]*FIT\s*[:：].*$/gim, '').trim();
@@ -770,14 +841,14 @@
 
     const picked = extractPick(text);
     const pick = picked.no ? nos.slice(0, 3).indexOf(picked.no) : -1;
-    return {
+    return Object.assign({
       reason,
       drafts: drafts.slice(0, 3),
       angles: angles.slice(0, 3),
       fits: fits.slice(0, 3),
       pick,
       pickReason: pick >= 0 ? picked.reason : '',
-    };
+    }, wantAdds ? { adds: drafts.slice(0, 3).map((_, i) => adds[i] || '') } : null);
   }
 
   function todayKey(now, tz) {

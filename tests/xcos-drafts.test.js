@@ -50,6 +50,16 @@ test('存什么：正文、所选参数、参考推文的公开字段；页面�
   assert.deepEqual(DR.normalizeEntry(clone(e), NOW), e, '读出后再校验不变');
 });
 
+test('每条可以补上的一句跟着草稿存；以前存的没有，读出来也没有', () => {
+  const rec = { pick: 1, reason: '贴近原推', fits: ['a', 'b'], adds: ['', '补一句'] };
+  const e = entryOf({ draftCache: { k1: version(['一', '二'], { rec }) } });
+  assert.deepEqual(e.versions.k1.rec, rec);
+  assert.deepEqual(DR.normalizeEntry(clone(e), NOW), e);
+  assert.ok(!('adds' in entryOf().versions.k1.rec));
+  const odd = entryOf({ draftCache: { k1: version(['一', '二'], { rec: Object.assign({}, rec, { adds: [{}, 'x'.repeat(900), '多出来的'] }) }) } });
+  assert.deepEqual(odd.versions.k1.rec.adds.map((a) => a.length), [0, 300]);
+});
+
 test('什么时候存：有正文的写稿与回复才存；生成中、拆解、续写、空稿不存', () => {
   assert.equal(DR.isSavable(panel()), true);
   assert.equal(DR.isSavable(panel({ mode: 'reply' })), true);

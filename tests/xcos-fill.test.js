@@ -112,6 +112,80 @@ test('提醒的文字：光标没放好时不说放好了；没确认带上原�
   assert.match(F.panelNote('Loaded', 'text', true), /^Loaded\. Add a line/);
 });
 
+/* ---------- 建议补上的一句 ---------- */
+
+const REPLY = '厂房报价差这么多，多半是管理费算法不同。';
+const REFS = ['平阳的厂房每平米报 5 美元，隔壁园区报 7.5 美元，到底差在哪？'];
+const use = (s, o) => F.usableAdd(s, Object.assign({ text: REPLY, original: REPLY, refs: REFS }, o));
+
+test('建议的一句：接得上的判断、条件、追问可以显示；外面的引号去掉，句中的引号留着', () => {
+  for (const s of ['先问清楚报价含不含消防验收。', '你拿到的 7.5 美元里，电力扩容算在内吗？', '如果是短租，这个差距反而说明不了什么。', 'Ask whether the 7.5 covers fire approval.', '免租期の長さも確認したほうがいい。']) assert.equal(use(s), s);
+  assert.equal(use(' 「先问清楚报价含不含消防验收。」 '), '先问清楚报价含不含消防验收。');
+  assert.equal(use('先看合同里的「公摊面积」'), '先看合同里的「公摊面积」');
+  assert.equal(use('先问清楚\n报价口径。'), '先问清楚 报价口径。');
+});
+
+test('建议的一句：编造的数字与亲身经历、空话、标签链接、求互动都不显示', () => {
+  const no = (list, why) => { for (const s of list) assert.equal(use(s), '', `${why}：${s}`); };
+  no(['这一带的管理费一般在 0.8 美元左右。', '有的园区能差 30%。', '同一条路上能差三倍。', '至少有两成是公摊。', '百分之二十都是公摊。', 'Expect about 20% on top.'], '素材里没有的数字');
+  no(['我们去年谈过一个类似的园区。', '我自己也踩过这个坑。', '我客户就遇到这种情况。', '亲测要先看消防。', '我們的項目也是這樣。', 'I have seen this in Binh Duong.', "We've recently tested this.", 'My client had the same issue.'], '说成你的经历');
+  no(['你怎么看？', '大家怎麼看這件事？', '学到了，感谢分享！', 'What do you think about this?', 'Great point, thanks!', '期待更多交流。'], '空话');
+  no(['详见 https://a.b/c', '先看消防验收 #越南', '问问 @someone 就知道', 'ADD: <一句话>', '评论 888，我发你资料', '先核实【待补充：管理费】', '先看【待核实】的数字'], '不能放的内容');
+  no(['', '无', '没有。', 'N/A', '-', '好的', 'x'.repeat(161), null, undefined, 42], '没有内容、过短或过长');
+  assert.equal(use('有的园区能差 30%。', { refs: REFS.concat('我想说差 30% 的情况') }), '有的园区能差 30%。', '你在思路里写过的数字可以用');
+  assert.equal(use('5,000 平米以下另算。', { refs: ['5000 平米起租'] }), '5,000 平米以下另算。', '千分位写法不同也认得');
+});
+
+test('建议的一句：正文已经说过、草稿还有【待补充】、草稿被改得差很多时不显示', () => {
+  assert.equal(use('多半是管理费算法不同'), '');
+  assert.equal(use('厂房报价差这么多，多半是因为管理费算法不同。'), '', '只换了几个字');
+  assert.equal(use('先问清楚报价含不含消防验收。', { text: `${REPLY}先问清楚报价含不含消防验收！` }), '', '你已经自己加进去了');
+  assert.equal(use('先问清楚报价含不含消防验收。', { text: `${REPLY}【待补充：报价】` }), '');
+  assert.equal(use('先问清楚报价含不含消防验收。', { text: `${REPLY}另外看看交付标准。` }), '先问清楚报价含不含消防验收。', '小改不影响');
+  assert.equal(use('先问清楚报价含不含消防验收。', { text: '今天聊点别的：周末去哪里吃饭比较好？' }), '');
+  assert.equal(use('先问清楚报价含不含消防验收。', { original: '' }), '先问清楚报价含不含消防验收。');
+  assert.equal(use('先问清楚报价含不含消防验收。', { text: ' ' }), '');
+});
+
+test('带建议的提醒：敲字时一直在，敲完、写了差不多长的自己的话、发布或清空后收起', () => {
+  const add = '先问清楚报价含不含消防验收。';
+  const ed = area(REPLY);
+  const cur = { seen: REPLY, base: REPLY.length, marks: 0, placed: true, add };
+  assert.equal(F.nextTip(cur, ed), cur);
+  ed.value = `${REPLY}先问清楚`;
+  const typing = F.nextTip(cur, ed);
+  assert.deepEqual([typing.edited, typing.add, typing.marks], [true, add, 0]);
+  ed.value = `${REPLY}先问`;
+  assert.equal(F.nextTip(typing, ed).edited, true, '删掉几个字还在');
+  ed.value = REPLY.slice(0, 10);
+  assert.ok(F.nextTip(typing, ed), '改短原稿也还在');
+  ed.value = `${REPLY}先问清楚报价含不含消防验收`;
+  assert.equal(F.nextTip(typing, ed), null, '少敲最后的句号也算敲完');
+  ed.value = `先问清楚报价含不含消防验收。${REPLY.slice(0, 8)}`;
+  assert.equal(F.nextTip(typing, ed), null, '敲在别处也算');
+  ed.value = `${REPLY}我更在意的是电力够不够用这件事`;
+  assert.equal(F.nextTip(typing, ed), null, '写了自己的一句');
+  assert.equal(F.nextTip(typing, area('')), null);
+  assert.equal(F.nextTip(typing, Object.assign(area(REPLY), { isConnected: false })), null);
+});
+
+test('带建议的提醒：文字分三段，说明可用可不用、不要粘贴；没有插入或复制按钮；面板提示也带上', () => {
+  const add = '先问清楚报价含不含消防验收。';
+  const p = F.addParts({ add, placed: true, quoted: 'unsure' }, false);
+  assert.match(p.lead, /^先确认带上了原推卡片。加一句自己的话再发，光标已放好。可以照着敲这句，也可以换成你自己的：$/);
+  assert.equal(p.add, add);
+  assert.match(p.foot, /AI .*不认同就别用.*粘贴进去，X 可能记成粘贴/);
+  assert.ok(!/光标/.test(F.addParts({ add, placed: false }, false).lead));
+  assert.equal(F.addParts({ add, placed: true, quoted: 'unsure', edited: true }, false).lead, '照着敲完，或换成你自己的说法：');
+  for (const o of [{ add: 'x', placed: true, quoted: 'unsure' }, { add: 'x', edited: true }]) assert.ok(!/[\u4e00-\u9fff]/.test(Object.values(F.addParts(o, true)).join('')));
+  assert.equal(F.panelNote('已填入', '正文', false, add), `已填入。发之前加一句自己的话，比如「${add}」`);
+  assert.equal(F.panelNote('Loaded', 'text', true, 'Ask first.'), 'Loaded. Add a line of your own before posting, for example: “Ask first.”');
+  assert.match(F.panelNote('已填入', '【待补充】', false, add), /换成你自己的内容$/);
+  const src = read('src', 'content', 'xcos-fill.js');
+  assert.ok(!/clipboard|copyText/.test(src));
+  assert.equal((src.match(/createElement\('button'\)/g) || []).length, 1, '只有关闭按钮');
+});
+
 test('提醒的位置：贴在下方；放不下时到上方；不超出窗口', () => {
   assert.deepEqual(F.tipPos({ left: 200, width: 600, top: 40, bottom: 300 }, 400, 50, 1280, 900), { left: 300, top: 310 });
   assert.equal(F.tipPos({ left: 200, width: 600, top: 500, bottom: 880 }, 400, 50, 1280, 900).top, 440);
@@ -128,9 +202,11 @@ test('接线：只在 X Creator OS 开启时；填好才调用；没有输入事
   assert.ok(!/InputEvent|KeyboardEvent|ClipboardEvent|execCommand|dispatchEvent|\.click\(|setRangeText|\.value\s*=[^=]|fetch\(|sendMessage|postMessage|chrome\.|innerHTML/.test(src), '不改文字、不冒充输入、不点按钮、不发请求');
   const main = read('src', 'content', 'main.js');
   assert.match(main, /if \(!FT \|\| !xcosWritingOn\(\)\) return \{\};/);
-  assert.match(main, /Object\.assign\(fillOpts, xcosFillOpts\(\)\);/);
+  assert.match(main, /const addLine = autoPublish \? '' : copilotAddLine\(ui\.copilot, textToFill\);\n\s+Object\.assign\(fillOpts, xcosFillOpts\(addLine\)\);/);
+  assert.match(main, /function copilotAddLine\(cp, text\) \{\n\s+if \(!FT \|\| !xcosWritingOn\(\)/, '关闭 X Creator OS 时没有这句');
   const js = JSON.parse(read('manifest.json')).content_scripts.flatMap((c) => c.js || []);
   const at = (f) => js.indexOf(f);
+  assert.ok(at('src/core/text-match.js') >= 0 && at('src/core/bait.js') > at('src/core/text-match.js') && at('src/core/bait.js') < at('src/content/xcos-fill.js'));
   assert.ok(at('src/core/growth.js') >= 0 && at('src/core/growth.js') < at('src/content/xcos-fill.js') && at('src/content/xcos-fill.js') < at('src/content/main.js'));
   assert.match(read('package.json'), /node --check src\/content\/xcos-fill\.js/);
 });

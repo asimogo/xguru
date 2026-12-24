@@ -1967,9 +1967,22 @@
   }
 
   /** 「填入」之后放好光标、在编辑框旁提醒加一句自己的话（xcos-fill.js）；X Creator OS 关闭时与上游相同 */
-  function xcosFillOpts() {
+  function xcosFillOpts(add) {
     if (!FT || !xcosWritingOn()) return {};
-    return { onFilled: (ctx) => FT.onFilled(ctx, { en: V.resolveLang(settings && settings.lang) === 'en', dark: isDark() }) };
+    return { onFilled: (ctx) => FT.onFilled(ctx, { en: V.resolveLang(settings && settings.lang) === 'en', dark: isDark(), add: add || '' }) };
+  }
+
+  /** 当前这条附带的「可以补上的一句」：写稿时一起生成的，这里不请求 AI。核对不过（usableAdd）时为空，提醒照旧 */
+  function copilotAddLine(cp, text) {
+    if (!FT || !xcosWritingOn() || !cp || !cp.rec || !Array.isArray(cp.rec.adds)) return '';
+    const i = Number(cp.draftIdx) || 0;
+    const src = cp.source || {};
+    const thread = Array.isArray(src.threadContext) ? src.threadContext.map((t) => t && t.text) : [];
+    return FT.usableAdd(cp.rec.adds[i], {
+      text,
+      original: Array.isArray(cp.firstDrafts) ? cp.firstDrafts[i] : '',
+      refs: [src.text, src.originalText, src.translatedText, cp.generatedIdea, cp.generatedTopic, ...thread],
+    });
   }
 
   /** source 为原推（原创的参考推文；回复为要回复的推文或评论）；没有原推时按账号战略的主要语言，再没有则按界面语言 */
@@ -2050,8 +2063,9 @@
     const pick = Number.isInteger(parsed.pick) && parsed.pick >= 0 && parsed.pick < count ? parsed.pick : -1;
     const fits = Array.isArray(parsed.fits) ? parsed.fits.slice(0, count).map((f) => String(f || '').trim()) : [];
     const reason = pick >= 0 ? String(parsed.pickReason || '').trim() : '';
-    if (pick < 0 && !fits.some(Boolean)) return null;
-    return { pick, reason, fits };
+    const adds = Array.isArray(parsed.adds) ? parsed.adds.slice(0, count).map((a) => String(a || '').trim()) : [];
+    if (pick < 0 && !fits.some(Boolean) && !adds.some(Boolean)) return null;
+    return Object.assign({ pick, reason, fits }, adds.some(Boolean) ? { adds } : null);
   }
 
   /** 生成完成后切到推荐的那条；用户在生成过程中点选或修改过就不切 */
@@ -2113,6 +2127,7 @@
       coarseResult: XC && cp.generatedTemplateId === XC.STYLE_ID && cp.coarse ? cp.coarse.result : null,
       coarseGenKey: XC && cp.generatedTemplateId === XC.STYLE_ID && cp.coarse ? cp.coarse.genKey : '',
     };
+    if (cp.rec && cp.rec.adds) cp.draftCache[key].rec.adds = cp.rec.adds.slice();
     if (cp.generatedOpp) cp.draftCache[key].generatedOpp = cp.generatedOpp;
     return key;
   }
@@ -2144,6 +2159,7 @@
     cp.text = hit.drafts[cp.draftIdx] || hit.text || hit.drafts[0];
     cp.reason = hit.reason || '';
     cp.rec = hit.rec ? { pick: hit.rec.pick, reason: hit.rec.reason, fits: hit.rec.fits.slice() } : null;
+    if (cp.rec && Array.isArray(hit.rec.adds)) cp.rec.adds = hit.rec.adds.slice();
     cp.generatedTemplateId = hit.generatedTemplateId;
     cp.generatedVoiceHandle = hit.generatedVoiceHandle || '';
     cp.generatedIdea = hit.generatedIdea || '';
@@ -3183,7 +3199,7 @@
       timeoutMs: 45000,
       onProgress: (partialText) => {
         if (!ui.copilot || ui.copilot.reqId !== reqId || ui.copilot.userEdited || !C) return;
-        const parsed = C.parseDraftResponse(partialText);
+        const parsed = C.parseDraftResponse(partialText, { adds: recOn });
         if (parsed.reason) ui.copilot.reason = parsed.reason;
         if (parsed.drafts.length) {
           ui.copilot.drafts = parsed.drafts;
@@ -3205,7 +3221,7 @@
         ui.copilot.needWarmup = Boolean(res && res.needWarmup);
       }
     } else {
-      const parsed = C.parseDraftResponse(res.text);
+      const parsed = C.parseDraftResponse(res.text, { adds: recOn });
       if (!parsed.drafts.length) {
         ui.copilot.error = V.L('未能解析出可用草稿，请点「换个角度」再试一次', 'Could not parse draft, please retry');
       } else {
@@ -6868,7 +6884,8 @@
       const fillOpts = isReply
         ? { replyToId: src.id || '', replyButton, inlineComposerEl: ui.copilot.inlineComposerEl || null, autoPublish }
         : { quoteUrl, autoPublish, openQuote: quote ? (env) => QT.openQuoteComposer(quote, env) : null };
-      Object.assign(fillOpts, xcosFillOpts());
+      const addLine = autoPublish ? '' : copilotAddLine(ui.copilot, textToFill);
+      Object.assign(fillOpts, xcosFillOpts(addLine));
       ui.copilot.quoteFilling = Boolean(quote && !autoPublish);
       if (autoPublish || quote) {
         ui.copilot.publishing = true;
@@ -6941,7 +6958,7 @@
             : V.L('已打开发帖页并带入草稿', 'Opened X composer with draft'));
       }
       if (fillOpts.onFilled && !r.published && !r.needsCheck && (r.ok || r.intent)) {
-        ui.copilot.fillNote = FT.panelNote(ui.copilot.fillNote, textToFill, V.resolveLang(settings && settings.lang) === 'en');
+        ui.copilot.fillNote = FT.panelNote(ui.copilot.fillNote, textToFill, V.resolveLang(settings && settings.lang) === 'en', addLine);
       }
       if (isPanelAllowed() && handle && acct && settings) render();
       else renderCopilotPortal();

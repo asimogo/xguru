@@ -81,7 +81,7 @@
   const LIMITS = Object.freeze({
     source: 1500, thread: 600, threadItems: 3, topic: 120, idea: 500, angle: 300, draft: 1500, revision: 200,
     draftOut: 2000, angleTitle: 120, angleWhy: 400, notes: 5, note: 300, variantsMax: 5, anglesMin: 3, anglesMax: 5,
-    fit: 120, recommendReason: 200,
+    fit: 120, recommendReason: 200, add: 300,
   });
 
   function clip(s, n) {
@@ -237,7 +237,8 @@
     ' "selectedAngle": "本稿所用的角度（分析角度模式下填推荐的角度标题）",',
     ' "draft": "可直接发布的正文（只在最佳单稿模式）",',
     ' "angles": [{"title": "角度", "rationale": "简要理由"}]（只在分析角度模式）,',
-    ' "variants": [{"text": "正文", "intensity": 1 到 5 的整数, "angle": "角度", "fit": "一句话：这版适合什么情况用"}]（只在多版本模式）,',
+    ' "variants": [{"text": "正文", "intensity": 1 到 5 的整数, "angle": "角度", "fit": "一句话：这版适合什么情况用", "add": "同下面的 add"}]（只在多版本模式）,',
+    ' "add": "正文之外另附的一句，见【可以补上的话】；没有就给空字符串（最佳单稿模式）",',
     ' "recommendedVariant": 最建议用的那版的序号，从 1 开始的整数（只在多版本模式）,',
     ' "recommendReason": "一句话推荐理由（只在多版本模式；不是流量预测）",',
     ' "qualityScore": 0 到 100 的整数（按内部 100 分量表自评，只是启发式，不是流量预测）,',
@@ -287,6 +288,9 @@
       lines.push(`【输出模式】最佳单稿：只写一条最好的${isReply ? '回复' : '推文'}（draft）。`);
     }
     lines.push(...languageLines(r));
+    if (r.mode !== 'angles') {
+      lines.push(`【可以补上的话】每条正文另给一句 add，创作者可能会自己敲在正文末尾：接得上正文的结尾，针对${isReply ? '要回复的推文' : (r.source.text ? '参考原推' : '创作选题')}里的具体内容，补一个判断、条件、反例或读过它才问得出的问题；正文里不要先说出这句，也不要换个说法重复正文。与正文同一种语言和口吻，中文 8–30 字，其他语言 4–18 个词。不要写成创作者的亲身经历，不要出现素材与正文里没有的数字、人名和案例，不要「你怎么看」这类空话，不加标签、链接和 @。`);
+    }
     if (r.selectedAngle) {
       lines.push(`【创作者选定的角度】${r.selectedAngle}`);
       lines.push('直接按这个角度写，不要重复分析。');
@@ -403,6 +407,8 @@
           /* 适用说明是辅助信息：不是字符串就不显示，不因此拒绝整个结果 */
           const fit = typeof v.fit === 'string' ? clip(v.fit, LIMITS.fit) : '';
           if (fit) item.fit = fit;
+          const add = typeof v.add === 'string' ? clip(v.add, LIMITS.add) : '';
+          if (add) item.add = add;
           variants.push(item);
         });
       }
@@ -455,6 +461,9 @@
     const draft = draftRaw || (variants[0] && variants[0].text) || '';
     if (!draft) return fail('没有给出草稿');
     base.draft = draft;
+    /* 可以补上的一句也是辅助信息：没有或格式不对时不要，不拒绝结果 */
+    const add = typeof obj.add === 'string' ? clip(obj.add, LIMITS.add) : (!draftRaw && variants[0] && variants[0].add) || '';
+    if (add) base.add = add;
     return { ok: true, result: base };
   }
 
@@ -464,19 +473,21 @@
    */
   function draftsFromResult(result) {
     const res = result || {};
+    /* 每条可以补上的一句（填入后的提醒用）；都没有时不带这个字段 */
+    const withAdds = (out, list) => (list.some(Boolean) ? Object.assign(out, { adds: list.map((a) => String(a || '')) }) : out);
     if (Array.isArray(res.variants) && res.variants.length) {
       const no = Number(res.recommendedVariant);
       const pick = Number.isInteger(no) && no >= 1 && no <= res.variants.length ? no - 1 : -1;
-      return {
+      return withAdds({
         drafts: res.variants.map((v) => v.text),
         labels: res.variants.map((v) => [v.intensity ? `L${v.intensity}` : '', v.angle || ''].filter(Boolean).join(' · ')),
         fits: res.variants.map((v) => String(v.fit || '')),
         pick,
         pickReason: pick >= 0 ? String(res.recommendReason || '') : '',
-      };
+      }, res.variants.map((v) => v.add));
     }
     if (res.draft) {
-      return { drafts: [res.draft], labels: [[res.intensity ? `L${res.intensity}` : '', res.selectedAngle || ''].filter(Boolean).join(' · ')] };
+      return withAdds({ drafts: [res.draft], labels: [[res.intensity ? `L${res.intensity}` : '', res.selectedAngle || ''].filter(Boolean).join(' · ')] }, [res.add]);
     }
     return { drafts: [], labels: [] };
   }

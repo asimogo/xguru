@@ -136,6 +136,65 @@ test('解析：FIT 与 PICK 不进正文；方向标签照旧；PICK 序号按�
   assert.equal(labeled.pickReason, '第二条更直接');
 });
 
+test('可以补上的一句（ADD）：X Creator OS 开启时要求每条附一句，写明针对什么、不能编造；关闭时没有', () => {
+  const base = { sourceTweet: SRC, dna, mode: 'post', templateId: 'contrarian', lang: 'zh' };
+  assert.ok(!/ADD:/.test(C.buildDraftPrompt(base)));
+  const post = C.buildDraftPrompt(Object.assign({}, base, { recommend: true }));
+  const at = post.indexOf('【每条草稿另附一句可以补上的话');
+  assert.ok(at > post.indexOf('【每个方向的适用说明与推荐'));
+  const reply = C.buildDraftPrompt({ sourceTweet: Object.assign({}, SRC, { isReply: true }), dna, mode: 'reply', templateId: 'witty', lang: 'zh', recommend: true });
+  const tail = reply.slice(reply.indexOf('【每条回复另附一句可以补上的话'));
+  assert.match(tail, /代码块后面紧跟一行 `ADD: <一句话>`；不要写进代码块/);
+  assert.match(tail, /接得上这条回复的结尾，并且针对要回复的评论与原帖里的具体内容/);
+  assert.match(tail, /与正文用同一种语言和口吻/);
+  assert.match(tail, /不要写成创作者的亲身经历、客户或项目；不要出现素材与正文里没有的数字/);
+  assert.match(tail, /想不出有用的一句，就不写这一行/);
+  assert.match(post.slice(at), /针对参考原推里的具体内容/);
+  assert.match(C.buildDraftPrompt({ sourceTweet: {}, dna, mode: 'post', freeWrite: true, topic: '物业 AI', templateId: 'contrarian', lang: 'zh', recommend: true }), /针对创作选题里的具体内容/);
+  const en = C.buildDraftPrompt({ sourceTweet: Object.assign({}, SRC, { isReply: true }), dna, mode: 'reply', templateId: 'witty', lang: 'en', recommend: true });
+  const enTail = en.slice(en.indexOf('[One optional line'));
+  assert.ok(enTail.length > 200 && !/[\u4e00-\u9fff]/.test(enTail));
+  assert.match(enTail, /something specific in the comment and its original post/);
+});
+
+test('可以补上的一句（ADD）：跟着各自的草稿，不进正文；写在代码块前后都认得；去重的那条不串到别的草稿', () => {
+  const parse = (t) => C.parseDraftResponse(t, { adds: true });
+  const block = (a, body, before, after) => [`ANGLE: ${a}`, 'FIT: 想讨论时用', ...(before ? [`ADD: ${before}`] : []), '```text', body, '```', ...(after ? [`ADD: ${after}`] : [])].join('\n');
+  const A = '第一条回复的正文内容';
+  const B = '第二条回复的正文内容';
+  const D = '第三条回复的正文内容';
+  const full = `WHY: w\n\n${block('甲', A, '', '补充一')}\n\n${block('乙', B)}\n\n${block('丙', D, '', '补充三')}\n\nPICK: 3 | 理由`;
+  const p = parse(full);
+  assert.deepEqual([p.drafts, p.adds, p.angles, p.pick], [[A, B, D], ['补充一', '', '补充三'], ['甲', '乙', '丙'], 2]);
+  assert.deepEqual(p.fits, ['想讨论时用', '想讨论时用', '想讨论时用']);
+  assert.deepEqual(parse(`${block('甲', A, '补充一')}\n${block('乙', B, '补充二')}`).adds, ['补充一', '补充二'], '写在代码块前面');
+  assert.deepEqual(parse(`ADD: 补充一\n\`\`\`text\n${A}\n\`\`\``).adds, ['补充一']);
+  assert.deepEqual(parse(full.replace('ADD: 补充一', '**ADD：** 补充一')).adds[0], '补充一');
+  assert.deepEqual(parse(`${block('甲', A, '', '补充一')}\n${block('乙', A, '', '补充二')}\n${block('丙', D)}`), { reason: '', drafts: [A, D], angles: ['甲', '丙'], fits: ['想讨论时用', '想讨论时用'], pick: -1, pickReason: '', adds: ['补充一', ''] });
+  const inside = parse(block('甲', `${A}\nADD: 误写在里面`));
+  assert.deepEqual([inside.drafts, inside.adds], [[A], ['误写在里面']], '误写进代码块最后一行时拿出来');
+  // 没有代码块
+  const plain = parse(`ANGLE: 甲\nFIT: x\n${A}，没有代码块\nADD: 补充一\nANGLE: 乙\n${B}，没有代码块\nPICK: 2 | y`);
+  assert.deepEqual([plain.drafts, plain.adds, plain.pick], [[`${A}，没有代码块`, `${B}，没有代码块`], ['补充一', ''], 1]);
+  // 流式：写到一半
+  assert.deepEqual(parse(`${block('甲', A, '', '补充一')}\nANGLE: 乙\n\`\`\`text\n${B}还没写完的部分`).adds, ['补充一', '']);
+  assert.deepEqual(parse('').adds, []);
+  // 不要 ADD 时（X Creator OS 关闭、续写）：返回的字段与解析都和原来一样
+  assert.ok(!('adds' in C.parseDraftResponse(full)));
+  assert.deepEqual(C.parseDraftResponse(block('甲', `${A}\nADD: 正文自己写的`)).drafts, [`${A}\nADD: 正文自己写的`]);
+});
+
+test('粗鄙流也附可以补上的一句：单稿与多版本；分析角度不要；格式不对时不要，不拒绝结果', () => {
+  const u = (req) => XC.buildMessages(Object.assign({ task: 'reply', source: { text: SRC.text } }, req))[1].content;
+  assert.match(u({ mode: 'draft' }), /【可以补上的话】每条正文另给一句 add，[^\n]*针对要回复的推文里的具体内容[^\n]*不要写成创作者的亲身经历/);
+  assert.match(u({ mode: 'variants' }), /【可以补上的话】/);
+  assert.ok(!/【可以补上的话】每条/.test(u({ mode: 'angles' })));
+  const parse = (obj, mode) => XC.parseResult(JSON.stringify(obj), { task: 'original', topic: 't', mode }).result;
+  assert.deepEqual(XC.draftsFromResult(parse({ draft: 'D', add: '再补一刀' }, 'draft')), { drafts: ['D'], labels: [''], adds: ['再补一刀'] });
+  assert.deepEqual(XC.draftsFromResult(parse({ variants: [{ text: 'A', add: 'a1' }, { text: 'B', add: 3 }] }, 'variants')).adds, ['a1', '']);
+  assert.ok(!('adds' in XC.draftsFromResult(parse({ draft: 'D', add: ['x'] }, 'draft'))));
+});
+
 test('粗鄙流多版本：提示词要求每版 fit 与推荐序号；推荐字段不合法时不推荐、不拒绝结果；单稿模式没有推荐', () => {
   assert.equal(XC.PROMPT_VERSION, 'coarse_satire@3.2.0');
   const u = (req) => XC.buildMessages(Object.assign({ task: 'original', topic: '物业 AI' }, req))[1].content;
@@ -218,6 +277,9 @@ test('面板状态：推荐只在 X Creator OS 开启时请求；生成完切到
   assert.equal((main.match(/cp\.userPicked = false;\n\s+cp\.text = '';\n\s+cp\.drafts = \[\];\n\s+cp\.angles = \[\];\n\s+cp\.rec = null;/g) || []).length, 2, '常规与粗鄙流开始生成时都清掉');
   assert.match(main, /rec: cp\.rec \? \{ pick: cp\.rec\.pick, reason: cp\.rec\.reason, fits: cp\.rec\.fits\.slice\(\) \} : null,/);
   assert.match(main, /cp\.rec = hit\.rec \? \{/);
+  assert.match(main, /if \(cp\.rec && cp\.rec\.adds\) cp\.draftCache\[key\]\.rec\.adds = cp\.rec\.adds\.slice\(\);/);
+  assert.match(main, /if \(cp\.rec && Array\.isArray\(hit\.rec\.adds\)\) cp\.rec\.adds = hit\.rec\.adds\.slice\(\);/);
+  assert.equal((main.match(/C\.parseDraftResponse\((?:partialText|res\.text), \{ adds: recOn \}\)/g) || []).length, 2, '关闭 X Creator OS 时解析与上游相同');
   assert.match(main, /cp\.rec = snapshot\.rec;/);
   assert.match(main, /cp\.rec = copilotRecFrom\(d, d\.drafts\.length\);\n\s+applyCopilotPick\(cp\);/);
   assert.equal((main.match(/revealCopilotPick\(cw\);/g) || []).length, 2);
@@ -231,6 +293,8 @@ test('面板状态：推荐只在 X Creator OS 开启时请求；生成完切到
   assert.deepEqual(fns.copilotRecFrom(Object.assign({}, parsed, { pick: 5 }), 3), { pick: -1, reason: '', fits: ['x', '', 'z'] });
   assert.equal(fns.copilotRecFrom({ fits: ['', ''], pick: -1 }, 2), null, '什么推荐信息都没有：与上游相同');
   assert.equal(fns.copilotRecFrom(null, 3), null);
+  assert.deepEqual(fns.copilotRecFrom({ fits: ['', ''], pick: -1, adds: ['', ' 补一句 '] }, 2), { pick: -1, reason: '', fits: ['', ''], adds: ['', '补一句'] });
+  assert.ok(!('adds' in fns.copilotRecFrom(Object.assign({ adds: ['', '', ''] }, parsed), 3)));
   const cp = (o) => Object.assign({ drafts: ['a1', 'b2', 'c3'], draftIdx: 0, text: 'a1', rec: { pick: 2, reason: '', fits: [] } }, o);
   const a = cp();
   fns.applyCopilotPick(a);

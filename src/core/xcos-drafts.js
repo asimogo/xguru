@@ -73,6 +73,8 @@
     const rec = plain(v.rec) && Array.isArray(v.rec.fits)
       ? { pick: Number.isInteger(v.rec.pick) && v.rec.pick < drafts.length ? v.rec.pick : -1, reason: str(v.rec.reason, 600), fits: v.rec.fits.slice(0, drafts.length).map((f) => str(f, 600)) }
       : null;
+    /* 每条可以补上的一句（填入后的提醒用）；以前存的草稿没有 */
+    if (rec && Array.isArray(v.rec.adds) && v.rec.adds.some((a) => str(a, 300))) rec.adds = drafts.map((_, i) => str(v.rec.adds[i], 300));
     return {
       drafts,
       angles: (Array.isArray(v.angles) ? v.angles : []).slice(0, drafts.length).map((a) => str(a, 120)),
